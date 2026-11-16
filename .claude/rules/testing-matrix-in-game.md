@@ -269,6 +269,7 @@ paths:
 | C | `count` and `interval`; `interval` 0; `count` 0 | input 20-22; input-sequence 7 |
 | C | negative `count`, `interval`, `duration` | input 23-26 |
 | C | a sequence; wait-only | input 27-28; input-sequence 6 |
+| C | a long plan of short phases, 100 presses of 50 ms, 50 ms apart, ending on its estimate, not a frame late per phase | input-sequence 32-34 |
 | C | a sequence with an unknown action, a negative wait, over 60 s | input 29-32 |
 | C | a non-array sequence and a step that is not an object, sent to the mod's message handler directly; both forms | input 33-36 |
 | C | a hold or repeat over 60 s; an unknown action | input 37-39 |
@@ -285,7 +286,7 @@ paths:
 | C | a misnamed step key; a duration sent as a string and a fractional count, both sent to the mod's message handler directly; a count beside a sequence | input-sequence 8-10; param-types 8 |
 | C | more finished plans than the mod keeps, never polled | input-sequence 11-12 |
 | S | a later plan taking over a running plan's key, and one track's key of a `tracks` call | input-sequence 23-26 |
-| S | a plan and a `tracks` call stopped by a scene load | input-sequence 32-36 |
+| S | a plan and a `tracks` call stopped by a scene load | input-sequence 35-39 |
 | S | two players holding one action at once | not produced by any step: no script presses for two players at once |
 | S | `escape` backing out of the Offline/Online choice (an `InputObserver` menu), `fire` reopening it | input 82-91, 94 |
 | S | `cancel` declining the Offline/Online choice | input 90-93 |
