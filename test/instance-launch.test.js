@@ -34,7 +34,7 @@ const {
   userGame,
 } = await import('../index.js');
 const { LINUX_GAME_COMM, forgetGameDataLocations, gameDataLocations, instanceModeChecked, invalidateGameProcessScan, lastSpawnOptions, resetInstanceModeProbe, setKillSignaller, setProcReader, setStderrDrainProgram } = await import('../lib/game-process.js');
-const { launchOutputFile } = await import('../lib/launch-record.js');
+const { launchOutputFile } = await import('../lib/session-stores.js');
 
 const inspector = await fakeInspector();
 test.after(() => inspector.close());

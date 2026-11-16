@@ -28,6 +28,7 @@ delete process.env.STUB_STAGE_ROOT;
 delete process.env.UNITY_INSPECTOR_MCP_CLAIM_FILE;
 delete process.env.XDG_CONFIG_HOME;
 delete process.env.UNITY_INSPECTOR_HOST;
+delete process.env.UNITY_INSPECTOR_INSTANCE_ID;
 export const TEST_RESULTS_SCRATCH = mkdtempSync(path.join(tmpdir(), 'unity-inspector-test-results-'));
 process.env.UNITY_INSPECTOR_TEST_RESULTS_DIR = TEST_RESULTS_SCRATCH;
 process.on('exit', () => rmSync(TEST_RESULTS_SCRATCH, { recursive: true, force: true }));

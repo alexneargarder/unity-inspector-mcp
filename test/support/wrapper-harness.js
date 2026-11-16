@@ -25,14 +25,14 @@ const alive = (pid) => {
   }
 };
 
-export function startWrapper(env = {}, { detached = false, script = WRAPPER_PATH } = {}) {
+export function startWrapper(env = {}, { detached = false, script = WRAPPER_PATH, args = [], idPipe = false } = {}) {
   const logDir = mkdtempSync(path.join(os.tmpdir(), 'mcp-wrapper-test-'));
   const logFile = path.join(logDir, 'wrapper.log');
   // Where the server records the owner.pid it wrote, and the only place the wrapper looks for it
   const claimFile = path.join(logDir, 'wrapper.claim');
 
-  const proc = spawn(process.execPath, [script], {
-    stdio: ['pipe', 'pipe', 'pipe'],
+  const proc = spawn(process.execPath, [script, ...args], {
+    stdio: idPipe ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
     detached,
     env: {
       ...process.env,
@@ -55,7 +55,15 @@ export function startWrapper(env = {}, { detached = false, script = WRAPPER_PATH
       messages.push(JSON.parse(line));
     }
   });
-  proc.stderr.resume();
+  let stderr = '';
+  proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', (chunk) => { stderr += chunk; });
+  let idText = '';
+  if (idPipe) {
+    proc.stdio[3].setEncoding('utf8');
+    proc.stdio[3].on('data', (chunk) => { idText += chunk; });
+    proc.stdio[3].on('error', () => {});
+  }
 
   const send = (msg) => proc.stdin.write(JSON.stringify(msg) + '\n');
 
@@ -116,7 +124,10 @@ export function startWrapper(env = {}, { detached = false, script = WRAPPER_PATH
     reaperPid,
     waitForReaper,
     logFile,
+    logDir,
     claimFile,
+    stderr: () => stderr,
+    idText: () => idText,
     childPids,
     async initialize(id = 0) {
       send({

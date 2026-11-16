@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 
 import { spawn, spawnSync } from 'child_process';
-import { appendFileSync, chmodSync, openSync, closeSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from 'fs';
+import { randomBytes } from 'crypto';
+import { appendFileSync, chmodSync, openSync, closeSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'fs';
 import os from 'os';
 import { fileURLToPath } from 'url';
 import path from 'path';
 
-import { INSTANCE_STOP_TIMEOUT_MS, instanceConfig } from './lib/instance.js';
+import { INSTANCE_HELP_RE, INSTANCE_ID_ENV, INSTANCE_PROBE_TIMEOUT_MS, INSTANCE_STOP_TIMEOUT_MS, SESSION_ID_RE, instanceConfig } from './lib/instance.js';
+import { removeSessionStores } from './lib/session-stores.js';
 import { WRAPPER_CODE_FILES, changedSince } from './lib/stale-code.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -26,9 +28,13 @@ const LOG_FILE = LOG_OVERRIDE || path.join(defaultLogDir(), `mcp-wrapper-${proce
 const LOG_MODE = 0o600;
 const OLD_LOG_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const OLD_LOG_DIRS = process.platform === 'win32' ? [path.dirname(LOG_FILE)] : [path.dirname(LOG_FILE), '/tmp'];
+const OWN_INSTANCE_FLAG = '--own-instance';
+const OWN_INSTANCE = process.argv[2] === OWN_INSTANCE_FLAG;
+const ID_FD_ENV = 'UNITY_INSPECTOR_MCP_ID_FD';
+const OWN_CLAIM_FILE = path.join(path.dirname(LOG_FILE), `mcp-wrapper-${process.pid}.claim`);
 // Where instances live is the launcher's to report and the server's to ask for; this wrapper is
 // told the path of the owner.pid the server wrote rather than deriving one of its own
-const CLAIM_FILE = process.env.UNITY_INSPECTOR_MCP_CLAIM_FILE || path.join(path.dirname(LOG_FILE), `mcp-wrapper-${process.pid}.claim`);
+const CLAIM_FILE = OWN_INSTANCE ? OWN_CLAIM_FILE : (process.env.UNITY_INSPECTOR_MCP_CLAIM_FILE || OWN_CLAIM_FILE);
 
 const MAX_RAPID_DEATHS = 3;
 const DEATH_WINDOW_MS = 30000;
@@ -37,12 +43,19 @@ const CHILD_STOP_GRACE_MS = 3000;
 // On Windows kill() is abrupt, so the child's own stdin-end shutdown is the only graceful one it has
 const WINDOWS_STDIN_GRACE_MS = 2500;
 
-// An empty setting is an unset one, not the zero Number('') would make of it
-const configuredStopWait = String(process.env.UNITY_INSPECTOR_MCP_STOP_WAIT_MS ?? '').trim();
-const stopWait = configuredStopWait === '' ? NaN : Number(configuredStopWait);
-const STOP_WAIT_MS = Number.isFinite(stopWait) && stopWait >= 0 ? stopWait : 15000;
+function millisecondsSetting(name, fallback) {
+  // An empty setting is an unset one, not the zero Number('') would make of it
+  const configured = String(process.env[name] ?? '').trim();
+  const value = configured === '' ? NaN : Number(configured);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+const STOP_WAIT_MS = millisecondsSetting('UNITY_INSPECTOR_MCP_STOP_WAIT_MS', 15000);
 const STOP_POLL_MS = 500;
 const REAP_FLAG = '--reap';
+const REAP_OWN_INSTANCE_FLAG = '--reap-own-instance';
+const OWN_CHILD_KILL_WAIT_MS = millisecondsSetting('UNITY_INSPECTOR_MCP_CHILD_KILL_WAIT_MS', CHILD_STOP_GRACE_MS);
+const WRAPPER_POLL_MS = 250;
 
 const SERVER_INFO = { name: 'unity-inspector-mcp', version: '1.0.0' };
 
@@ -54,6 +67,7 @@ const RESTART_TOOL = {
 
 const FORGOTTEN_TARGET = 'A game target declared with launch_game { remote } is forgotten by a restart and has to be declared again.';
 
+let ownInstanceId = null;
 let child = null;
 let initMessage = null;
 let respawnUntold = false;
@@ -141,15 +155,35 @@ function openChildStderr() {
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function childEnv() {
+  if (ownInstanceId === null) return { ...process.env, UNITY_INSPECTOR_MCP_CLAIM_FILE: CLAIM_FILE };
+  const env = { ...process.env, [INSTANCE_ID_ENV]: ownInstanceId };
+  delete env.UNITY_INSPECTOR_MCP_CLAIM_FILE;
+  return env;
+}
+
+function recordChild(proc) {
+  if (proc.pid === undefined) return;
+  const identity = processIdentity(proc.pid) ?? { pid: String(proc.pid), startTime: null };
+  const tmp = `${CLAIM_FILE}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, `${identity.pid}${identity.startTime === null ? '' : ` ${identity.startTime}`}\n`, { mode: LOG_MODE });
+    renameSync(tmp, CLAIM_FILE);
+  } catch (err) {
+    log(`Could not record server ${proc.pid} in ${CLAIM_FILE}: ${err.code ?? err.message}`);
+  }
+}
+
 function spawnChild() {
   if (shuttingDown) throw new Error('The wrapper is shutting down');
   const stderrFd = openChildStderr();
   const proc = spawn(NODE_PATH, [SERVER_PATH], {
     stdio: ['pipe', 'pipe', stderrFd ?? 'ignore'],
     cwd: __dirname,
-    env: { ...process.env, UNITY_INSPECTOR_MCP_CLAIM_FILE: CLAIM_FILE },
+    env: childEnv(),
   });
   if (stderrFd !== null) closeSync(stderrFd);
+  if (ownInstanceId !== null) recordChild(proc);
   child = proc;
   proc.closed = new Promise((resolve) => proc.once('close', resolve));
 
@@ -609,27 +643,50 @@ function handOffInstanceStop(proc, trigger, startedAt) {
 }
 
 function stillRunning(identity) {
+  if (process.platform !== 'linux') return pidAlive(Number(identity.pid));
   const now = processIdentity(identity.pid);
-  return now !== null && now.startTime === identity.startTime;
+  return now !== null && (identity.startTime === null || now.startTime === identity.startTime);
 }
 
-async function waitForServerGone(identity, startedAt) {
+async function waitForServerGone(identity, from, graceMs, ending) {
   if (!identity) return;
-  const graceEnds = startedAt + CHILD_STOP_GRACE_MS;
+  const graceEnds = from + graceMs;
   while (stillRunning(identity) && Date.now() < graceEnds) await delay(100);
   if (!stillRunning(identity)) return;
 
   try { process.kill(Number(identity.pid), 'SIGKILL'); } catch {}
-  log(`Killed server ${identity.pid}, still running ${Date.now() - startedAt}ms after the session ended`);
+  log(`Killed server ${identity.pid}, still running ${Date.now() - from}ms after ${ending}`);
   const killEnds = Date.now() + CHILD_STOP_GRACE_MS;
   while (stillRunning(identity) && Date.now() < killEnds) await delay(100);
 }
+
+function runInstanceCommand(config, args, [verb, doing, done], since) {
+  const result = spawnSync(config.launchCommand, args, {
+    stdio: 'ignore',
+    timeout: INSTANCE_STOP_TIMEOUT_MS,
+  });
+  if (result.error?.code === 'ETIMEDOUT') {
+    log(`${doing} instance ${config.id} did not finish within ${INSTANCE_STOP_TIMEOUT_MS / 1000}s, ${since()}`);
+  } else if (result.error) {
+    log(`Could not run the configured launcher to ${verb} instance ${config.id}: ${result.error.message}, ${since()}`);
+  } else if (result.status !== 0) {
+    const ending = result.status === null ? `signal ${result.signal}` : `status ${result.status}`;
+    log(`${doing} instance ${config.id} exited with ${ending}, ${since()}`);
+  } else {
+    log(`${done} instance ${config.id}, ${since()}`);
+    return true;
+  }
+  return false;
+}
+
+const STOP_WORDS = ['stop', 'Stopping', 'Stopped'];
+const REMOVE_WORDS = ['remove', 'Removing', 'Removed'];
 
 async function reap({ owner, child: server, trigger, startedAt }) {
   const config = instanceConfig();
   const since = () => `${Date.now() - startedAt}ms after ${trigger}`;
 
-  await waitForServerGone(server, startedAt);
+  await waitForServerGone(server, startedAt, CHILD_STOP_GRACE_MS, 'the session ended');
 
   const claim = claimedOwnerFile();
   if (claim.error) {
@@ -656,19 +713,123 @@ async function reap({ owner, child: server, trigger, startedAt }) {
     }
   }
 
-  const result = spawnSync(config.launchCommand, config.stopArgs, {
-    stdio: 'ignore',
-    timeout: INSTANCE_STOP_TIMEOUT_MS,
+  runInstanceCommand(config, config.stopArgs, STOP_WORDS, since);
+}
+
+function claimedChild(claimFile) {
+  let line;
+  try {
+    line = readFileSync(claimFile, 'utf8').trim();
+  } catch (err) {
+    return { child: null, problem: err.code === 'ENOENT' ? 'there is no claim file' : `the claim file cannot be read (${err.code ?? err.message})` };
+  }
+  const match = /^(\d+)(?:\s+(\d+))?$/.exec(line);
+  if (!match) return { child: null, problem: `the claim file holds ${JSON.stringify(line.slice(0, 80))}` };
+  return { child: { pid: match[1], startTime: match[2] ?? null }, problem: null };
+}
+
+// A launcher without an instance mode reads `instance` as a profile name and launches the user's game
+function instanceModeProblem(config) {
+  const help = spawnSync(config.launchCommand, [...config.leadingArgs, '--help'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: INSTANCE_PROBE_TIMEOUT_MS,
   });
-  if (result.error?.code === 'ETIMEDOUT') {
-    log(`Stopping instance ${config.id} did not finish within ${INSTANCE_STOP_TIMEOUT_MS / 1000}s, ${since()}`);
-  } else if (result.error) {
-    log(`Could not run the configured launcher to stop instance ${config.id}: ${result.error.message}, ${since()}`);
-  } else if (result.status !== 0) {
-    const ending = result.status === null ? `signal ${result.signal}` : `status ${result.status}`;
-    log(`Stopping instance ${config.id} exited with ${ending}, ${since()}`);
-  } else {
-    log(`Stopped instance ${config.id}, ${since()}`);
+  if (help.error) return { problem: `the configured launcher's --help could not be run (${help.error.message})`, answered: false };
+  if (help.status !== 0) return { problem: `the configured launcher's --help exited with ${help.status === null ? `signal ${help.signal}` : `status ${help.status}`}`, answered: false };
+  return INSTANCE_HELP_RE.test(`${help.stdout ?? ''}${help.stderr ?? ''}`) ? null : { problem: "the configured launcher's --help names no instance mode", answered: true };
+}
+
+async function removeServerFiles(id, since) {
+  let outcome;
+  try {
+    outcome = await removeSessionStores(id);
+  } catch (err) {
+    log(`Could not remove the server files of instance ${id}: ${err.message}, ${since()}`);
+    return;
+  }
+  for (const { path: file, error } of outcome.failed) log(`Could not remove ${file}: ${error}`);
+  log(outcome.failed.length === 0
+    ? `Removed the server files of instance ${id}, ${since()}`
+    : `Removed the server files of instance ${id} but ${outcome.failed.length} that could not be removed, ${since()}`);
+}
+
+const leaveServerFiles = (id, why, since) => log(`Left the server files of instance ${id}: ${why}, ${since()}`);
+
+async function reapOwnInstance({ id, owner }, claimFile) {
+  const config = instanceConfig({ ...process.env, [INSTANCE_ID_ENV]: id });
+
+  while (stillRunning(owner)) await delay(WRAPPER_POLL_MS);
+  const endedAt = Date.now();
+  const since = () => `${Date.now() - endedAt}ms after wrapper ${owner.pid} ended`;
+
+  const claim = claimedChild(claimFile);
+  if (claim.problem) log(`No server of instance ${id} to wait for: ${claim.problem}`);
+  await waitForServerGone(claim.child, endedAt, OWN_CHILD_KILL_WAIT_MS, `wrapper ${owner.pid} ended`);
+
+  if (!config.isAgentInstance) {
+    log(`Instance ${id} has nothing to stop: ${config.reason}, ${since()}`);
+    await removeServerFiles(id, since);
+    return;
+  }
+  const noInstanceMode = instanceModeProblem(config);
+  if (noInstanceMode) {
+    log(`Instance ${id} has nothing to stop: ${noInstanceMode.problem}, ${since()}`);
+    if (noInstanceMode.answered) await removeServerFiles(id, since);
+    else leaveServerFiles(id, 'whether the launcher runs instances is unknown', since);
+    return;
+  }
+  if (!runInstanceCommand(config, config.stopArgs, STOP_WORDS, since)) {
+    leaveServerFiles(id, 'the launcher did not stop it cleanly', since);
+    return;
+  }
+  if (!runInstanceCommand(config, config.removeArgs, REMOVE_WORDS, since)) {
+    leaveServerFiles(id, 'the launcher did not remove it cleanly', since);
+    return;
+  }
+  await removeServerFiles(id, since);
+}
+
+function mintInstanceId() {
+  const session = String(process.env.CLAUDE_SESSION_ID ?? '').trim();
+  if (!session) {
+    return { id: null, refusal: `wrapper.js ${OWN_INSTANCE_FLAG} mints its instance id from CLAUDE_SESSION_ID, which is not set` };
+  }
+  if (!SESSION_ID_RE.test(session)) {
+    return { id: null, refusal: `wrapper.js ${OWN_INSTANCE_FLAG} mints its instance id from CLAUDE_SESSION_ID, and ${JSON.stringify(session)} does not match ${SESSION_ID_RE}` };
+  }
+  const id = `${session}-${randomBytes(4).toString('hex')}`;
+  if (!SESSION_ID_RE.test(id)) {
+    return { id: null, refusal: `wrapper.js ${OWN_INSTANCE_FLAG} cannot mint an instance id from CLAUDE_SESSION_ID ${JSON.stringify(session)}: with its 9-character suffix it would not match ${SESSION_ID_RE}` };
+  }
+  return { id, refusal: null };
+}
+
+function handOverInstanceId() {
+  const fd = Number(process.env[ID_FD_ENV]);
+  delete process.env[ID_FD_ENV];
+  if (!Number.isInteger(fd) || fd < 3) return;
+  try {
+    writeSync(fd, `${ownInstanceId}\n`);
+    closeSync(fd);
+  } catch (err) {
+    log(`Could not hand instance ${ownInstanceId} over on fd ${fd}: ${err.code ?? err.message}`);
+  }
+}
+
+function startOwnReaper() {
+  const job = { id: ownInstanceId, owner: ownIdentity() };
+  try {
+    const reaper = spawn(NODE_PATH, [__filename, REAP_OWN_INSTANCE_FLAG, JSON.stringify(job), CLAIM_FILE], {
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, UNITY_INSPECTOR_MCP_WRAPPER_LOG: LOG_FILE },
+    });
+    reaper.on('error', (err) => log(`Could not start the reaper of instance ${ownInstanceId}: ${err.message}`));
+    reaper.unref();
+    log(`Instance ${ownInstanceId} goes to reaper ${reaper.pid} at this wrapper's end`);
+  } catch (err) {
+    log(`Could not start the reaper of instance ${ownInstanceId}: ${err.message}`);
   }
 }
 
@@ -681,14 +842,14 @@ async function shutdown(trigger, exitCode = 0) {
   const startedAt = Date.now();
   const proc = child;
 
-  const handedOff = handOffInstanceStop(proc, trigger, startedAt);
+  const handedOff = ownInstanceId === null && handOffInstanceStop(proc, trigger, startedAt);
   try {
     await stopChild(proc);
   } catch (err) {
     log(`Stopping the server failed: ${err.message}`);
   }
 
-  if (!handedOff) {
+  if (!handedOff && ownInstanceId === null) {
     try { unlinkSync(CLAIM_FILE); } catch {}
   }
   log(`Wrapper exiting, ${Date.now() - startedAt}ms after ${trigger}`);
@@ -718,6 +879,7 @@ function reportFatal(what) {
 
 function runWrapper() {
   setUpLogFile();
+  if (ownInstanceId !== null) startOwnReaper();
   let parentBuffer = '';
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (data) => {
@@ -754,6 +916,23 @@ if (process.argv[2] === REAP_FLAG) {
       try { unlinkSync(CLAIM_FILE); } catch {}
       process.exit(0);
     });
+} else if (process.argv[2] === REAP_OWN_INSTANCE_FLAG) {
+  const claimFile = process.argv[4];
+  reapOwnInstance(JSON.parse(process.argv[3]), claimFile)
+    .catch((err) => log(`The instance stop failed: ${err.message}`))
+    .finally(() => {
+      try { unlinkSync(claimFile); } catch {}
+      process.exit(0);
+    });
 } else {
+  if (OWN_INSTANCE) {
+    const minted = mintInstanceId();
+    if (minted.refusal) {
+      try { process.stderr.write(`${minted.refusal}\n`); } catch {}
+      process.exit(1);
+    }
+    ownInstanceId = minted.id;
+    handOverInstanceId();
+  }
   runWrapper();
 }

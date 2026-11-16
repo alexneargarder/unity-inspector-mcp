@@ -18,9 +18,10 @@ const { sessionFolder } = await import('../lib/instance.js');
 const { LOG_READ_MAX_BYTES } = await import('../lib/log-delta.js');
 const {
   TRANSFER_MAX_BYTES, WRITE_CHUNK_BYTES, csString, listCode, logChunkCode, logMirrorPaths, logSyncCode, pruneRemoteSessions,
-  pullFile, pullFiles, pullScreenshot, readCode, remoteFilesRoot, removeDirCode, removeRemoteDir, sentinelCode, statCode,
+  pullFile, pullFiles, pullScreenshot, readCode, removeDirCode, removeRemoteDir, sentinelCode, statCode,
   writeCode, writeRemoteFile,
 } = await import('../lib/remote-files.js');
+const { remoteFilesRoot } = await import('../lib/session-stores.js');
 
 const MiB = 1024 * 1024;
 const LOCAL_GAME = { 4242: { comm: LINUX_GAME_COMM, cwd: '/home/player/Broforce', startTicks: 100 } };

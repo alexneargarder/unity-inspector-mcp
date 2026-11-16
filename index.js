@@ -16,7 +16,7 @@ import { fileURLToPath } from 'url';
 
 import { COMMAND_CANCELLED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, cancelledError, defaultPort, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
 import { captureCommandHelp, configuredGameHost, isLoopbackHost, parseStatStartTicks, remoteEndpoint, activeUmmLog, composeExtraLaunchArgs, forgetCommandHelp, gameBuild, gameDataLocations, setUnplaceableInstancesCheck, gameStartTime, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, isGameRunning, isWsl, killGame, listInstances, ownedGameProcesses, parseRemoteAddress, probeInstanceMode, readEndpointRecord, readValidatedPidfile, removeInstance, resolveLaunchCommand, runCommandCapture, spawnDetached, userGameOutOfReach } from './lib/game-process.js';
-import { NO_INSTANCE_REASONS, instanceConfig, launcherConfig, steamConfig, withRoot } from './lib/instance.js';
+import { INSTANCE_ID_ENV, NO_INSTANCE_REASONS, instanceConfig, launcherConfig, ownInstanceMode, steamConfig, withRoot } from './lib/instance.js';
 import { LAUNCH_REFUSED, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, withdrawWrapperArgs } from './lib/steam-launch.js';
 import { tokenizeCommand } from './lib/command-line.js';
 import { backdropColour, screenshotReply } from './lib/backdrop.js';
@@ -36,7 +36,9 @@ import {
 import { START_TIME_TOLERANCE_MS, fileIdOf, isPlayerLogName, linesBackward, readGuard, sameLogRun, sameRun } from './lib/log-delta.js';
 import { changedSince, serverCodeFiles } from './lib/stale-code.js';
 import { logMirrorPaths, withLogMirrors } from './lib/remote-files.js';
-import { forgetLaunchRecords, lastLaunch, launchOutputFile, launchRecordsWritten, recordLaunch } from './lib/launch-record.js';
+import { forgetLaunchRecords, lastLaunch, launchRecordsWritten, recordLaunch } from './lib/launch-record.js';
+import { launchOutputFile } from './lib/session-stores.js';
+import { isMainModule } from './lib/main-module.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -139,11 +141,12 @@ function withHostSetting(config) {
 // One explicit target, resolved once and changed only by launch_game
 let currentTarget = null;
 let targetPending = null;
+let targetAbsent = false;
 let targetGeneration = 0;
 let declaredRemote = null;
 
 export function activeTarget() {
-  return (currentTarget ??= sessionInstance().isAgentInstance ? 'instance' : 'steam');
+  return (currentTarget ??= sessionInstance().isAgentInstance || ownInstanceMode() ? 'instance' : 'steam');
 }
 
 function configOf(target) {
@@ -164,12 +167,24 @@ function reportedTarget() {
   return targetPending === null ? activeTarget() : null;
 }
 
-function pendingRefusal() {
+function pendingRefusal(reason = targetPending, absent = targetAbsent) {
+  if (absent) {
+    return asSentence(
+      `This server serves only its own game instance, which ${INSTANCE_ID_ENV} names, and has none: ${reason}. ` +
+      `Nothing was sent to any game`
+    );
+  }
   return asSentence(
     `This server has no target yet: this session has instance ${sessionInstance().id} of its own, and ` +
-    `${targetPending}. Nothing was sent to any game; the launcher is asked again ` +
+    `${reason}. Nothing was sent to any game; the launcher is asked again ` +
     `${LAUNCHER_RETRY_MS / 1000}s after its last failure`
   );
+}
+
+async function ownInstanceAbsence() {
+  const pending = await targetPendingReason();
+  if (pending !== null) return { reason: pending, absent: false };
+  return { reason: (await instanceField()).instanceReason ?? 'it has no instance', absent: true };
 }
 
 const boundCalls = [];
@@ -1240,7 +1255,7 @@ export async function discoverInstancesRoot() {
     }
 
     if (reason !== null) {
-      console.error(sessionInstance().isAgentInstance
+      console.error(sessionInstance().isAgentInstance || ownInstanceMode()
         ? `No target for this session's instance yet: ${reason}. It is asked again ${launchTiming.rootRetryMs / 1000}s later.`
         : `The launcher's instances cannot be placed: ${reason}. Serving the user's game, which is not stopped by signal until they can.`);
       const result = { instancesRoot: null, stageRoot: null, reason };
@@ -1354,6 +1369,7 @@ export function resetTargetResolution() {
   launcherMemo = null;
   currentTarget = null;
   targetPending = null;
+  targetAbsent = false;
   declaredRemote = null;
   targetGeneration++;
   startupClaimPending = false;
@@ -1368,14 +1384,18 @@ export async function resolveTarget() {
   targetResolution ??= (async () => {
     const generation = targetGeneration;
     const ready = await instanceTargetReady();
-    const pending = ready ? null : await targetPendingReason();
+    const { reason: pending, absent } = ready ? { reason: null, absent: false }
+      : ownInstanceMode() ? await ownInstanceAbsence()
+      : { reason: await targetPendingReason(), absent: false };
     if (generation !== targetGeneration) return reportedTarget();
     if (pending !== null) {
       targetPending = pending;
+      targetAbsent = absent;
       targetResolution = null;
       return null;
     }
     targetPending = null;
+    targetAbsent = false;
     currentTarget = ready ? 'instance' : 'steam';
     if (ready) {
       const config = sessionInstance();
@@ -1551,6 +1571,7 @@ export async function setTarget(next) {
   const changed = targetPending !== null || next !== activeTarget();
   currentTarget = next;
   targetPending = null;
+  targetAbsent = false;
   targetGeneration++;
   // An explicit target is the resolution: the startup probe must not put the old one back
   targetResolution = Promise.resolve(next);
@@ -1559,13 +1580,14 @@ export async function setTarget(next) {
 }
 
 function snapshotTarget() {
-  return { currentTarget, targetPending, targetResolution };
+  return { currentTarget, targetPending, targetAbsent, targetResolution };
 }
 
 async function restoreTarget(snapshot) {
   if (snapshot.currentTarget === currentTarget && snapshot.targetPending === targetPending) return;
   currentTarget = snapshot.currentTarget;
   targetPending = snapshot.targetPending;
+  targetAbsent = snapshot.targetAbsent;
   targetResolution = snapshot.targetResolution;
   targetGeneration++;
   unityClient.disconnect();
@@ -2796,10 +2818,20 @@ async function switchedAwayNote(previousTarget, nextTarget) {
 }
 
 async function launchGame(args, signal, order) {
+  if (args.steam && ownInstanceMode()) {
+    throw new Error(
+      `launch_game's steam: true is refused: this server serves only its own game instance, which ${INSTANCE_ID_ENV} ` +
+      `names, never the user's game. Nothing was launched or changed.`
+    );
+  }
   if (args.remote !== undefined) return declareRemote(args, signal);
   // The probe and the root settle what this session has before the target moves anywhere
   await resolveTarget();
   const hasInstance = await instanceTargetReady();
+  if (!hasInstance && ownInstanceMode()) {
+    const { reason, absent } = await ownInstanceAbsence();
+    throw new Error(`Nothing was launched. ${pendingRefusal(reason, absent)}`);
+  }
   const nextTarget = args.steam || !hasInstance ? 'steam' : 'instance';
   if (nextTarget !== 'instance') return launchResolved({ args, signal, hasInstance, nextTarget, stopper: null });
   const stopper = instanceLaunchStopper(order);
@@ -3754,7 +3786,7 @@ async function callTool(request, signal) {
     if (!TARGET_FREE_TOOLS.has(name) && name !== 'launch_game') {
       await resolveTarget();
       if (targetPending === null) await pointClientAtTarget();
-      else if (name !== 'game_state') throw new Error(pendingRefusal());
+      else if (name !== 'game_state') throw Object.assign(new Error(pendingRefusal()), targetAbsent ? { meta: { instanceAbsent: true } } : {});
       refuseDuringSweep(name, args);
     }
     let result;
@@ -3969,7 +4001,7 @@ async function callTool(request, signal) {
       case "game_state": {
         const fields = await serverStateFields({ withInstanceList: true });
         if (targetPending !== null) {
-          result = { success: false, message: pendingRefusal(), ...fields };
+          result = { ...(targetAbsent ? {} : { success: false }), message: pendingRefusal(), ...fields };
           break;
         }
         try {
@@ -4130,6 +4162,7 @@ async function callTool(request, signal) {
         },
       ],
       isError: true,
+      ...(error.meta ? { _meta: error.meta } : {}),
     };
   } finally {
     if (bound) boundCalls.splice(boundCalls.indexOf(name), 1);
@@ -4216,10 +4249,7 @@ async function main() {
   console.error("Unity Inspector MCP server running on stdio");
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined && path.resolve(process.argv[1]) === __filename;
-
-if (invokedDirectly) {
+if (isMainModule(import.meta.url)) {
   main().catch((error) => {
     console.error("Server error:", error);
     process.exit(1);

@@ -33,7 +33,8 @@ const instanceCalls = path.join(instancesRoot, 'calls.log');
 
 const { activeTarget, configureLaunchTiming, handleToolCall, resetTargetResolution, setLaunchResolver, unityClient } = await import('../index.js');
 const { LINUX_GAME_COMM, invalidateGameProcessScan, resetInstanceModeProbe, resolveLaunchCommand, setKillSignaller, setProcReader } = await import('../lib/game-process.js');
-const { forgetLaunchRecords, lastLaunch, launchOutputFile, launchRecordFile, pruneLaunchRecords, setLaunchRecordWriter } = await import('../lib/launch-record.js');
+const { forgetLaunchRecords, lastLaunch, pruneLaunchRecords, setLaunchRecordWriter } = await import('../lib/launch-record.js');
+const { launchOutputFile, launchRecordFile } = await import('../lib/session-stores.js');
 
 const exists = (file) => fs.access(file).then(() => true, () => false);
 const STEAM_PID = '801';

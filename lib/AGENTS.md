@@ -32,4 +32,6 @@
 ## Shared helpers
 
 - `tokenizeCommand()` is the one splitter for every setting holding a command plus arguments.
+- `session-stores.js` holds the path of every store kept per instance id (the launch record and its captures, the test results, the remote copies) and `removeSessionStores()`, which the own-instance reaper runs; a new per-id store goes there.
+- `isMainModule()` (`main-module.js`) is the one test of whether a file is the process's main entry, as Node resolved it, for `index.js` and `game.js`.
 - The log readers share `linesBackward()` (bounded backward read), `sameLogRun()` (the relaunch check), `readDelta()` (what a log gained, capped by `LOG_READ_MAX_BYTES`) and `markLogEnd()`.

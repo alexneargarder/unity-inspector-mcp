@@ -12,7 +12,7 @@ After editing `index.js` or anything under `lib/`, call `restart_server` instead
 MCP client --stdio/MCP--> wrapper.js --stdio--> index.js --TCP:9999--> Unity Inspector Mod (C#) --> Unity Game
 ```
 
-- `wrapper.js` is a hot-reload proxy that injects `restart_server`. `index.js` starts its transport only when run directly, so tests import from it.
+- `wrapper.js` is a hot-reload proxy that injects `restart_server`, started by the MCP client or, with `--own-instance`, by `game.js serve`, the command-line client. `index.js` starts its transport only when run directly, so tests import from it.
 - **stdio carries the MCP protocol** — NEVER let a child process write to stdout.
 
 ### Adding a New MCP Tool
@@ -99,22 +99,24 @@ On the server, `index.js` records the sweep in `activeSweep` with nothing awaite
 
 Claude Code loads each when a file matching its `paths:` is read; otherwise read the one the work needs directly.
 
-- `.claude/rules/instances.md` — per-session instances: target, launcher probe, instances root, ownership, an instance on another machine and its endpoint record, launch and the cap relaunches, stop, `owner.pid`, the help channel
+- `.claude/rules/instances.md` — per-session instances: which instance, per-id stores, own-instance mode (`UNITY_INSPECTOR_INSTANCE_ID`), target, launcher probe, instances root, ownership, an instance on another machine and its endpoint record, launch and the cap relaunches, stop, `owner.pid`, the help channel
 - `.claude/rules/game-process.md` — process detection, the launch commands' stderr drain, `launch_game`'s paths and waits, `stop_game`, `pollUntilResponsive()`, crash detection, the server's shutdown triggers
 - `.claude/rules/connection.md` — the handshake and token search, command timeouts, cancellation
-- `.claude/rules/wrapper.md` — `restart_server`, the respawn lockout, the wrapper's log, the reaper at session end
+- `.claude/rules/wrapper.md` — `restart_server`, the respawn lockout, the wrapper's log, the reaper at session end, `--own-instance`: the minted id, the id descriptor, its claim file, reaper, stop and file clean-up
+- `.claude/rules/game-cli.md` — `game.js`: its commands, socket, line protocol, cancelling, `serve`'s start, its ends and what they remove, exit statuses
 - `.claude/rules/tool-behaviour.md` — per-tool behaviour and reply fields, argument checking, `list_enemies`, the `execute_code` contract
 - `.claude/rules/input.md` — `simulate_input`: plan limits, frame reads, takeover, stops, tracks, which controller reads a press, the pause rule, bindings
 - `.claude/rules/scripts.md` — the C# script library, `execute_script`, `run_test_script`'s shape, cleanup and `logs`
 - `.claude/rules/logs.md` — `read_log`: which file, in what order, staleness, an instance's logs, `onlyNew`
 - `.claude/rules/remote.md` — the remote game target, and what of it an instance on another machine shares: declaration, the env path, reach, the token search and the connection's failure replies, the `run-script.js` client, file transfers and local copies, screenshots, the log mirror, `run_test_script` and `capture_animations` on it, restart
-- `.claude/rules/testing.md` — the test fixtures and fences, the set to run before a pull request, the rule for changes, the matrix's conventions
+- `.claude/rules/testing.md` — the test fixtures and fences, the wrapper harness and stubs, the set to run before a pull request, the rule for changes, the matrix's conventions and test-file abbreviations
 - `.claude/rules/testing-matrix-server.md` — input-class matrix: server tests of the other tools, the handshake and `run-script.js`
 - `.claude/rules/testing-matrix-node-tools.md` — input-class matrix: server tests of `capture_animations`, `list_scripts`, `list_test_scripts`, `read_log`, `restart_server`, `run_test_script`
 - `.claude/rules/testing-matrix-launch-stop.md` — input-class matrix: server tests of `launch_game`, `stop_game`, `wait_for_game`
 - `.claude/rules/testing-matrix-placed-instance.md` — input-class matrix: server tests of an instance on another machine
 - `.claude/rules/testing-matrix-in-game.md` — input-class matrix: in-game steps
 - `.claude/rules/testing-matrix-in-game-scripts.md` — input-class matrix: in-game steps of `capture_animations`, `execute_code`, `execute_script`, `run_test_script`, `unload_script`
+- `.claude/rules/testing-matrix-own-instance.md` — input-class matrix: server tests of own-instance mode, `wrapper.js --own-instance` and `game.js`
 
 ## Folder AGENTS.md files
 

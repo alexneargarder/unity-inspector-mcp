@@ -1,7 +1,7 @@
 import './support/session.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,8 +22,7 @@ const successNotice = (names) =>
   `The server's code changed on disk after this server started (${names}), so it is running older code than its checkout. This call ran, so do not repeat it. Call restart_server once no other call is running.`;
 
 function tempDir(t, prefix) {
-  // index.js runs its main only when argv[1] is its resolved path, which a symlinked TMPDIR is not
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from 'child_process';
+import { existsSync } from 'fs';
 
 if (process.env.STUB_CHILD_DIE_ON_START === '1') {
   process.exit(7);
@@ -40,6 +41,12 @@ if (process.env.STUB_CHILD_START_COUNTER) {
   if (started + 1 <= Number(process.env.STUB_CHILD_DIE_UNTIL ?? 0)) process.exit(6);
 }
 
+// What the server does with the claim file the wrapper names, so a test can see whether it was named
+if (process.env.STUB_CHILD_WRITES_CLAIM === '1' && process.env.UNITY_INSPECTOR_MCP_CLAIM_FILE) {
+  const { writeFileSync } = await import('fs');
+  writeFileSync(process.env.UNITY_INSPECTOR_MCP_CLAIM_FILE, '/written/by/the/server/owner.pid\n');
+}
+
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\n');
 
 let buffer = '';
@@ -63,7 +70,7 @@ process.stdin.on('data', (chunk) => {
 
     if (method === 'initialize') {
       if (!answersInit) continue;
-      setTimeout(() => send({
+      const answer = () => send({
         jsonrpc: '2.0',
         id,
         result: {
@@ -71,7 +78,17 @@ process.stdin.on('data', (chunk) => {
           capabilities: { tools: {} },
           serverInfo: { name: 'stub-child', version: '1.0.0' },
         },
-      }), initDelayMs);
+      });
+      const gate = process.env.STUB_CHILD_INIT_GATE;
+      if (gate) {
+        const poll = setInterval(() => {
+          if (!existsSync(gate)) return;
+          clearInterval(poll);
+          answer();
+        }, 20);
+        continue;
+      }
+      setTimeout(answer, initDelayMs);
     } else if (method === 'tools/list') {
       if (listFails) {
         send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'toolDefinitions is not a function' } });

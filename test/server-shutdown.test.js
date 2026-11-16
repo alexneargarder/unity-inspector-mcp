@@ -2,10 +2,13 @@ import './support/session.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'child_process';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import os from 'os';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 
-const SERVER_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'index.js');
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SERVER_PATH = path.join(REPO, 'index.js');
 const { shutdownOnce } = await import('../index.js');
 const posix = process.platform !== 'win32';
 
@@ -84,4 +87,71 @@ test('a server whose stdout nobody reads any more shuts down instead of crashing
 
   assert.deepEqual(ended, { code: 0, signal: null }, `the server ended ${JSON.stringify(ended)}: ${server.stderr()}`);
   assert.deepEqual(shutdownLines(server.stderr()), ['Shutting down Unity Inspector MCP server (stdout EPIPE)...']);
+});
+
+const INITIALIZE = JSON.stringify({
+  jsonrpc: '2.0',
+  id: 0,
+  method: 'initialize',
+  params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1' } },
+}) + '\n';
+
+function tempDir(t) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'server-start-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function spawnWithInitialize(t, args, cwd) {
+  const proc = spawn(process.execPath, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  t.after(() => { try { proc.kill('SIGKILL'); } catch {} });
+  let stdout = '';
+  let stderr = '';
+  proc.stdout.setEncoding('utf8');
+  proc.stderr.setEncoding('utf8');
+  proc.stdout.on('data', (chunk) => { stdout += chunk; });
+  proc.stderr.on('data', (chunk) => { stderr += chunk; });
+  proc.stdin.on('error', () => {});
+  const exited = new Promise((resolve) => proc.once('exit', (code, signal) => resolve({ code, signal })));
+  proc.stdin.write(INITIALIZE);
+  return { proc, exited, stdout: () => stdout, stderr: () => stderr };
+}
+
+async function initializeAnswer(run) {
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const line = run.stdout().split('\n').find((text) => text.includes('"id":0'));
+    if (line) return JSON.parse(line);
+    await sleep(25);
+  }
+  return null;
+}
+
+async function assertServes(run) {
+  const answer = await initializeAnswer(run);
+  assert.ok(answer, `no answer to initialize: ${run.stderr()}`);
+  assert.equal(answer.result.serverInfo.name, 'unity-inspector-mcp');
+  run.proc.stdin.end();
+  assert.deepEqual(await within(run.exited, 5000), { code: 0, signal: null }, run.stderr());
+}
+
+test('node index, without its .js, run from the checkout starts the server', { timeout: 40000, skip: !posix }, async (t) => {
+  await assertServes(spawnWithInitialize(t, ['index'], REPO));
+});
+
+test('node run on a symlink to index.js starts the server', { timeout: 40000, skip: !posix }, async (t) => {
+  const link = path.join(tempDir(t), 'server.js');
+  symlinkSync(SERVER_PATH, link);
+  await assertServes(spawnWithInitialize(t, [link], os.tmpdir()));
+});
+
+test('a program that imports index.js starts no server', { timeout: 40000, skip: !posix }, async (t) => {
+  const importer = path.join(tempDir(t), 'importer.mjs');
+  writeFileSync(importer, `await import(${JSON.stringify(pathToFileURL(SERVER_PATH).href)});\n`);
+  const run = spawnWithInitialize(t, [importer], REPO);
+  const ended = await within(run.exited, 30000);
+
+  assert.deepEqual(ended, { code: 0, signal: null }, run.stderr());
+  assert.equal(run.stdout(), '');
+  assert.doesNotMatch(run.stderr(), /running on stdio/);
 });

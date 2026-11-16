@@ -3,6 +3,7 @@ paths:
   - "index.js"
   - "lib/unity-client.js"
   - "lib/remote-files.js"
+  - "lib/session-stores.js"
   - "lib/game-process.js"
   - "lib/animation-capture.js"
   - "lib/script-library.js"
@@ -24,14 +25,14 @@ An instance whose configured launcher runs its game on another machine is reache
 - **Validation** (`parseRemote()`), before anything is touched, every refusal ending `Nothing was changed.`: an object; no key but `host`, `port`, `tokenFile`, checked here since `schemaProblem()` skips nested keys; a nested `null` is missing. `host` is non-empty with no whitespace, `/` or bracket, and a `:` only as an IPv6 literal, whose brackets are stripped; `port` an integer from 1 to 65535; `tokenFile` an absolute local path, which need not exist yet. `steam`, `vanilla` or `restart` true, or a non-empty `launchArgs`, is refused beside it.
 - **Order**: validation, `resolveTarget()`, `refuseWhileInFlight('launch')`, then `refuseWhileBound()` unconditionally (a remote-to-remote re-declaration keeps the target kind), naming the remote being declared; then `launch_game` counts itself in `boundCalls`, sets `declaredRemote`, drops the socket (every declaration does), `setTarget('remote')`, and makes one `pollUntilResponsive(0, …)` attempt. A sweep refuses it in `callTool()` as it refuses any launch. A refused declaration leaves the target and `declaredRemote` as they were.
 - **The reply**: the poll's `success`, `state` and `message` (`This server now points at … which answered` or `which did not answer … : <poll message>`, with `lastError`), `target: "remote"`, `remote`, and a `targetNote` when the target changed. The target stays declared when nothing answers.
-- **Switching back**: `launch_game {}` and `{ steam: true }` switch as for any target; `switchedAwayNote()` says the remote game was left as it was, never asking whether it runs.
+- **Switching back**: `launch_game {}` and `{ steam: true }` switch as for any target, in own-instance mode `{}` alone and only with a usable instance (`instances.md`); `switchedAwayNote()` says the remote game was left as it was, never asking whether it runs.
 - `targetOf()` is `remote` only for a declared config, and `launchedWithoutMods()` answers false for any `remote` config without reading `vanillaGames`. `targetPort()` is the declared `port`. `resetTargetResolution()` clears `declaredRemote`.
 
 ## The env path
 
 - `userGame()` gives the `steam` config `remote: { host, port: null, tokenFile: null, fromEnv: true }` when `UNITY_INSPECTOR_HOST` is set, not loopback (`isLoopbackHost()`) and not under WSL; a loopback host is this machine, and WSL keeps its own host handling (`game-process.md`). The target still reports `steam`, on `defaultPort()`.
 - Its token is `UNITY_INSPECTOR_TOKEN_FILE` alone; `UNITY_INSPECTOR_LOG`, when set, stays authoritative and is read as a local file with no mirror.
-- `launch_game` onto it (`{ steam: true }`, or `{}` with no instance) switches and pings through `pingRemote()` and never launches; `vanilla`, `restart` and `launchArgs` are refused naming `userGameOutOfReach()`'s reason.
+- `launch_game` onto it (`{ steam: true }`, or `{}` with no instance, both outside own-instance mode) switches and pings through `pingRemote()` and never launches; `vanilla`, `restart` and `launchArgs` are refused naming `userGameOutOfReach()`'s reason.
 
 ## Reach
 
@@ -69,7 +70,7 @@ An instance whose configured launcher runs its game on another machine is reache
 
 ## Local copies
 
-- Root: `UNITY_INSPECTOR_REMOTE_DIR`, else `serverStateDir()/remote`; then the session's folder (`sessionFolder()`: `CLAUDE_SESSION_ID`, else `pid-<parent pid>`). Each use touches the session folder's mtime, and at most once an hour other session folders idle for 7 days are removed.
+- Root: `UNITY_INSPECTOR_REMOTE_DIR`, else `serverStateDir()/remote`; then the instance id's folder (`sessionFolder()`, `instances.md`). Each use touches that folder's mtime, and at most once an hour other such folders idle for 7 days are removed.
 - **Screenshots**: on a remote config, or an instance whose endpoint record has an address, `translateScreenshotPath()` calls `pullScreenshot()`, the one point the tool, a test-script step and plain and backdrop shots all go through, and never maps the path through this machine's Proton prefix or drives. The file lands in `screenshots/` under its game-side name, the newest 50 kept; `screenshotReply()` adds the game's path as `gamePath` beside the local `path`. A failed pull is a tool error naming the game's path.
 
 ## Logs

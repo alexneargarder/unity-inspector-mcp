@@ -115,6 +115,8 @@ if [ "$action" = launch ] && [ -f "$root/creates-nothing" ]; then
   exit 3
 fi
 
+[ "$action" = launch ] && printf '%s\\n' "\${CLAUDE_SESSION_ID-<unset>}" >> "$root/launch-session.log"
+
 # What the server wrote before running this command, so a test can see the ownership claim
 if [ "$action" = launch ]; then
   if [ -f "$dir/owner.pid" ]; then
@@ -271,6 +273,10 @@ case "$action" in
     exit 0
     ;;
   remove)
+    if [ -f "$root/remove-fails" ]; then
+      stamp "remove: refused"
+      exit 5
+    fi
     stamp "remove: done"
     rm -rf "$dir"
     exit 0

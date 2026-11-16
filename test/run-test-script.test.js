@@ -20,9 +20,10 @@ process.env.UNITY_INSPECTOR_PORT = String(stub.port);
 const { handleToolCall, targetLogPaths } = await import('../index.js');
 const { UnityInspectorClient } = await import('../lib/unity-client.js');
 const {
-  runTestScript, compactTestScriptReply, testResultsDir, RESULTS_SESSION_IDLE_MS, CSHARP_SCRIPTS_DIR, UMM_FLUSH_WAIT_MS,
+  runTestScript, compactTestScriptReply, RESULTS_SESSION_IDLE_MS, CSHARP_SCRIPTS_DIR, UMM_FLUSH_WAIT_MS,
   STEP_PREVIEW_MAX_CHARS, TEST_REPLY_MAX_CHARS, TEST_RESULTS_KEEP, REPORT_FIELD_MAX_CHARS,
 } = await import('../lib/script-library.js');
+const { testResultsDir } = await import('../lib/session-stores.js');
 
 const { setProcReader } = await import('../lib/game-process.js');
 const { sessionFolder } = await import('../lib/instance.js');

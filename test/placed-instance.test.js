@@ -49,7 +49,7 @@ const {
   setProcReader,
   userGameOutOfReach,
 } = await import('../lib/game-process.js');
-const { launchOutputFile } = await import('../lib/launch-record.js');
+const { launchOutputFile } = await import('../lib/session-stores.js');
 const { REMOTE_GONE_MESSAGE } = await import('../lib/unity-client.js');
 const { logMirrorPaths } = await import('../lib/remote-files.js');
 
