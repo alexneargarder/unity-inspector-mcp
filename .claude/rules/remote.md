@@ -8,12 +8,15 @@ paths:
   - "lib/script-library.js"
   - "run-script.js"
   - "test/remote*.test.js"
+  - "test/placed-instance.test.js"
   - "test/run-script.test.js"
 ---
 
 # Remote game target
 
 A game on another machine, reached through an ssh tunnel on loopback or at a LAN address. User-facing setup is `docs/remote-game.md`.
+
+An instance whose configured launcher runs its game on another machine is reached through its endpoint record instead (`placed` on its config, never `remote`; `instances.md`): it takes the Screenshots, Logs, `run_test_script`, `capture_animations` and `run-script.js` rules below while the record has an address, and nothing else here.
 
 ## Declaration
 
@@ -56,6 +59,7 @@ A game on another machine, reached through an ssh tunnel on loopback or at a LAN
 - It runs one C# script in a game as soon as the game answers, for a script that must run in the game's first seconds, over its own connection made as a remote target's client makes one.
 - `--wait` retries every 100ms, for up to that many seconds, while the game is not ready yet (no token file, nothing listening, a hello closed, unanswered or refused for its token), and ends at once on a protocol or old-mod refusal or an answer that is not the mod's.
 - `--new-token` (needs `--wait`) makes no attempt until the token file holds a valid token other than the one it held at the start, so the order is: start it, relaunch, then copy the token again and again until it exits.
+- Against an instance on another machine, pass the `host`, `port` and `tokenFile` from `game_state`'s `remote`; a relaunch that moves the port leaves a waiting run on the old one, ending as nothing listening when its wait runs out.
 - stdout is the `execute_script` result alone, or `{success: false, error}` for the mod's own refusal, and it exits 0 when the script ran, 1 when it failed in the game or got no reply, 2 on a usage error or an unreadable script, and 3 with no connection.
 
 ## Transfers (`lib/remote-files.js`)
@@ -66,11 +70,11 @@ A game on another machine, reached through an ssh tunnel on loopback or at a LAN
 ## Local copies
 
 - Root: `UNITY_INSPECTOR_REMOTE_DIR`, else `serverStateDir()/remote`; then the session's folder (`sessionFolder()`: `CLAUDE_SESSION_ID`, else `pid-<parent pid>`). Each use touches the session folder's mtime, and at most once an hour other session folders idle for 7 days are removed.
-- **Screenshots**: on a remote config `translateScreenshotPath()` calls `pullScreenshot()`, the one point the tool, a test-script step and plain and backdrop shots all go through, and never maps the path through this machine's Proton prefix or drives. The file lands in `screenshots/` under its game-side name, the newest 50 kept; `screenshotReply()` adds the game's path as `gamePath` beside the local `path`. A failed pull is a tool error naming the game's path.
+- **Screenshots**: on a remote config, or an instance whose endpoint record has an address, `translateScreenshotPath()` calls `pullScreenshot()`, the one point the tool, a test-script step and plain and backdrop shots all go through, and never maps the path through this machine's Proton prefix or drives. The file lands in `screenshots/` under its game-side name, the newest 50 kept; `screenshotReply()` adds the game's path as `gamePath` beside the local `path`. A failed pull is a tool error naming the game's path.
 
 ## Logs
 
-- Each endpoint (`host:port`, IPv6 bracketed; the env path's port is `defaultPort()`) has a mirror of the player log and UMM's log, `logs/<endpoint>/Player.log` and `Log.txt` (`logMirrorPaths()`). `ummLogSearch()` returns those paths, the active-log lookup is skipped, and with no start time staleness is off.
+- Each endpoint (`host:port`, IPv6 bracketed; the env path's port is `defaultPort()`; an endpoint record's address, so a changed one starts a new baseline) has a mirror of the player log and UMM's log, `logs/<endpoint>/Player.log` and `Log.txt` (`logMirrorPaths()`). `ummLogSearch()` returns those paths, the active-log lookup is skipped, and with no start time staleness is off.
 - **Game side** (`logSyncCode()`): the player log is the newest by mtime of `persistentDataPath/Player.log`, `persistentDataPath/output_log.txt`, `dataPath/output_log.txt` and on macOS `$HOME/Library/Logs/Unity/Player.log`; UMM's is `UnityModManager.Logger.filepath`.
 - **A sync** sends, per log, the mirror's game-file offset (in-memory `base` plus the mirror's length), its last 256 bytes and the game path it came from. When those bytes still sit just before that offset in the same file and no more than `LOG_READ_MAX_BYTES` (4 MiB) was appended, the mirror is appended to; otherwise it is truncated to 0 in place (same inode) and refilled with the newest window, cut forward to a line start, `base` set to the window's start. A first sync, a server restart, a rotated or shrunk file and a gap past the window all refill, and `onlyNew` then rebaselines through its own guard. A log missing on the game deletes its mirror. The mirror's mtime is set to the game file's.
 - The first call's budget is 2 MiB across both logs; later chunks go at offsets fixed at the first call, each carrying the first call's size and last 256 bytes, and a chunk finding the file shorter or those bytes changed aborts the sync with an error, the mirror untouched; the next sync refills.
@@ -82,12 +86,13 @@ A game on another machine, reached through an ssh tunnel on loopback or at a LAN
 
 - `refreshLogs` (passed when the target has a mirror) syncs before the snapshot, after the run, and again after the UMM flush wait; a failed refresh makes `logs` `{error: "log refresh failed: …"}`.
 - Game-gone on a remote target rests on step failures matching `REMOTE_GONE_MESSAGE`, never the process table; a gone remote game's `logs` is an error saying its log was not fetched, since no sync can reach it.
+- On an instance with an endpoint record, game-gone comes from the record's liveness, and a gone game's `logs` is the mirror's delta as of its last good sync (`mirrorOutlivesGame`), with `crashLog` from the game's output in the local `launch.log`; no delta spans the mirror and the logs the launcher copies home.
 
 ## capture_animations
 
-- A `gameOut` on a remote config (declared or env) is refused before anything is sent. `sweepRefusal()` there does not offer `stop_game`.
+- A `gameOut` on a remote config (declared or env), or on an instance whose endpoint record has an address, is refused before anything is sent. `sweepRefusal()` offers `stop_game` on such an instance, never on a remote config.
 - **Prep**: before the claim, one listing of `temporaryCachePath/capture-animations` (`REMOTE_CAPTURE_DIR`), which also answers the game's process id, its clock, and the newest write in each folder under the root and in each folder under those; `gameOut` is `<that root>/<process id>/<claim token>`, since every game process of the OS user shares `temporaryCachePath` while the claim lives in one process. The claim's lease adds `remoteSetupMs()`: one `execute_code` budget per leftover removal, per states write and per log-sync call. Only once the claim holds are up to 8 (`LEFTOVER_REMOVALS_PER_RUN`) leftovers removed (`remoteLeftovers()`), this process's own first: every run folder under its own process folder, since the held claim means none is live; another process's run folder, or a folder under the root not named by a process id, only when nothing in it was written for more than 24 hours (`LEFTOVER_AGE_MS`) by the game's clock. Then `states.json` is written in chunks. Each removal, the fetch's included, also removes the folder holding it when that leaves it empty.
-- **The sweep** passes the script `hold` (seconds of `fetchLeaseMs()`), which keeps the slot claimed after `Finish()` (`lib/animation-capture/AGENTS.md`). The sentinel and `capture.json`'s progress are polled through `readSentinel()` every `REMOTE_POLL_MS` (2s), a failed probe counting as no news. `markCaptureLog()` and `captureLogTail()` take `withLog`, syncing the mirror first. With no process to watch, a dead remote game ends as `timeout`.
+- **The sweep** passes the script `hold` (seconds of `fetchLeaseMs()`), which keeps the slot claimed after `Finish()` (`lib/animation-capture/AGENTS.md`). The sentinel and `capture.json`'s progress are polled through `readSentinel()` every `REMOTE_POLL_MS` (2s), a failed probe counting as no news. `markCaptureLog()` and `captureLogTail()` take `withLog`, syncing the mirror first. With no process to watch, a dead remote game ends as `timeout`; an instance whose endpoint record goes ends `game-gone`, since its liveness comes from the record.
 - **The `finally`**: once the script started and unless the server is stopping (`sweep.stopping`), `sweep.claim` is set back and one `leaseCode()` replaces the sweep entry (or a free slot) with this run's lease before the teardown's unload, so the slot never reads free; after the teardown `fetchSweep()`, bounded by `FETCH_BUDGET_MS` (60s), lists `gameOut`, pulls `capture.json` and every `.png` into `out`, removes the folder, and releases the claim in its own `finally`. It runs on done, error, timeout and cancel; a cancel still writes no `report.md`. What did not arrive goes to `report.md` as a summary count and a `Not fetched` section; a folder that could not be listed is one entry saying nothing was fetched, and with `capture.json` unfetched the report lists no state as never reached. A shutdown fetches nothing.
 - `callTool()`'s sweep deadline on remote is `claimLeaseMs(options, {})` (the setup calls with no removals) plus `timeout` plus `fetchLeaseMs()`.
 

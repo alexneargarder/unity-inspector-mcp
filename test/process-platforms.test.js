@@ -88,22 +88,14 @@ test('a /proc read that hangs is given up on and not asked again while it hangs'
   assert.equal(await reader.comm(77), 'Broforce-rename\n');
 });
 
-test('the launcher list keeps a cap of 0 and counts the lines it could not parse', () => {
-  const zero = summarizeInstanceList('{"instancesRoot":"/i","cap":0}\n');
-  assert.equal(zero.cap, 0);
-
-  const capless = summarizeInstanceList('{"instancesRoot":"/i","cap":null}\n');
-  assert.equal(capless.cap, null);
-  assert.equal(summarizeInstanceList('{"instancesRoot":"/i"}\n').cap, null);
-
+test('the launcher list skips a line it could not parse, a raw tab in a string included', () => {
   const torn = summarizeInstanceList([
-    '{"instancesRoot":"/i","cap":2}',
+    '{"instancesRoot":"/i"}',
     '{"id":"a","running":1}',
     '{"id":"b","running":1,"launched_by":{"session_name":"tab\there"}}',
     '[1]',
   ].join('\n'));
-  assert.equal(torn.count, 1);
-  assert.equal(torn.unparsed, 2);
+  assert.deepEqual(torn.running.map(entry => entry.id), ['a']);
 });
 
 test('WSL is told from Linux by its kernel release', () => {

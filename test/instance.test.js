@@ -193,7 +193,7 @@ test('an instance launches through the launcher\'s instance mode, whatever the e
 test('the launcher\'s instance list is read as the JSON Lines it prints', () => {
   // Captured from the launcher with no games running
   const idle = [
-    '{"instancesRoot":"/var/lib/agent-games/instances","root":"/opt/launcher/game","cap":8}',
+    '{"instancesRoot":"/var/lib/agent-games/instances","root":"/opt/launcher/game","cap":8,"count":0}',
     '{"id":"1","running":0,"pid":null,"port":null,"display":"","last_launch":1788687953,"stale":0}',
     '{"id":"2","running":0,"pid":null,"port":null,"display":"","last_launch":1788676282,"stale":0}',
     '',
@@ -201,102 +201,46 @@ test('the launcher\'s instance list is read as the JSON Lines it prints', () => 
 
   const quiet = summarizeInstanceList(idle);
   // instancesRoot is where this launcher keeps its instances, and the only place it is said; the
-  // launcher's own root is its business and never a path of this server's
-  assert.equal(quiet.instancesRoot, INSTANCES_ROOT);
-  assert.equal(quiet.root, undefined, "the launcher's own game root was read as something");
-  assert.equal(quiet.stageRoot, null);
-  assert.equal(quiet.cap, 8);
-  assert.deepEqual(quiet.ids, []);
-  assert.equal(quiet.count, 0);
+  // launcher's own root, its cap and its count are its business and never read here
+  assert.deepEqual(quiet, { instancesRoot: INSTANCES_ROOT, stageRoot: null, running: [] });
 
   const withRunning = summarizeInstanceList([
     '{"instancesRoot":"/var/lib/agent-games/instances","cap":8}',
     '{"id":"live-a-49cf67","running":1,"pid":944835,"port":9900,"display":":2","last_launch":1788687953,"stale":0}',
+    '{"id":"starting-d","running":0,"pid":null,"port":null,"display":null,"last_launch":0,"stale":0,"launching":1}',
     '{"id":"2","running":0,"pid":null,"port":null,"display":"","last_launch":1788676282,"stale":0}',
   ].join('\n'));
-  assert.equal(withRunning.cap, 8);
-  assert.deepEqual(withRunning.ids, ['live-a-49cf67']);
   assert.deepEqual(withRunning.running, [
     { id: 'live-a-49cf67', port: 9900, last_launch: 1788687953, stale: 0 },
   ]);
-  // With no count in the header the slots in use are the running games, and they are the holders
-  assert.equal(withRunning.count, 1);
-  assert.deepEqual(withRunning.holders, withRunning.running);
 
-  // One unreadable line is one line, not the answer
+  // One unreadable line is one line, not the answer, and the instance it describes is missing
   const noisy = summarizeInstanceList([
     'warning: profile sync skipped',
-    '{"instancesRoot":"/x","cap":4}',
+    '{"instancesRoot":"/x"}',
     '{"id":"one","running":1,"port":9901,"last_launch":1,"stale":1}',
     '{"id":"two","running":',
   ].join('\n'));
-  assert.equal(noisy.cap, 4);
-  assert.deepEqual(noisy.ids, ['one']);
+  assert.deepEqual(noisy.running.map(entry => entry.id), ['one']);
   assert.equal(noisy.running[0].stale, 1);
 
-  // A launcher that caps nothing reports no cap, or reports it null, and both mean no cap
-  assert.equal(summarizeInstanceList('{"instancesRoot":"/x"}\n{"id":"one","running":1}').cap, null);
-  const uncapped = summarizeInstanceList('{"instancesRoot":"/x","cap":null}\n{"id":"one","running":1}');
-  assert.equal(uncapped.cap, null);
-  assert.deepEqual(uncapped.ids, ['one']);
-
   // A launcher that stages instances elsewhere reports that in the same header
-  const staged = summarizeInstanceList('{"instancesRoot":"/x","stageRoot":"/y","cap":4}\n{"id":"one","running":1}');
+  const staged = summarizeInstanceList('{"instancesRoot":"/x","stageRoot":"/y"}\n{"id":"one","running":1}');
   assert.equal(staged.instancesRoot, '/x');
   assert.equal(staged.stageRoot, '/y');
 
   // A launcher that reports only its own root has said nothing about where instances live
-  assert.equal(summarizeInstanceList('{"root":"/x","cap":4}\n{"id":"one","running":1}').instancesRoot, null);
+  assert.equal(summarizeInstanceList('{"root":"/x"}\n{"id":"one","running":1}').instancesRoot, null);
 
-  // A header the launcher never printed leaves the cap and the root unknown, and the instances count
+  // A header the launcher never printed leaves the root unknown, and the instances still listed
   const headerless = summarizeInstanceList('{"id":"one","running":1,"port":9901}');
-  assert.equal(headerless.cap, null);
   assert.equal(headerless.instancesRoot, null);
-  assert.deepEqual(headerless.ids, ['one']);
+  assert.deepEqual(headerless.running.map(entry => entry.id), ['one']);
 
-  // An entry with no id cannot be reported as holding a slot
-  assert.deepEqual(summarizeInstanceList('{"cap":8}\n{"running":1}').ids, []);
+  // An entry with no id is no instance
+  assert.deepEqual(summarizeInstanceList('{"instancesRoot":"/x"}\n{"running":1}').running, []);
 
   for (const nothing of ['', '   \n\n', 'not json', '[]', '42', undefined, null]) {
     assert.equal(summarizeInstanceList(nothing), null, JSON.stringify(nothing));
-  }
-});
-
-test('a launcher that admits launches by reservation reports the slots in use and which holders are launching', () => {
-  const header = (count) => JSON.stringify({
-    root: '/opt/launcher/game', instancesRoot: INSTANCES_ROOT, stageRoot: '/var/lib/agent-games/stages', cap: 8, count,
-  });
-  const live = '{"id":"live-a","running":1,"pid":4171139,"port":9900,"display":"","last_launch":1794429295,"stale":0,' +
-    '"launched_by":{"session_id":"","session_name":"user shell"},"launching":0}';
-  const idle = '{"id":"idle-c","running":0,"pid":null,"port":null,"display":"","last_launch":0,"stale":0,"launched_by":null,"launching":0}';
-  const starting = '{"id":"starting-d","running":0,"pid":null,"port":null,"display":"","last_launch":0,"stale":0,"launched_by":null,"launching":1}';
-  const liveEntry = { id: 'live-a', port: 9900, last_launch: 1794429295, stale: 0 };
-
-  // One running, one idle and one launching: the launching one holds a slot and is no running game
-  const launching = summarizeInstanceList([header(2), live, idle, starting].join('\n'));
-  assert.equal(launching.cap, 8);
-  assert.equal(launching.count, 2);
-  assert.deepEqual(launching.running, [liveEntry]);
-  assert.deepEqual(launching.ids, ['live-a']);
-  assert.deepEqual(launching.holders, [
-    liveEntry,
-    { id: 'starting-d', port: null, last_launch: 0, stale: 0, launching: true },
-  ]);
-
-  // A reservation made before its instance's directory exists counts in the header and has no line
-  const unlisted = summarizeInstanceList([header(2), live].join('\n'));
-  assert.equal(unlisted.count, 2);
-  assert.deepEqual(unlisted.holders, [liveEntry]);
-  assert.deepEqual(unlisted.running, [liveEntry]);
-
-  const empty = summarizeInstanceList(header(0));
-  assert.equal(empty.count, 0);
-  assert.deepEqual(empty.holders, []);
-  assert.equal(empty.instancesRoot, INSTANCES_ROOT);
-
-  // A count that is no slot count falls back to the running games, never to NaN
-  for (const count of [undefined, null, -1, 1.5, '2', 'two', true, {}]) {
-    const summary = summarizeInstanceList([header(count), live, starting].join('\n'));
-    assert.equal(summary.count, 1, JSON.stringify(count));
   }
 });

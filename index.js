@@ -8,15 +8,14 @@ import {
   ListResourcesRequestSchema,
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import net from 'net';
 import { randomBytes } from 'crypto';
 import os from 'os';
 import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-import { COMMAND_CANCELLED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, cancelledError, defaultPort, isHandshakeRefusal, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
-import { captureCommandHelp, configuredGameHost, isLoopbackHost, parseStatStartTicks, remoteEndpoint, activeUmmLog, composeExtraLaunchArgs, forgetCommandHelp, gameBuild, gameDataLocations, setUnplaceableInstancesCheck, gameStartTime, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, isGameRunning, isWsl, killGame, listInstances, ownedGameProcesses, probeInstanceMode, readValidatedPidfile, removeInstance, resolveLaunchCommand, runCommandCapture, spawnDetached, userGameOutOfReach } from './lib/game-process.js';
+import { COMMAND_CANCELLED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, cancelledError, defaultPort, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
+import { captureCommandHelp, configuredGameHost, isLoopbackHost, parseStatStartTicks, remoteEndpoint, activeUmmLog, composeExtraLaunchArgs, forgetCommandHelp, gameBuild, gameDataLocations, setUnplaceableInstancesCheck, gameStartTime, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, isGameRunning, isWsl, killGame, listInstances, ownedGameProcesses, parseRemoteAddress, probeInstanceMode, readEndpointRecord, readValidatedPidfile, removeInstance, resolveLaunchCommand, runCommandCapture, spawnDetached, userGameOutOfReach } from './lib/game-process.js';
 import { NO_INSTANCE_REASONS, instanceConfig, launcherConfig, steamConfig, withRoot } from './lib/instance.js';
 import { LAUNCH_REFUSED, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, withdrawWrapperArgs } from './lib/steam-launch.js';
 import { tokenizeCommand } from './lib/command-line.js';
@@ -185,6 +184,25 @@ function refuseWhileBound(nextTarget, next = targetDescription(nextTarget)) {
 }
 
 let instanceOpTail = Promise.resolve();
+// This server's own instance launches, each keyed to the order its call started in, which a stop_game of the
+// instance started after that call ends while the launch has not yet passed its wait on the launch command
+const instanceLaunchStops = new Map();
+let lastInstanceStopOrder = 0;
+let callsStarted = 0;
+
+function instanceLaunchStopper(order) {
+  const stopper = new AbortController();
+  instanceLaunchStops.set(stopper, order);
+  if (lastInstanceStopOrder > order) stopper.abort();
+  return stopper;
+}
+
+function stopInstanceLaunches(order) {
+  lastInstanceStopOrder = Math.max(lastInstanceStopOrder, order);
+  for (const [stopper, launchOrder] of instanceLaunchStops) {
+    if (launchOrder < order) stopper.abort();
+  }
+}
 
 function acquireInstanceOp() {
   let release;
@@ -201,9 +219,17 @@ function acquireInstanceOp() {
 
 const vanillaGames = new Map();
 const targetOf = (config) => (config.isAgentInstance ? 'instance' : config.declared ? 'remote' : 'steam');
+const vanillaRecord = (placed) => Boolean(placed) && !placed.problem && !placed.host;
+let placedVanillaLaunch = null;
 
 async function launchedWithoutMods(config) {
   if (config.remote) return false;
+  const placed = await readEndpointRecord(config);
+  if (placed) {
+    if (!vanillaRecord(placed)) return false;
+    placedVanillaLaunch = await lastLaunch('instance');
+    return (await isGameRunning(config)) === true;
+  }
   const target = targetOf(config);
   const record = vanillaGames.get(target);
   if (!record) return false;
@@ -238,10 +264,11 @@ function relaunchAdvice(last, { call = false, steamLead = false } = {}) {
 }
 
 function vanillaMessage(config) {
-  const game = vanillaGames.get(targetOf(config));
+  const game = vanillaRecord(config.placed) ? { launch: placedVanillaLaunch } : vanillaGames.get(targetOf(config));
   const relaunch = relaunchAdvice(game?.launch ?? null, { call: true, steamLead: game?.steamLead });
   return `${capitalized(targetDescription(targetOf(config)))} was launched without mods (vanilla), so no ` +
-    `inspector runs in it. Relaunch it with ${relaunch} to drive it.`;
+    `inspector runs in it. Relaunch it with ${relaunch} to drive it.` +
+    (config.placed && config.placed.state !== 'up' ? ` ${capitalized(placedConnectionHold(config))}.` : '');
 }
 
 // The waits a unit test cannot afford to sit through in real seconds
@@ -321,11 +348,28 @@ function logOverride() {
 }
 
 function mirroredEndpoint(config = activeConfig()) {
+  if (config.placed?.host) return remoteEndpoint({ host: config.placed.host, port: config.placed.port });
   if (!config.remote || logOverride()) return null;
   return remoteEndpoint({ host: config.remote.host, port: config.declared ? config.remote.port : defaultPort() });
 }
 
+function instanceLogPaths(config) {
+  return config.placed?.host ? logMirrorPaths(mirroredEndpoint(config)) : { umm: config.ummLog, player: config.playerLog };
+}
+
+function placedLogsRefusal(config) {
+  const why = config.placed.problem
+    ? `, and its endpoint record at ${config.placed.file} cannot be used (${config.placed.problem}), so its logs cannot be read there`
+    : ' without mods, so no inspector there can send its logs';
+  return new Error(
+    `${capitalized(targetDescription())} runs on another machine${why}. Its logs arrive here when it ends, ` +
+    `at ${config.playerLog} and ${config.ummLog}.`
+  );
+}
+
 function withRemoteLogs(read) {
+  const config = activeConfig();
+  if (config.placed && !config.placed.host) throw placedLogsRefusal(config);
   const endpoint = mirroredEndpoint();
   return endpoint ? withLogMirrors(unityClient, endpoint, () => read()) : read();
 }
@@ -335,11 +379,11 @@ async function ummLogSearch() {
   if (override) return { paths: [override], ummPaths: [], playerPaths: [], displays: [override], override: true };
 
   const config = activeConfig();
-  if (config.isAgentInstance) {
+  if (config.isAgentInstance && !config.placed?.host) {
     const paths = [config.playerLog, config.ummLog];
     return { paths, ummPaths: [config.ummLog], playerPaths: [config.playerLog], displays: [...paths], override: false };
   }
-  if (config.remote) {
+  if (config.remote || config.placed?.host) {
     const { player, umm } = logMirrorPaths(mirroredEndpoint(config));
     return { paths: [player, umm], ummPaths: [umm], playerPaths: [player], displays: [player, umm], override: false };
   }
@@ -698,7 +742,7 @@ export function logFileInfo(resolved) {
 
 export async function targetLogPaths({ detectUmmLog = activeUmmLog, startTime = gameStartTime } = {}) {
   const config = activeConfig();
-  if (config.isAgentInstance) return { umm: config.ummLog, player: config.playerLog };
+  if (config.isAgentInstance) return instanceLogPaths(config);
   if (config.remote && !logOverride()) return logMirrorPaths(mirroredEndpoint(config));
 
   let selection;
@@ -734,7 +778,7 @@ async function logNotFoundError() {
   const config = activeConfig();
   const { displays, override } = await ummLogSearch();
 
-  if (config.isAgentInstance) {
+  if (config.isAgentInstance && !config.placed?.host) {
     return new Error(
       `No log file for instance ${config.id} yet. These two are the only ones this server reads ` +
       `for it:\n  ${displays.join('\n  ')}\n` +
@@ -744,7 +788,7 @@ async function logNotFoundError() {
   if (override) {
     return new Error(`Log file not found: UNITY_INSPECTOR_LOG points at ${displays[0]}, which does not exist.`);
   }
-  if (config.remote) {
+  if (config.remote || config.placed?.host) {
     return new Error(
       `${capitalized(targetDescription())} has no log yet: neither its Unity player log (Player.log or ` +
       `output_log.txt) nor Unity Mod Manager's log exists on its machine.`
@@ -761,10 +805,11 @@ export const unityClient = new UnityInspectorClient();
 
 // Nothing user-facing ever prints a null port
 export function noPortMessage(config = activeConfig()) {
-  if (vanillaGames.has(targetOf(config))) return vanillaMessage(config);
+  if (config.placed ? vanillaRecord(config.placed) : vanillaGames.has(targetOf(config))) return vanillaMessage(config);
+  if (config.placed) return `Instance ${config.id} has no address to connect to: ${placedConnectionHold(config)}.`;
   return config.isAgentInstance
-    ? `No inspector port is known for instance ${config.id} yet — the launcher has not allocated one, ` +
-      `or no game of this instance is running. Use launch_game to start it.`
+    ? `No inspector port is known for instance ${config.id} yet — the launcher has written neither a port file ` +
+      `nor an endpoint record for it, or no game of this instance is running. Use launch_game to start it.`
     : 'No inspector port is known for the user\'s game.';
 }
 
@@ -796,13 +841,18 @@ async function fileMtimeMs(file) {
 // The launcher writes the port before the pidfile, so it lands shortly after the launch command
 // exits. A file older than the spawn is an earlier run's allocation: the port in it may since have
 // gone to another instance, and adopting it would hand this session a stranger's game
-async function waitForInstancePort(config, { waitMs = launchTiming.portWaitMs, notBeforeMs = null } = {}) {
+async function waitForLaunchEndpoint(config, { waitMs = launchTiming.portWaitMs, notBeforeMs = null } = {}) {
   const deadline = Date.now() + waitMs;
+  const thisLaunch = (writtenAt) => writtenAt !== null && (notBeforeMs === null || writtenAt >= notBeforeMs);
   for (;;) {
-    const writtenAt = await fileMtimeMs(config.portFile);
-    if (writtenAt !== null && (notBeforeMs === null || writtenAt >= notBeforeMs)) {
+    if (thisLaunch(await fileMtimeMs(config.endpointFile))) {
+      invalidateGameProcessScan();
+      const placed = await readEndpointRecord(config);
+      if (placed) return { placed };
+    }
+    if (thisLaunch(await fileMtimeMs(config.portFile))) {
       const port = await readInstancePort(config);
-      if (port !== null) return port;
+      if (port !== null) return { port };
     }
     if (Date.now() >= deadline) return null;
     await delay(PORT_FILE_POLL_MS);
@@ -812,6 +862,7 @@ async function waitForInstancePort(config, { waitMs = launchTiming.portWaitMs, n
 // A port file outlives the game that recorded it, and the launcher hands the number to whichever
 // instance asks next, so the recorded port is only ours while a game of ours is running
 export async function instanceOwnsGame(config) {
+  if (await readEndpointRecord(config)) return true;
   try {
     if ((await ownedGameProcesses(config)).length > 0) return true;
   } catch {}
@@ -825,6 +876,8 @@ export async function instanceOwnsGame(config) {
 export async function targetPort(config = activeConfig()) {
   if (config.declared) return config.remote.port;
   if (!config.isAgentInstance) return defaultPort();
+  const placed = await readEndpointRecord(config);
+  if (placed) return placed.port ?? null;
   const recorded = await readInstancePort(config);
   return recorded !== null && (await instanceOwnsGame(config)) ? recorded : null;
 }
@@ -833,14 +886,15 @@ function targetTokenSearch(config) {
   if (config.remote?.fromEnv) return () => remoteTokenSearch(String(process.env[TOKEN_FILE_ENV] ?? '').trim() || null);
   if (config.remote) return () => remoteTokenSearch(config.remote.tokenFile);
   if (!config.isAgentInstance) return null;
-  return (port) => tokenSearchIn(config.unityDataDir ? [config.unityDataDir] : [], port);
+  const local = (port) => tokenSearchIn(config.unityDataDir ? [config.unityDataDir] : [], port);
+  return config.placed?.tokenFile ? (port) => (config.placed ? placedTokenSearch(config) : local(port)) : local;
 }
 
 function pointClient(port, config) {
   unityClient.pointAt({
     port,
     gameConfig: config,
-    noPortMessage: noPortMessage(config),
+    noPortMessage: () => noPortMessage(config),
     tokenSearch: targetTokenSearch(config),
   });
 }
@@ -1305,6 +1359,7 @@ export function resetTargetResolution() {
   startupClaimPending = false;
   boundCalls.length = 0;
   vanillaGames.clear();
+  placedVanillaLaunch = null;
   forgetLaunchRecords();
   launcherReadiness = { settled: false, value: UNSETTLED, promise: null };
 }
@@ -1565,6 +1620,11 @@ export async function instanceField() {
   };
 }
 
+function placedRemoteField(config) {
+  const placed = config?.placed;
+  return placed?.host ? { remote: { host: placed.host, port: placed.port, tokenFile: placed.tokenFile } } : {};
+}
+
 function remoteField(config) {
   if (config.declared) return { ...config.remote };
   return { host: config.remote.host, port: defaultPort(), tokenFile: String(process.env[TOKEN_FILE_ENV] ?? '').trim() || null };
@@ -1573,11 +1633,12 @@ function remoteField(config) {
 // Every reply that can arrive without a game behind it still says what this server is pointed at
 export async function serverStateFields({ withInstanceList = false } = {}) {
   const pending = targetPending !== null;
-  const remote = pending ? null : activeConfig().remote;
+  const config = pending ? null : activeConfig();
+  const port = pending ? null : await targetPort(config);
   const fields = {
     target: reportedTarget(),
-    ...(remote ? { remote: remoteField(activeConfig()) } : {}),
-    port: pending ? null : await targetPort(),
+    ...(config?.remote ? { remote: remoteField(config) } : placedRemoteField(config)),
+    port,
     ...(await instanceField()),
     logs: pending ? { umm: null, player: null } : await targetLogPaths(),
   };
@@ -2153,6 +2214,7 @@ export function resolvePollBudget(timeoutMs, intervalMs) {
 // A listener on the instance's port is nobody's business here: the launcher reallocates a port
 // whose listener is not this instance's own game.
 export async function instanceLaunchRefusal(config = activeConfig(), { reader, fileSystem } = {}) {
+  if (await readEndpointRecord(config)) return null;
   const pid = await readValidatedPidfile(config, { reader, fileSystem, prune: true });
   if (pid === null) return null;
   const relaunch = relaunchAdvice(await lastLaunch(targetOf(config)));
@@ -2200,14 +2262,6 @@ export async function commandIsRunnable(command, platform = process.platform) {
     } catch {}
   }
   return false;
-}
-
-// A launcher that refuses before it has created anything says why on stderr and nowhere else
-export function collectLauncherStderr(child, limitBytes = LAUNCH_STDERR_LIMIT_BYTES) {
-  const box = { text: '' };
-  child.stderr?.on('data', (chunk) => { box.text = (box.text + chunk.toString()).slice(-limitBytes); });
-  child.stderr?.on('error', () => {});
-  return box;
 }
 
 async function fileSize(file) {
@@ -2317,20 +2371,19 @@ export function stderrTail(text) {
   return lines.length > 0 ? lines.slice(-LAUNCH_LOG_TAIL_LINES).join('\n') : null;
 }
 
-// The launch log first, since it is the launcher's own account; its stderr is the fallback. Both
-// have to be this launch's: a log left by an earlier run explains nothing about this one
+async function launchOutputQuote(config, stderr) {
+  const output = stderr?.file ? await launchOutputText(stderr) : null;
+  const lines = stderrTail(output?.text);
+  if (!lines) return '';
+  const kept = output.cut ? ` (only its first ${LAUNCH_OUTPUT_LIMIT_BYTES / (1024 * 1024)} MiB was kept)` : '';
+  return `\n\nLast lines of the ${config.isAgentInstance ? "launcher's" : "launch command's"} error output${kept}:\n${lines}`;
+}
+
+// The launch log first, since it is the launcher's own account. It has to be this launch's: a log
+// left by an earlier run explains nothing about this one
 export async function launchFailureTail(config, stderr, notBeforeMs = null) {
-  if (!config.isAgentInstance) {
-    const output = stderr?.file ? await launchOutputText(stderr) : null;
-    const lines = stderrTail(output?.text);
-    if (!lines) return '';
-    const kept = output.cut ? ` (only its first ${LAUNCH_OUTPUT_LIMIT_BYTES / (1024 * 1024)} MiB was kept)` : '';
-    return `\n\nLast lines of the launch command's error output${kept}:\n${lines}`;
-  }
   const log = await launchLogTail(config, notBeforeMs);
-  if (log) return `\n\nLast lines of ${config.launchLog}:\n${log}`;
-  const errors = stderrTail(stderr?.text);
-  return errors ? `\n\nLast lines of the launcher's error output:\n${errors}` : '';
+  return (log ? `\n\nLast lines of ${config.launchLog}:\n${log}` : '') + (await launchOutputQuote(config, stderr));
 }
 
 export async function readFileTail(file, maxBytes) {
@@ -2417,29 +2470,6 @@ async function waitForLauncherExit(watcher, deadline, signal = null) {
   return exited;
 }
 
-// The cap wait is its own phase: a freed slot buys a fresh launch, not the leftovers of this budget
-async function waitForCapSlot(config, deadline, signal = null) {
-  let summary = null;
-  let polls = 0;
-  for (;;) {
-    const remaining = deadline - Date.now();
-    // The budget can be spent before this wait ever asks, which is not an answer about the list
-    if (remaining <= 0) return { freed: false, summary, polls };
-    await pause(Math.min(launchTiming.capPollMs, remaining), signal);
-    throwIfCancelled(signal, 'launch_game');
-    const next = await listInstances(config);
-    throwIfCancelled(signal, 'launch_game');
-    polls++;
-    // One failed poll is one poll: what an earlier one read is still the best account there is
-    if (next) summary = next;
-    if (next && next.cap === 0) return { freed: false, summary, polls };
-    // An unreadable list is no reason to stop trying: the launcher itself refuses again if it must,
-    // and a list reporting no cap is a launcher with no cap to be at
-    if (!next || next.cap === null || next.count < next.cap) return { freed: true, summary, polls };
-    if (Date.now() >= deadline) return { freed: false, summary, polls };
-  }
-}
-
 export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null, { launchedPort = null, launchedPortUntil = Infinity, signal = null, pendingLaunch = null } = {}) {
   const { budgetMs: budget, intervalMs: interval } = resolvePollBudget(timeoutMs, intervalMs);
 
@@ -2456,6 +2486,7 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
   let lastStage = null;
   let lastTimedOut = false;
   let lastPort = null;
+  let answeredAfterFailure = false;
 
   for (;;) {
     throwIfCancelled(signal, 'The wait for the game');
@@ -2481,6 +2512,10 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
         lastStage = "main-thread";
         throw new Error("The game's main thread did not answer the ping's round trip");
       }
+      if (watcher?.reason) {
+        answeredAfterFailure = true;
+        break;
+      }
       const elapsed = secondsSoFar();
       return {
         success: true,
@@ -2494,11 +2529,12 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
       throwIfCancelled(signal, 'The wait for the game');
       lastError = err.message;
       console.error(`Attempt ${attempts}: ${err.message}`);
-      if (isHandshakeRefusal(err)) {
+      if (isHandshakeRefusal(err) && err.refusal === 'token' && activeConfig().placed?.host) {
+        lastStage = "token";
+      } else if (isHandshakeRefusal(err)) {
         const elapsed = secondsSoFar();
         return { success: false, state: "handshake-refused", message: err.message, lastError, attempts, elapsed };
-      }
-      if (err.stage === "handshake") {
+      } else if (err.stage === "handshake") {
         lastStage = "handshake";
         lastTimedOut = err.code === HANDSHAKE_TIMEOUT;
       } else if (lastStage === "ping") {
@@ -2531,7 +2567,8 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
     return {
       success: false,
       state: "launcher-failed",
-      message: `The launcher ${watcher.reason} after ${elapsed}s (${attempts} attempts) without leaving a game that answers`,
+      message: `The launcher ${watcher.reason} after ${elapsed}s (${attempts} attempts)` +
+        (answeredAfterFailure ? `, though port ${lastPort} answered` : ' without leaving a game that answers'),
       lastError,
       attempts,
       elapsed,
@@ -2553,6 +2590,17 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
       success: false,
       state: "no-port",
       message: `${noPortMessage(activeConfig())} (${attempts} attempts, ${elapsed}s)`,
+      lastError,
+      attempts,
+      elapsed,
+    };
+  }
+
+  if (lastStage === "token") {
+    return {
+      success: false,
+      state: "handshake-refused",
+      message: `${asSentence(lastError)} The token was still refused ${tail}.`,
       lastError,
       attempts,
       elapsed,
@@ -2585,6 +2633,9 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
   } else if (answeredStage) {
     state = "connection-dropped";
     message = `${PortLabel} accepted a connection that was then closed ${tail}: ${lastError}`;
+  } else if (placedConnectionHold(activeConfig())) {
+    state = running === true ? "connection-refused" : "unknown";
+    message = `Could not connect to ${portLabel} ${tail}: ${placedConnectionHold(activeConfig())}.`;
   } else if (running === null && activeConfig().remote) {
     state = "unknown";
     message = `Could not reach ${targetDescription()} ${tail}: ${lastError}`;
@@ -2668,42 +2719,6 @@ async function confirmGameStarted(config, { budgetMs = launchTiming.startConfirm
   }
 }
 
-function capReachedMessage(config, capReport, capPolls, capStart) {
-  if (capReport?.cap === 0) {
-    return `The configured launcher allows no instances to run (its cap is 0), so instance ${config.id} was not started.`;
-  }
-  const holders = capReport?.holders?.map(entry => (entry.launching ? `${entry.id} (launching)` : entry.id)).join(', ');
-  const unlisted = capReport ? Math.max(0, capReport.count - capReport.holders.length) : 0;
-  const unlistedText = unlisted > 0
-    ? ` ${unlisted} slot${unlisted === 1 ? ' is' : 's are'} held by ${unlisted === 1 ? 'a launch' : 'launches'} with no instance in the list yet` +
-      (capReport.unparsed > 0 ? `, or by ${unlisted === 1 ? 'an instance on a line' : 'instances on lines'} that could not be parsed.` : '.')
-    : '';
-  const reserved = unlisted > 0 || Boolean(capReport?.holders.some(entry => entry.launching));
-  const listIsFull = capReport?.cap !== null && capReport?.cap !== undefined && capReport.count >= capReport.cap;
-  // Four endings, and only the first of them knows who holds the slots
-  let who;
-  if (capReport && listIsFull) {
-    who = (holders ? ` Instances holding the slots: ${holders}.` : '') + unlistedText;
-  } else if (capReport) {
-    const inUse = `${capReport.count}${capReport.cap !== null ? ` of ${capReport.cap}` : ''}` +
-      (reserved ? ` slot${capReport.count === 1 ? '' : 's'} in use` : ' running');
-    who = ` The launcher's list last showed ` +
-      (capReport.count === 0 ? 'no instances running' : `${inUse}${holders ? ` (${holders})` : ''}`) +
-      `, yet the launcher refused this launch.` + unlistedText;
-  } else if (capPolls > 0) {
-    who = ` The launcher's instance list could not be read on any attempt, so which instances hold the slots is unknown.`;
-  } else {
-    who = ` The wait ran out before the launcher's instance list could be checked, so which instances hold the slots is unknown.`;
-  }
-  const unparsed = capReport?.unparsed > 0
-    ? ` ${capReport.unparsed} line${capReport.unparsed === 1 ? '' : 's'} of that list could not be parsed, so the ` +
-      `instance${capReport.unparsed === 1 ? ' it describes is' : 's they describe are'} missing from it.`
-    : '';
-  return `The configured launcher refused this launch at its instance cap${capReport?.cap ? ` of ${capReport.cap}` : ''} ` +
-    `and no slot came free in the ${((Date.now() - capStart) / 1000).toFixed(1)}s it was waited for, so instance ` +
-    `${config.id} was not started.` + who + unparsed;
-}
-
 const REMOTE_KEYS = ['host', 'port', 'tokenFile'];
 
 function parseRemote(args) {
@@ -2717,18 +2732,8 @@ function parseRemote(args) {
   const missing = REMOTE_KEYS.filter((key) => remote[key] === undefined || remote[key] === null);
   if (missing.length > 0) throw refuse(`needs ${missing.join(', ')}`);
 
-  let host = remote.host;
-  const bracketed = typeof host === 'string' ? /^\[(.*)\]$/.exec(host) : null;
-  if (bracketed && net.isIPv6(bracketed[1])) host = bracketed[1];
-  if (typeof host !== 'string' || host === '' || /[\s/[\]]/.test(host) || (host.includes(':') && !net.isIPv6(host))) {
-    throw refuse(`host must be a host name or address alone, with no scheme, port, path or whitespace, got ${JSON.stringify(remote.host)}`);
-  }
-  if (!Number.isInteger(remote.port) || remote.port < 1 || remote.port > 65535) {
-    throw refuse(`port must be an integer from 1 to 65535, got ${JSON.stringify(remote.port)}`);
-  }
-  if (typeof remote.tokenFile !== 'string' || !path.isAbsolute(remote.tokenFile)) {
-    throw refuse(`tokenFile must be an absolute path on this machine, got ${JSON.stringify(remote.tokenFile)}`);
-  }
+  const { address, problem } = parseRemoteAddress(remote);
+  if (problem) throw refuse(problem);
 
   const flags = ['steam', 'vanilla', 'restart'].filter((flag) => args[flag] === true);
   if (String(args.launchArgs ?? '').trim()) flags.push('launchArgs');
@@ -2738,7 +2743,7 @@ function parseRemote(args) {
       `nothing on the remote game's machine. Nothing was changed.`
     );
   }
-  return { host, port: remote.port, tokenFile: remote.tokenFile };
+  return address;
 }
 
 async function pingRemote(signal) {
@@ -2790,12 +2795,22 @@ async function switchedAwayNote(previousTarget, nextTarget) {
     `Switch back and use stop_game to stop it.`;
 }
 
-async function launchGame(args, signal = null) {
+async function launchGame(args, signal, order) {
   if (args.remote !== undefined) return declareRemote(args, signal);
   // The probe and the root settle what this session has before the target moves anywhere
   await resolveTarget();
   const hasInstance = await instanceTargetReady();
   const nextTarget = args.steam || !hasInstance ? 'steam' : 'instance';
+  if (nextTarget !== 'instance') return launchResolved({ args, signal, hasInstance, nextTarget, stopper: null });
+  const stopper = instanceLaunchStopper(order);
+  try {
+    return await launchResolved({ args, signal, hasInstance, nextTarget, stopper });
+  } finally {
+    instanceLaunchStops.delete(stopper);
+  }
+}
+
+async function launchResolved({ args, signal, hasInstance, nextTarget, stopper }) {
   const previousTarget = reportedTarget();
   const config = nextTarget === 'instance' ? sessionInstance() : userGame();
   // A launch that meant to start this session's instance and could not has to say why, in the
@@ -2809,6 +2824,7 @@ async function launchGame(args, signal = null) {
   let switchNote = null;
   const withTargetNotes = (payload) => ({
     ...payload,
+    ...(reportedTarget() === 'instance' ? placedRemoteField(sessionInstance()) : {}),
     target: reportedTarget(),
     ...(switchNote ? { targetNote: switchNote } : {}),
     ...(instanceReason ? { instanceReason } : {}),
@@ -2884,11 +2900,14 @@ async function launchGame(args, signal = null) {
   const beforeSwitch = snapshotTarget();
   boundCalls.push('launch_game');
   let release = () => {};
-  const releaseInstance = () => release();
+  const releaseInstance = () => {
+    if (stopper) instanceLaunchStops.delete(stopper);
+    release();
+  };
   try {
     await setTarget(nextTarget);
     if (config.isAgentInstance) release = await acquireInstanceOp();
-    return await launchOnTarget({ args, signal, config, nextTarget, hasInstance, launch, requested, vanilla, withTargetNotes, beforeSwitch, releaseInstance });
+    return await launchOnTarget({ args, signal, config, nextTarget, hasInstance, launch, requested, vanilla, withTargetNotes, beforeSwitch, releaseInstance, stopped: stopper?.signal ?? null });
   } finally {
     await withdrawWrapperArgs(launch.prepare);
     releaseInstance();
@@ -2909,7 +2928,30 @@ function likelyCauses(launch, state) {
   return named.length > 0 ? ` Likely causes: ${named.join('; ')}.` : '';
 }
 
-async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, launch, requested, vanilla, withTargetNotes, beforeSwitch, releaseInstance }) {
+function launchEndedByStop({ config, launch, withTargetNotes, note = null, spawnedFirst = null, capRefusals = null }) {
+  const waited = spawnedFirst === null ? null : ((Date.now() - spawnedFirst) / 1000).toFixed(1);
+  const refused = capRefusals === 1 ? 'its one launch' : `each of its ${capRefusals} launches`;
+  return withTargetNotes({
+    success: false,
+    launchCommand: launch.display,
+    state: "stopped",
+    message: spawnedFirst === null
+      ? `A stop_game of instance ${config.id} arrived before \`${launch.display}\` was run, so nothing was launched.`
+      : capRefusals !== null
+        ? `A stop_game of instance ${config.id} ended this launch's wait between relaunches of \`${launch.display}\` at the ` +
+          `configured launcher's instance cap after ${waited}s, the launcher having refused ${refused}. No launch command ` +
+          `was left running.`
+        : `A stop_game of instance ${config.id} ended this launch's wait for \`${launch.display}\` after ${waited}s. ` +
+          `The launch command was left running, for the configured launcher's stop, which runs next, to end.`,
+    ...(note ? { note } : {}),
+  });
+}
+
+async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, launch, requested, vanilla, withTargetNotes, beforeSwitch, releaseInstance, stopped }) {
+  if (stopped?.aborted) {
+    throwIfCancelled(signal, 'launch_game');
+    return launchEndedByStop({ config, launch, withTargetNotes });
+  }
   // On an instance the cwd rule decides whether a game of ours is running: a ping answered by
   // somebody else's game on a port we no longer own must never refuse this launch
   const ownsGame = config.isAgentInstance ? (await isGameRunning(config)) === true : true;
@@ -2943,7 +2985,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
       ...(config.isAgentInstance
         ? {
             instance: { id: config.id, port: unityClient.port },
-            logs: { umm: config.ummLog, player: config.playerLog },
+            logs: instanceLogPaths(config),
           }
         : {}),
     });
@@ -2960,16 +3002,19 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
   }
 
   if (!gameRunning && !args.restart && (await isGameRunning(config)) === true) {
+    const relaunch = relaunchAdvice(await lastLaunch(nextTarget));
     return withTargetNotes({
       success: false,
       alreadyRunning: true,
-      message:
-        "A Broforce process is running but the Unity Inspector Mod is not responding on TCP. " +
-        `The mod may have failed to load. Use ${relaunchAdvice(await lastLaunch(nextTarget))} to stop and relaunch.`,
+      message: config.placed
+        ? `${capitalized(targetDescription(nextTarget))} is running on another machine, but its Unity Inspector Mod ` +
+          `did not answer: ${placedConnectionHold(config)}. Use ${relaunch} to stop and relaunch.`
+        : "A Broforce process is running but the Unity Inspector Mod is not responding on TCP. " +
+          `The mod may have failed to load. Use ${relaunch} to stop and relaunch.`,
     });
   }
 
-  if (!gameRunning && (await isGameRunning(config)) === null) {
+  if (!gameRunning && !config.isAgentInstance && (await isGameRunning(config)) === null) {
     return withTargetNotes({
       success: false,
       state: "unknown",
@@ -2996,13 +3041,13 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
 
   throwIfCancelled(signal, 'launch_game');
   let stoppedFirst = false;
-  if (args.restart && (gameRunning || (await isGameRunning(config)) === true)) {
-    stoppedFirst = true;
+  if (args.restart && (config.isAgentInstance || gameRunning || (await isGameRunning(config)) === true)) {
     unityClient.disconnect('launch_game restarted the game before this command was answered');
     // As in stop_game: the refusal check can settle the root, and the kill takes the config
     // that leaves behind
     const signalRefusal = await steamKillRefusal();
     const killResult = await killGame({ config: activeConfig(), signalRefusal });
+    stoppedFirst = !config.isAgentInstance || killResult.killed === true;
     console.error(`launch_game: ${killResult.detail}`);
 
     const survivors = killResult.survivors ?? [];
@@ -3033,14 +3078,12 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
   let spawned = 0;
   const spawnLauncher = async () => {
     try {
-      const outputFile = !config.isAgentInstance && launch.waitsOnExit ? launchOutputFile() : null;
+      const outputFile = launch.waitsOnExit ? launchOutputFile(config.isAgentInstance ? 'instance' : 'steam') : null;
       spawnedAt = Date.now();
       const child = await spawnDetached(launch.command, launch.args, {
-        captureStderr: config.isAgentInstance,
         stderrTo: outputFile ? { file: outputFile, limitBytes: LAUNCH_OUTPUT_LIMIT_BYTES } : null,
       });
-      if (config.isAgentInstance) launcherStderr = collectLauncherStderr(child);
-      else if (outputFile) launcherStderr = collectLaunchOutput(child, outputFile, signal);
+      if (outputFile) launcherStderr = collectLaunchOutput(child, outputFile, signal);
       spawned++;
       return child;
     } catch (err) {
@@ -3073,8 +3116,15 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
     );
   }
   const ignoredArgsNote = noteParts.length > 0 ? noteParts.join(' ') : null;
+  if (stopped?.aborted) {
+    throwIfCancelled(signal, 'launch_game');
+    return launchEndedByStop({ config, launch, withTargetNotes, note: ignoredArgsNote });
+  }
+  // A cancel and a stop_game of the instance alike end the wait on the launch command
+  const waitSignal = stopped ? (signal ? AbortSignal.any([signal, stopped]) : stopped) : signal;
 
   let watcher = launcherExitWatcher(await spawnLauncher());
+  const spawnedFirst = spawnedAt;
   const carried = carriedByLaunch(launch, requested, args.launchArgs);
   recordLaunch(nextTarget, carried);
   // The port this launch's launcher allocated, which the wait may use before its game is up
@@ -3083,11 +3133,23 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
 
   // Waiting the launcher out is what carries an instance launch's verdict, and it is also the
   // window a first launch has to claim the id in: the watch ends with the launch command
+  let launcherWaitedS = launchTiming.instanceBudgetMs / 1000;
   const waitOutLauncher = async () => {
-    const wait = waitForLauncherExit(watcher, Date.now() + launchTiming.instanceBudgetMs, signal);
+    const waitStart = Date.now();
+    const ceiling = waitStart + launchTiming.launchCommandMs;
+    let extended = false;
+    const wait = (async () => {
+      let exited = await waitForLauncherExit(watcher, waitStart + launchTiming.instanceBudgetMs, waitSignal);
+      while (!exited && Date.now() < ceiling && await launchPending(watcher, config)) {
+        extended = true;
+        exited = await waitForLauncherExit(watcher, Math.min(Date.now() + launchTiming.startPollMs, ceiling), waitSignal);
+      }
+      return exited;
+    })();
     const claim = claimed ? null : claimInstanceWhenCreated(config, wait);
     const exited = await wait;
     if (exited) exitedAt = Date.now();
+    launcherWaitedS = extended ? Number(((Date.now() - waitStart) / 1000).toFixed(1)) : launchTiming.instanceBudgetMs / 1000;
     if (claim) claimed = (await claim) !== null;
     return exited;
   };
@@ -3097,41 +3159,42 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
   // way, under the same budget and cap rules; only the port and the inspector are skipped
   let launcherExited = null;
   if (config.isAgentInstance) {
-    let exited = await waitOutLauncher();
-    let capExpired = false;
+    let exited;
     let capStart = null;
-    let capDeadline = null;
-    // The last list anyone could read, and whether the list was ever asked at all: the wait
-    // that happens to end the loop says nothing about the polls that came before it
-    let capReport = null;
-    let capPolls = 0;
-
-    while (exited && exited.code === INSTANCE_CAP_EXIT) {
-      // The wait starts when the launcher first says the cap is full, not before it ran
-      if (capDeadline === null) {
-        capStart = Date.now();
-        capDeadline = capStart + launchTiming.capWaitMs;
-      }
-      const slot = await waitForCapSlot(config, capDeadline, signal);
-      capPolls += slot.polls;
-      if (slot.summary) capReport = slot.summary;
-      if (!slot.freed) {
-        capExpired = true;
-        break;
-      }
-      throwIfCancelled(signal, 'launch_game');
-      watcher = launcherExitWatcher(await spawnLauncher());
+    let attempts = 1;
+    let betweenRelaunches = false;
+    try {
       exited = await waitOutLauncher();
+      capStart = Date.now();
+      while (exited?.code === INSTANCE_CAP_EXIT) {
+        const remaining = capStart + launchTiming.capWaitMs - Date.now();
+        if (remaining <= 0) break;
+        betweenRelaunches = true;
+        await pause(Math.min(launchTiming.capPollMs, remaining), waitSignal);
+        throwIfCancelled(waitSignal, 'launch_game');
+        betweenRelaunches = false;
+        watcher = launcherExitWatcher(await spawnLauncher());
+        attempts++;
+        exited = await waitOutLauncher();
+      }
+    } catch (err) {
+      if (!stopped?.aborted || signal?.aborted) throw err;
+      return launchEndedByStop({
+        config, launch, withTargetNotes, note: ignoredArgsNote, spawnedFirst, capRefusals: betweenRelaunches ? attempts : null,
+      });
     }
     releaseInstance();
 
-    if (capExpired || (exited && exited.code === INSTANCE_CAP_EXIT)) {
+    if (exited?.code === INSTANCE_CAP_EXIT) {
+      const refused = attempts === 1
+        ? 'refused its one launch'
+        : `refused each of its ${attempts} launches over ${((Date.now() - capStart) / 1000).toFixed(1)}s`;
       return withTargetNotes({
         success: false,
         launchCommand: launch.display,
         state: "cap-reached",
-        message: capReachedMessage(config, capReport, capPolls, capStart ?? Date.now()),
-        ...(capReport?.holders ? { runningInstances: capReport.holders } : {}),
+        message: `The configured launcher was at its instance cap and ${refused}, so instance ${config.id} was not started.` +
+          (await launchOutputQuote(config, launcherStderr)),
         ...(ignoredArgsNote ? { note: ignoredArgsNote } : {}),
       });
     }
@@ -3139,28 +3202,35 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
     launcherExited = exited;
 
     if (!watcher.reason && !vanilla) {
-      // Only a port file this launch wrote is this launch's allocation
-      launchedPort = await waitForInstancePort(config, { notBeforeMs: spawnedAt });
+      // Only a record or port file this launch wrote is this launch's
+      const taken = await waitForLaunchEndpoint(config, { notBeforeMs: spawnedAt });
       throwIfCancelled(signal, 'launch_game');
-      if (launchedPort === null) {
+      if (taken === null) {
         const writtenAt = await fileMtimeMs(config.portFile);
+        const recordAt = await fileMtimeMs(config.endpointFile);
+        const earlier = (at) => `${((spawnedAt - at) / 1000).toFixed(1)}s before this launch started (${new Date(at).toISOString()})`;
+        const staleRecord = recordAt !== null && recordAt < spawnedAt;
+        const record = staleRecord
+          ? `the endpoint record at ${config.endpointFile} is an earlier run's, written ${earlier(recordAt)}`
+          : `no endpoint record has been written to ${config.endpointFile}`;
         let about;
-        if (writtenAt === null) {
-          about = `no inspector port has been written to ${config.portFile}`;
-        } else if (writtenAt >= spawnedAt) {
+        if (writtenAt !== null && writtenAt >= spawnedAt) {
           const contents = String(await readPortFileText(config) ?? '').trim();
           about = `the port file at ${config.portFile} written by this launch does not hold a ` +
             `usable port: '${contents.slice(0, 40)}'`;
+        } else if (writtenAt === null && !staleRecord) {
+          about = `neither an inspector port has been written to ${config.portFile} nor an endpoint record to ${config.endpointFile}`;
+        } else if (writtenAt === null) {
+          about = `${record}, and no inspector port has been written to ${config.portFile}`;
         } else {
           // A port file this launch did not write is an earlier run's allocation, which the
           // launcher may since have handed to another instance
-          about = `the port file at ${config.portFile} is an earlier run's allocation, written ` +
-            `${((spawnedAt - writtenAt) / 1000).toFixed(1)}s before this launch started ` +
-            `(${new Date(writtenAt).toISOString()})`;
+          about = `the port file at ${config.portFile} is an earlier run's allocation, written ${earlier(writtenAt)}, ` +
+            `and ${record}`;
         }
         // A launcher still running has not failed to write the port; it has not got there yet
         const what = exited === null
-          ? `\`${launch.display}\` was still running after ${launchTiming.instanceBudgetMs / 1000}s and was ` +
+          ? `\`${launch.display}\` was still running after ${launcherWaitedS}s and was ` +
             `left to finish, and ${about}`
           : `\`${launch.display}\` finished after ${((exitedAt - spawnedAt) / 1000).toFixed(1)}s and ${about}`;
         return withTargetNotes({
@@ -3172,16 +3242,36 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
           ...(ignoredArgsNote ? { note: ignoredArgsNote } : {}),
         });
       }
-      launchedPortUntil = Math.floor((await fileMtimeMs(config.portFile)) ?? Date.now()) + launchTiming.portReservationMs;
-      pointClient(launchedPort, config);
+      if (taken.placed) {
+        await pointClientAtTarget();
+      } else {
+        launchedPort = taken.port;
+        launchedPortUntil = Math.floor((await fileMtimeMs(config.portFile)) ?? Date.now()) + launchTiming.portReservationMs;
+        pointClient(launchedPort, config);
+      }
       // The next command re-checks ownership, and a scan from before the launch would deny it
       invalidateGameProcessScan();
+    }
+
+    const recordAt = vanilla && !watcher.reason ? await fileMtimeMs(config.endpointFile) : null;
+    if (recordAt !== null && recordAt < spawnedAt) {
+      return withTargetNotes({
+        success: false,
+        launchCommand: launch.display,
+        vanilla: true,
+        state: "no-process",
+        message: `\`${launch.display}\` ${exited === null ? `was still running after ${launcherWaitedS}s` : 'exited cleanly'}, ` +
+          `but the endpoint record at ${config.endpointFile} is an earlier run's, written ` +
+          `${((spawnedAt - recordAt) / 1000).toFixed(1)}s before this launch started (${new Date(recordAt).toISOString()}), ` +
+          `so it says nothing of the game this launch started.` + (await launchFailureTail(config, launcherStderr, spawnedAt)),
+        ...(ignoredArgsNote ? { note: ignoredArgsNote } : {}),
+      });
     }
   }
 
   if (vanilla) {
     const steamLead = nextTarget === 'steam' && hasInstance;
-    return vanillaOutcome({ signal, config, nextTarget, launch, carried, steamLead, watcher, launcherExited, launcherStderr, spawnedAt, ignoredArgsNote, withTargetNotes });
+    return vanillaOutcome({ signal, config, nextTarget, launch, carried, steamLead, watcher, launcherExited, launcherWaitedS, launcherStderr, spawnedAt, ignoredArgsNote, withTargetNotes });
   }
 
   const waitsOnUserLaunch = !config.isAgentInstance && launch.waitsOnExit;
@@ -3210,7 +3300,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
       ...(config.isAgentInstance
         ? {
             instance: { id: config.id, port: unityClient.port },
-            logs: { umm: config.ummLog, player: config.playerLog },
+            logs: instanceLogPaths(config),
             ...(running ? { runningInstances: running } : {}),
           }
         : {}),
@@ -3251,23 +3341,20 @@ export async function launchPending(watcher, config) {
   return running === false;
 }
 
-async function vanillaOutcome({ signal, config, nextTarget, launch, carried, steamLead, watcher, launcherExited, launcherStderr, spawnedAt, ignoredArgsNote, withTargetNotes }) {
+async function vanillaOutcome({ signal, config, nextTarget, launch, carried, steamLead, watcher, launcherExited, launcherWaitedS, launcherStderr, spawnedAt, ignoredArgsNote, withTargetNotes }) {
   const label = config.isAgentInstance ? `instance ${config.id}` : 'Broforce';
   const noInspector = `Started ${label} without mods, so the Unity Inspector Mod is not loaded and nothing will ` +
     `answer on the inspector port. Relaunch it with ` +
     `${relaunchAdvice(carried, { call: true, steamLead })} to drive it.`;
   const note = ignoredArgsNote ? { note: ignoredArgsNote } : {};
 
-  // An instance has already been waited out under its own budget; waiting again would only
+  // An instance has already been waited out under its own rules; waiting again would only
   // add a second budget to a launcher that was left running
-  const vanillaBudgetMs = config.isAgentInstance
-    ? launchTiming.instanceBudgetMs
-    : launchTiming.vanillaExitWaitMs;
   let finished = launcherExited !== null;
-  let waitedS = vanillaBudgetMs / 1000;
+  let waitedS = config.isAgentInstance ? launcherWaitedS : launchTiming.vanillaExitWaitMs / 1000;
   if (!config.isAgentInstance && launch.waitsOnExit) {
     const waitStart = Date.now();
-    finished = await within(watcher.exit.then(() => true), vanillaBudgetMs, signal, false);
+    finished = await within(watcher.exit.then(() => true), launchTiming.vanillaExitWaitMs, signal, false);
     throwIfCancelled(signal, 'launch_game');
     let extended = false;
     while (!finished && Date.now() - waitStart < launchTiming.launchCommandMs && await launchPending(watcher, config)) {
@@ -3323,12 +3410,14 @@ async function vanillaOutcome({ signal, config, nextTarget, launch, carried, ste
     vanilla: true,
     message: noInspector +
       (finished || !launch.waitsOnExit ? '' : ` The launch command was still running after ${waitedS}s and was left to finish.`) +
-      (started === 'unknown' ? ' Process detection is unavailable, so whether the game is running could not be checked.' : ''),
+      (started !== 'unknown' ? ''
+        : config.placed ? ` Whether its game is running could not be checked: ${placedConnectionHold(config)}.`
+        : ' Process detection is unavailable, so whether the game is running could not be checked.'),
     ...note,
   });
 }
 
-async function stopGame(args) {
+async function stopGame(args, order) {
   const pointed = activeConfig();
   if (pointed.remote) {
     return {
@@ -3352,6 +3441,7 @@ async function stopGame(args) {
     );
   }
 
+  if (config.isAgentInstance) stopInstanceLaunches(order);
   const releaseInstance = config.isAgentInstance ? await acquireInstanceOp() : () => {};
   try {
     let killResult;
@@ -3514,7 +3604,7 @@ function captureOnly(raw) {
 }
 
 async function captureOptions(args) {
-  const remote = Boolean(activeConfig().remote);
+  const remote = Boolean(activeConfig().remote || activeConfig().placed?.host);
   const givenGameOut = args.gameOut !== undefined && args.gameOut !== null && String(args.gameOut).trim() !== '';
   if (remote && givenGameOut) {
     throw new Error(
@@ -3648,6 +3738,7 @@ export async function handleToolCall(request, { signal = null } = {}) {
 async function callTool(request, signal) {
   const name = request.params.name;
   const args = withoutNullArguments(request.params.arguments ?? {});
+  const order = ++callsStarted;
   const bound = !TARGET_FREE_TOOLS.has(name) && name !== 'launch_game' && name !== 'stop_game';
   if (bound) boundCalls.push(name);
   if (name === 'launch_game') launchesRunning++;
@@ -3926,6 +4017,7 @@ async function callTool(request, signal) {
               gameStart: () => gameStartTime(activeConfig()),
               crashLog: (sinceMs) => gameStdoutTail(activeConfig(), sinceMs),
               refreshLogs: endpoint ? () => withLogMirrors(unityClient, endpoint) : null,
+              mirrorOutlivesGame: Boolean(endpoint && activeConfig().placed),
               toolArguments: toolArguments(),
               signal,
             }),
@@ -4008,11 +4100,11 @@ async function callTool(request, signal) {
       }
 
       case "launch_game":
-        result = await launchGame(args, signal);
+        result = await launchGame(args, signal, order);
         break;
 
       case "stop_game":
-        result = await stopGame(args);
+        result = await stopGame(args, order);
         break;
 
       default:

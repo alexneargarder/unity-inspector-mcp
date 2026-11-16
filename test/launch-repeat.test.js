@@ -345,6 +345,7 @@ test('a launch prunes other sessions\' records idle for a week, and nothing it d
   const files = {
     'idle.json': now - week - 1000, 'fresh.json': now - week + 60000, 'kept.json': now - 2 * week, 'notes.txt': now - 2 * week, 'bad id!.json': now - 2 * week,
     'idle.steam.stderr': now - week - 1000, 'fresh.steam.stderr': now - week + 60000, 'kept.steam.stderr': now - 2 * week, 'notes.stderr': now - 2 * week,
+    'idle.instance.stderr': now - week - 1000, 'fresh.instance.stderr': now - week + 60000, 'kept.instance.stderr': now - 2 * week,
   };
   for (const [name, mtime] of Object.entries(files)) {
     await fs.writeFile(path.join(root, name), '{}');
@@ -352,7 +353,7 @@ test('a launch prunes other sessions\' records idle for a week, and nothing it d
   }
   await fs.mkdir(path.join(root, 'dir.json'));
   await pruneLaunchRecords(root, path.join(root, 'kept.json'), { nowMs: now });
-  assert.deepEqual((await fs.readdir(root)).sort(), ['bad id!.json', 'dir.json', 'fresh.json', 'fresh.steam.stderr', 'kept.json', 'kept.steam.stderr', 'notes.stderr', 'notes.txt']);
+  assert.deepEqual((await fs.readdir(root)).sort(), ['bad id!.json', 'dir.json', 'fresh.instance.stderr', 'fresh.json', 'fresh.steam.stderr', 'kept.instance.stderr', 'kept.json', 'kept.steam.stderr', 'notes.stderr', 'notes.txt']);
 
   await fs.mkdir(LAUNCH_RECORDS_SCRATCH, { recursive: true });
   const idle = path.join(LAUNCH_RECORDS_SCRATCH, 'idle-session.json');

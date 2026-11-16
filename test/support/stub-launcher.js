@@ -9,9 +9,7 @@ import { serveConnection } from './stub-server.js';
 // live under `instancesRoot`, and a server that confused the two would derive every path from here
 export const STUB_GAME_ROOT = '/opt/stub-launcher/game';
 
-// A launcher that meets the launch contract and starts no game: it writes `port` and then `game.pid`,
-// exits 75 while a control file says the cap is full, and answers `instance list --json`.
-// BROFORCE_INSTANCE_CMD points straight at it, so nothing here can reach a real launcher.
+// A launcher that meets the launch contract and starts no game; the files under its root that steer it are listed in `.claude/rules/testing.md`
 export async function writeStubLauncher(binDir, instancesRoot) {
   const script = path.join(binDir, 'stub-launcher');
   await fs.mkdir(binDir, { recursive: true });
@@ -19,6 +17,47 @@ export async function writeStubLauncher(binDir, instancesRoot) {
 root="\${STUB_INSTANCES_ROOT:-${instancesRoot}}"
 stamp() { printf '[2026-01-02 03:04:05] %s\\n' "$1" >> "$dir/launch.log"; }
 printf '%s\\n' "$*" >> "$root/calls.log"
+vanilla=0
+for arg in "$@"; do [ "$arg" = --vanilla ] && vanilla=1; done
+
+# A launch that places its game on another machine: the token copy first, then the record, replaced whole
+write_endpoint() {
+  if [ -f "$root/endpoint-malformed" ]; then
+    cat "$root/endpoint-malformed" > "$dir/endpoint.tmp"
+  else
+    fields=""
+    if [ -s "$root/endpoint-port" ] && [ "$vanilla" = 0 ]; then
+      mkdir -p "$root/tokens"
+      token_file="$root/tokens/$id.token"
+      (umask 077; cat "$root/endpoint-token" > "$token_file.tmp") && mv "$token_file.tmp" "$token_file"
+      host=$(cat "$root/endpoint-host" 2>/dev/null || printf 127.0.0.1)
+      fields="\\"host\\":\\"$host\\",\\"port\\":$(cat "$root/endpoint-port"),\\"tokenFile\\":\\"$token_file\\","
+    fi
+    state=$(cat "$root/endpoint-state" 2>/dev/null || printf up)
+    reason=""
+    [ -s "$root/endpoint-reason" ] && reason=",\\"reason\\":\\"$(sed 's/[\\"\\\\]/\\\\&/g' "$root/endpoint-reason")\\""
+    printf '{%s"watch":"%s","state":"%s"%s}\\n' "$fields" "$(cat "$root/endpoint-watch")" "$state" "$reason" > "$dir/endpoint.tmp"
+  fi
+  # A record an earlier run left behind, as far as its modification time tells
+  [ -f "$root/endpoint-stale" ] && touch -d "@$(($(date +%s) - 60))" "$dir/endpoint.tmp"
+  mv "$dir/endpoint.tmp" "$dir/endpoint"
+  # The game's token changes after the launch, and the watcher copies it once endpoint-token-copy appears
+  if [ -f "$root/endpoint-token-late" ] && [ -n "\${token_file:-}" ]; then
+    (
+      waited=0
+      while [ ! -f "$root/endpoint-token-copy" ] && [ "$waited" -lt 600 ]; do sleep 0.1; waited=$((waited + 1)); done
+      if [ -f "$root/endpoint-token-copy" ]; then
+        (umask 077; cat "$root/endpoint-token-late" > "$token_file.tmp") && mv "$token_file.tmp" "$token_file"
+      fi
+      : > "$root/endpoint-token-copied"
+    ) </dev/null >/dev/null 2>&1 &
+  fi
+}
+
+# What a launcher that cannot reach the other machine does to the record: it reads lost, saying why
+mark_lost() {
+  "${process.execPath}" -e 'const fs = require("fs"); const [file, reason] = process.argv.slice(1); const record = JSON.parse(fs.readFileSync(file, "utf8")); fs.writeFileSync(file + ".tmp", JSON.stringify({ ...record, state: "lost", reason }) + "\\n"); fs.renameSync(file + ".tmp", file);' "$dir/endpoint" "$1"
+}
 
 while [ "\${1#-}" != "\${1:-}" ] && [ "$1" != --help ] && [ "$1" != --args-help ]; do shift; done
 
@@ -51,7 +90,6 @@ case "$1" in
 esac
 
 if [ "$1" = instance ] && [ "$2" = list ]; then
-  [ -s "$root/slow-list" ] && sleep "$(cat "$root/slow-list")"
   if [ -s "$root/list-fails-after" ]; then
     left=$(cat "$root/list-fails-after")
     [ "$left" -le 0 ] && exit 1
@@ -60,9 +98,9 @@ if [ "$1" = instance ] && [ "$2" = list ]; then
   if [ -f "$root/list.json" ]; then
     cat "$root/list.json"
   elif [ -n "\${STUB_STAGE_ROOT:-}" ]; then
-    printf '{"instancesRoot":"%s","root":"%s","stageRoot":"%s","cap":8}\\n' "$root" '${STUB_GAME_ROOT}' "$STUB_STAGE_ROOT"
+    printf '{"instancesRoot":"%s","root":"%s","stageRoot":"%s"}\\n' "$root" '${STUB_GAME_ROOT}' "$STUB_STAGE_ROOT"
   else
-    printf '{"instancesRoot":"%s","root":"%s","cap":8}\\n' "$root" '${STUB_GAME_ROOT}'
+    printf '{"instancesRoot":"%s","root":"%s"}\\n' "$root" '${STUB_GAME_ROOT}'
   fi
   exit 0
 fi
@@ -91,6 +129,11 @@ if [ "$action" = launch ] && [ ! -d "$dir" ]; then
   [ -f "$root/create-late" ] && sleep 1
   mkdir -p "$dir/profile"
 fi
+# A stop or remove of an id with no instance creates none
+if [ ! -d "$dir" ] && [ "$action" != launch ]; then
+  [ "$action" = stop ] && [ -f "$root/stop-fails" ] && exit 4
+  exit 0
+fi
 mkdir -p "$dir"
 
 case "$action" in
@@ -99,6 +142,31 @@ case "$action" in
     if [ ! -d "$dir/profile" ]; then
       stamp "instance profile missing: $dir/profile"
       exit 1
+    fi
+    # The launcher's own lock on the id: a second launch of it refuses while the first still runs
+    if [ -d "$dir/.launch-lock" ]; then
+      stamp "launch: instance $id is already being launched"
+      printf 'Error: instance %s is already being launched by another process; nothing was started\\n' "$id" >&2
+      exit 1
+    fi
+    # A launch that runs on after the server that started it is gone: held until outlive-server-gone,
+    # it writes to its stderr, then holds the id's lock until outlive-release and places the game
+    if [ -f "$root/outlive-launch" ]; then
+      rm -f "$root/outlive-launch"
+      mkdir "$dir/.launch-lock"
+      stamp "launch: copying the stage"
+      printf 'launch: copying the stage\\n' >&2
+      waited=0
+      while [ ! -f "$root/outlive-server-gone" ] && [ "$waited" -lt 600 ]; do sleep 0.1; waited=$((waited + 1)); done
+      printf 'launch: still copying the stage after the server that started it went\\n' >&2
+      : > "$root/outlive-wrote"
+      waited=0
+      while [ ! -f "$root/outlive-release" ] && [ "$waited" -lt 600 ]; do sleep 0.1; waited=$((waited + 1)); done
+      write_endpoint
+      rmdir "$dir/.launch-lock"
+      stamp "launch: ready on another machine"
+      : > "$root/outlive-finished"
+      exit 0
     fi
     if [ -f "$root/stderr-only" ]; then
       printf 'launch: no display could be created for this instance\n' >&2
@@ -110,13 +178,29 @@ case "$action" in
       stamp "launch: set up"
       exit 0
     fi
+    # A launch held until a stop of the id ends it, as the contract has a stop end an in-flight launch
+    if [ -f "$root/held-until-stop" ]; then
+      stamp "launch: copying the stage"
+      waited=0
+      while [ ! -f "$root/held-stopped" ] && [ "$waited" -lt 1200 ]; do sleep 0.1; waited=$((waited + 1)); done
+      stamp "launch: ended by a stop of instance $id"
+      printf 'Error: launch: ended by a stop of instance %s\n' "$id" >&2
+      exit 1
+    fi
+    # A launch that copies a stage before it starts anything, held for that many seconds
+    if [ -s "$root/held-launch" ]; then
+      stamp "launch: copying the stage"
+      sleep "$(cat "$root/held-launch")"
+    fi
     if [ -s "$root/cap-refusals" ]; then
       left=$(cat "$root/cap-refusals")
       printf '%s' "$((left - 1))" > "$root/cap-refusals"
       [ "$((left - 1))" -le 0 ] && rm -f "$root/cap-refusals"
       # A port this refusal leaves behind is not the next launch's allocation
       [ -f "$root/decoy-port" ] && cat "$root/decoy-port" > "$dir/port"
-      stamp "launch: cap reached: 8 running: busy-one, busy-two"
+      date +%s%3N >> "$root/cap-refusal-times"
+      printf '%s\\n' "$$" >> "$root/cap-refusal-pids"
+      printf 'Error: cap reached: 2 of 2 slots in use by: busy-one, busy-two (refusal %s)\\n' "$(wc -l < "$root/cap-refusal-times" | tr -d ' ')" >&2
       exit 75
     fi
     if [ -f "$root/slow-fail" ]; then
@@ -139,7 +223,19 @@ case "$action" in
       stamp "launch: ready"
       exit 0
     fi
+    if [ -f "$dir/endpoint" ] && grep -q '"state":"lost"' "$dir/endpoint"; then
+      if [ -s "$root/endpoint-unreachable" ]; then
+        printf 'launch: the game of instance %s on another machine could not be reached to settle its lost record: %s\\n' "$id" "$(cat "$root/endpoint-unreachable")" >&2
+        exit 1
+      fi
+      rm -f "$dir/endpoint"
+    fi
     stamp "launch: syncing the profile"
+    if [ -f "$root/endpoint-watch" ]; then
+      write_endpoint
+      stamp "launch: ready on another machine"
+      exit 0
+    fi
     if [ -f "$root/allocated-port" ] && [ ! -f "$root/skip-port" ]; then
       cat "$root/allocated-port" > "$dir/port"
       printf '4242\\n' > "$dir/game.pid"
@@ -148,13 +244,29 @@ case "$action" in
     exit 0
     ;;
   stop)
+    [ -f "$root/held-until-stop" ] && : > "$root/held-stopped"
+    if [ -f "$root/stop-held" ] && [ ! -f "$root/stop-released" ]; then
+      : > "$root/stop-holding"
+      waited=0
+      while [ ! -f "$root/stop-released" ] && [ "$waited" -lt 600 ]; do sleep 0.1; waited=$((waited + 1)); done
+    fi
     if [ -s "$root/stop-refused" ]; then
       stamp "$(cat "$root/stop-refused")"
       printf 'Error: %s\\n' "$(cat "$root/stop-refused")" >&2
       exit 1
     fi
+    if [ -f "$dir/endpoint" ] && [ -s "$root/endpoint-unreachable" ]; then
+      mark_lost "$(cat "$root/endpoint-unreachable")"
+      stamp "stop: $(cat "$root/endpoint-unreachable")"
+      printf 'stop: %s\\n' "$(cat "$root/endpoint-unreachable")" >&2
+      exit 1
+    fi
     stamp "stop: done"
-    rm -f "$dir/game.pid"
+    if [ -f "$root/endpoint-stop-leaves" ]; then
+      rm -f "$dir/game.pid"
+      exit 0
+    fi
+    rm -f "$dir/game.pid" "$dir/endpoint"
     [ -f "$root/stop-fails" ] && exit 4
     exit 0
     ;;
@@ -198,6 +310,17 @@ export async function seedInstanceDir(instanceDir) {
   return instanceDir;
 }
 
+// What the launcher's watcher does to the record while the game runs: replace it whole, or remove it
+export async function writeEndpointRecord(instanceDir, record) {
+  const file = path.join(instanceDir, 'endpoint');
+  await fs.mkdir(instanceDir, { recursive: true });
+  await fs.writeFile(`${file}.tmp`, typeof record === 'string' ? record : `${JSON.stringify(record)}\n`);
+  await fs.rename(`${file}.tmp`, file);
+  return file;
+}
+
+export const removeEndpointRecord = (instanceDir) => fs.rm(path.join(instanceDir, 'endpoint'), { force: true });
+
 export function fakeInspector({ answers = true, hello = 'accept' } = {}) {
   return new Promise((resolve, reject) => {
     const sockets = [];
@@ -227,46 +350,23 @@ export function fakeInspector({ answers = true, hello = 'accept' } = {}) {
 
 // The launcher prints its list as JSON Lines: a header carrying instancesRoot — the stub's own
 // instances root, which is where the server learns where instances live — stageRoot where the
-// launcher stages one, its own unrelated `root`, and cap from a launcher that caps running
-// instances, an undefined cap being one that reports none. Then one line per instance directory.
-// The fixtures are that layout and nothing else.
-const instanceLine = (entry, extra = {}) => JSON.stringify({
-  id: String(entry.id),
-  running: entry.running ? 1 : 0,
-  pid: entry.pid ?? null,
-  port: entry.port ?? null,
-  display: entry.display ?? '',
-  last_launch: entry.last_launch ?? 1788687953,
-  stale: entry.stale ?? 0,
-  ...extra,
-});
-
+// launcher stages one and its own unrelated `root`, then one line per instance directory. The
+// fixtures are that layout and nothing else.
 export function instanceListJsonl(
-  cap,
   instances = [],
   instancesRoot = process.env.STUB_INSTANCES_ROOT,
   stageRoot = process.env.STUB_STAGE_ROOT,
 ) {
   return [
-    JSON.stringify({ instancesRoot, root: STUB_GAME_ROOT, stageRoot, cap }),
-    ...instances.map(entry => instanceLine(entry)),
-  ].join('\n') + '\n';
-}
-
-// A launcher admitting launches by reservation adds the header's count of slots in use and each
-// line's launching flag, beside a launched_by the server never reads
-export function reservingListJsonl(cap, count, instances = []) {
-  return [
-    JSON.stringify({
-      root: STUB_GAME_ROOT,
-      instancesRoot: process.env.STUB_INSTANCES_ROOT,
-      stageRoot: process.env.STUB_STAGE_ROOT,
-      cap,
-      count,
-    }),
-    ...instances.map(entry => instanceLine(entry, {
-      launched_by: entry.running ? { session_id: '', session_name: 'user shell' } : null,
-      launching: entry.launching ? 1 : 0,
+    JSON.stringify({ instancesRoot, root: STUB_GAME_ROOT, stageRoot }),
+    ...instances.map(entry => JSON.stringify({
+      id: String(entry.id),
+      running: entry.running ? 1 : 0,
+      pid: entry.pid ?? null,
+      port: entry.port ?? null,
+      display: entry.display ?? '',
+      last_launch: entry.last_launch ?? 1788687953,
+      stale: entry.stale ?? 0,
     })),
   ].join('\n') + '\n';
 }

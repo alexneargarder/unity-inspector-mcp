@@ -366,7 +366,7 @@ test('UNITY_INSPECTOR_PORT and UNITY_INSPECTOR_LOG belong to the user\'s game al
 test('game_state carries the target, the instance and the logs with no game answering', { timeout: 30000, skip: !isLinux }, async () => {
   await fs.mkdir(instanceDir, { recursive: true });
   await fs.writeFile(portFile, '9931');
-  await fs.writeFile(path.join(root, 'list.json'), instanceListJsonl(8, [
+  await fs.writeFile(path.join(root, 'list.json'), instanceListJsonl([
     { id: 'other-session', running: true, pid: 944835, port: 9930, display: ':2' },
   ]));
 
@@ -413,7 +413,7 @@ test('game_state merges the server\'s fields over the game\'s own answer', { tim
   });
   await fs.mkdir(instanceDir, { recursive: true });
   await fs.writeFile(portFile, String(game.port));
-  await fs.writeFile(listFile, instanceListJsonl(8, [
+  await fs.writeFile(listFile, instanceListJsonl([
     { id: SESSION, running: true, pid: 900, port: game.port },
     { id: 'other-session', running: true, pid: 944835, port: 9930 },
   ]));

@@ -117,6 +117,10 @@ export function startStubServer(onRequest, { hello = 'accept', host = '127.0.0.1
         hellos: state.hellos,
         firstLines: state.firstLines,
         lines: state.lines,
+        // What the mod's server restarting does to the connections it holds
+        dropConnections: () => {
+          for (const socket of sockets) socket.destroy();
+        },
         close: () => new Promise((done) => {
           for (const socket of sockets) socket.destroy();
           server.close(() => done());
