@@ -12,7 +12,7 @@ import { startStubServer, reply } from './support/stub-server.js';
 
 const isLinux = process.platform === 'linux';
 const SESSION = 'target-session-8c02';
-// The server canonicalises the instances root the launcher reports, and TMPDIR can be a symlink
+// The server canonicalizes the instances root the launcher reports, and TMPDIR can be a symlink
 const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'instances-')));
 const binDir = await fs.mkdtemp(path.join(os.tmpdir(), 'launcher-bin-'));
 const { instanceDir, stagePath } = await useStubLauncher({ session: SESSION, root, binDir });
@@ -184,7 +184,7 @@ test('with no launcher configured every game process is the user\'s', { timeout:
 
   assert.equal(await resolveTarget(), 'steam');
   // Nothing here knows where instances live, so a game running in one cannot be told from the
-  // user's own — the documented behaviour with no launcher configured
+  // user's own — the documented behavior with no launcher configured
   assert.equal(activeConfig().instancesRoot, null);
   assert.equal(await isGameRunning(activeConfig()), true);
 });

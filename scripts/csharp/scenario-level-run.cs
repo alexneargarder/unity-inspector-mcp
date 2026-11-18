@@ -1394,8 +1394,8 @@ public class ScenarioLevelRunner : MonoBehaviour
         {
             bool waypointMoved = Mathf.Abs(wpCol - d.PathCol) > 4 || Mathf.Abs(wpRow - d.PathRow) > 3;
             PathPoint node = agent.CurrentNode;
-            bool midManoeuvre = agent.CurrentPath != null && (!bro.IsOnGround() || (node != null && node.moveMode != PathMoveMode.Normal));
-            if (gameNow >= d.NextPathAt && !midManoeuvre && (agent.CurrentPath == null || waypointMoved || gameNow - d.NextPathAt > 2f))
+            bool midManeuver = agent.CurrentPath != null && (!bro.IsOnGround() || (node != null && node.moveMode != PathMoveMode.Normal));
+            if (gameNow >= d.NextPathAt && !midManeuver && (agent.CurrentPath == null || waypointMoved || gameNow - d.NextPathAt > 2f))
             {
                 NavPath path = PathfindingController.FindPath(new GridPoint(col, row), new GridPoint(wpCol, wpRow), agent.capabilities, 10f);
                 if (path != null && !OnMapFloor(path)) agent.CurrentPath = path;

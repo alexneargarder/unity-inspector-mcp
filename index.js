@@ -14,12 +14,12 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-import { COMMAND_CANCELLED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, cancelledError, defaultPort, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
+import { COMMAND_CANCELED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, canceledError, defaultPort, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
 import { captureCommandHelp, configuredGameHost, isLoopbackHost, parseStatStartTicks, remoteEndpoint, activeUmmLog, composeExtraLaunchArgs, forgetCommandHelp, gameBuild, gameDataLocations, setUnplaceableInstancesCheck, gameStartTime, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, isGameRunning, isWsl, killGame, listInstances, ownedGameProcesses, parseRemoteAddress, probeInstanceMode, readEndpointRecord, readValidatedPidfile, removeInstance, resolveLaunchCommand, runCommandCapture, spawnDetached, userGameOutOfReach } from './lib/game-process.js';
 import { INSTANCE_ID_ENV, NO_INSTANCE_REASONS, instanceConfig, launcherConfig, ownInstanceMode, steamConfig, withRoot } from './lib/instance.js';
 import { LAUNCH_REFUSED, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, withdrawWrapperArgs } from './lib/steam-launch.js';
 import { tokenizeCommand } from './lib/command-line.js';
-import { backdropColour, screenshotReply } from './lib/backdrop.js';
+import { backdropColor, screenshotReply } from './lib/backdrop.js';
 import { CAPTURE_FILE, CAPTURE_STATES_DIR, DEFAULT_SETTLE_MS, DEFAULT_STATES_PATH, DEFAULT_SWAP_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, REPORT_FILE, STATES_COPY_NAME, claimLeaseMs, fetchLeaseMs, formatLogTail, isAbsoluteGamePath, outDirProblem, parseLevel, releaseClaim, runCapture, teardownGame } from './lib/animation-capture.js';
 import {
   argumentTypeProblems,
@@ -72,8 +72,8 @@ const LAUNCHER_RETRY_MS = 15000;
 
 const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-function throwIfCancelled(signal, what) {
-  if (signal?.aborted) throw cancelledError(what);
+function throwIfCanceled(signal, what) {
+  if (signal?.aborted) throw canceledError(what);
 }
 
 async function within(promise, ms, signal = null, fallback = undefined) {
@@ -946,8 +946,8 @@ function argsHelpBlock(text) {
 
 function parseArgsHelp(text) {
   const sections = {};
-  let label = 'unlabelled';
-  let labelled = false;
+  let label = 'unlabeled';
+  let labeled = false;
   let held = [];
   const close = () => {
     const body = held.join('\n').trim();
@@ -957,9 +957,9 @@ function parseArgsHelp(text) {
   for (const raw of String(text).replace(/\r\n/g, '\n').split('\n')) {
     const line = raw.trimEnd();
     if (ARGS_HELP_HEADER.test(line)) {
-      if (labelled) close();
+      if (labeled) close();
       else held = [];
-      labelled = true;
+      labeled = true;
       label = ARGS_HELP_LABELS[line] ?? null;
       continue;
     }
@@ -1089,8 +1089,8 @@ function steamArgumentHelp(withSteamFlag) {
 
 function renderArgumentHelp(instance, launch) {
   const known = (capture) => capture !== null && capture !== UNSETTLED && !capture.unknown;
-  const blockFor = (capture, launchLabel) => capture.sections[launchLabel] ?? capture.sections.unlabelled ?? null;
-  const labelled = (capture) => capture.sections.instance !== undefined || capture.sections.plain !== undefined;
+  const blockFor = (capture, launchLabel) => capture.sections[launchLabel] ?? capture.sections.unlabeled ?? null;
+  const labeled = (capture) => capture.sections.instance !== undefined || capture.sections.plain !== undefined;
 
   if (instance === null) {
     if (launch === null) {
@@ -1103,7 +1103,7 @@ function renderArgumentHelp(instance, launch) {
       : "\n\nArguments the configured launch command accepts, in its own words:" + argsHelpQuote(block);
   }
 
-  if (known(instance) && instance === launch && !labelled(instance)) {
+  if (known(instance) && instance === launch && !labeled(instance)) {
     const block = blockFor(instance, 'plain');
     return block === null
       ? "\n\nThe configured launcher publishes no argument help, so launchArgs pass through to either launch as given."
@@ -1417,7 +1417,7 @@ export async function ownerIdentity() {
   if (wrapperIdentity !== null) return wrapperIdentity;
   try {
     const stat = await fs.readFile(`/proc/${WRAPPER_PID}/stat`, 'utf8');
-    // comm is parenthesised and may hold spaces, so the fields after it are what gets counted
+    // comm is parenthesized and may hold spaces, so the fields after it are what gets counted
     const afterComm = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
     const startTime = afterComm[19];
     if (!/^\d+$/.test(String(startTime))) return null;
@@ -1834,7 +1834,7 @@ function toolDefinitions({ launchHelp = "" } = {}) {
             },
             backdrop: {
               type: ["boolean", "string"],
-              description: "Only characters, guns and effects, on a flat colour: true (#FF00FF) or #RRGGBB.",
+              description: "Only characters, guns and effects, on a flat color: true (#FF00FF) or #RRGGBB.",
             },
           },
         },
@@ -2488,7 +2488,7 @@ async function repeatRefusal(target, args, requested) {
 // once it has finished, and its exit 75 is the cap refusal
 async function waitForLauncherExit(watcher, deadline, signal = null) {
   const exited = await within(watcher.exit, Math.max(0, deadline - Date.now()), signal, null);
-  throwIfCancelled(signal, 'launch_game');
+  throwIfCanceled(signal, 'launch_game');
   return exited;
 }
 
@@ -2511,7 +2511,7 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
   let answeredAfterFailure = false;
 
   for (;;) {
-    throwIfCancelled(signal, 'The wait for the game');
+    throwIfCanceled(signal, 'The wait for the game');
     attempts++;
     try {
       // The instance's port is re-resolved every attempt: a game that comes up mid-wait is what
@@ -2548,7 +2548,7 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
         elapsed,
       };
     } catch (err) {
-      throwIfCancelled(signal, 'The wait for the game');
+      throwIfCanceled(signal, 'The wait for the game');
       lastError = err.message;
       console.error(`Attempt ${attempts}: ${err.message}`);
       if (isHandshakeRefusal(err) && err.refusal === 'token' && activeConfig().placed?.host) {
@@ -2579,7 +2579,7 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
     await within(watcher?.failure ?? new Promise(() => {}), Math.min(interval, remaining), signal);
-    throwIfCancelled(signal, 'The wait for the game');
+    throwIfCanceled(signal, 'The wait for the game');
     if (watcher?.reason) break;
     if (Date.now() >= deadline && !(pending && Date.now() < ceiling)) break;
   }
@@ -2737,7 +2737,7 @@ async function confirmGameStarted(config, { budgetMs = launchTiming.startConfirm
     }
     if (Date.now() >= deadline) return upSince !== null ? 'running' : answered ? 'gone' : 'unknown';
     await pause(Math.min(launchTiming.startPollMs, Math.max(0, deadline - Date.now())), signal);
-    throwIfCancelled(signal, 'launch_game');
+    throwIfCanceled(signal, 'launch_game');
   }
 }
 
@@ -2981,7 +2981,7 @@ function launchEndedByStop({ config, launch, withTargetNotes, note = null, spawn
 
 async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, launch, requested, vanilla, withTargetNotes, beforeSwitch, releaseInstance, stopped }) {
   if (stopped?.aborted) {
-    throwIfCancelled(signal, 'launch_game');
+    throwIfCanceled(signal, 'launch_game');
     return launchEndedByStop({ config, launch, withTargetNotes });
   }
   // On an instance the cwd rule decides whether a game of ours is running: a ping answered by
@@ -3071,7 +3071,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
     throw new Error(`Could not prepare the Steam launch: ${err.message}. Nothing was launched and nothing was stopped.`);
   }
 
-  throwIfCancelled(signal, 'launch_game');
+  throwIfCanceled(signal, 'launch_game');
   let stoppedFirst = false;
   if (args.restart && (config.isAgentInstance || gameRunning || (await isGameRunning(config)) === true)) {
     unityClient.disconnect('launch_game restarted the game before this command was answered');
@@ -3093,7 +3093,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
         ...(survivors.length > 0 ? { survivors } : {}),
       });
     }
-    throwIfCancelled(signal, 'launch_game');
+    throwIfCanceled(signal, 'launch_game');
   }
   vanillaGames.delete(nextTarget);
 
@@ -3140,7 +3140,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
       signal,
     }));
   } catch (err) {
-    if (err.code === COMMAND_CANCELLED) throw err;
+    if (err.code === COMMAND_CANCELED) throw err;
     await restoreTarget(beforeSwitch);
     throw new Error(
       `Could not write ${err.wrapperArgs ? `the launch arguments to ${err.wrapperArgs}` : 'the Proton override'}: ${err.message}. ` +
@@ -3149,7 +3149,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
   }
   const ignoredArgsNote = noteParts.length > 0 ? noteParts.join(' ') : null;
   if (stopped?.aborted) {
-    throwIfCancelled(signal, 'launch_game');
+    throwIfCanceled(signal, 'launch_game');
     return launchEndedByStop({ config, launch, withTargetNotes, note: ignoredArgsNote });
   }
   // A cancel and a stop_game of the instance alike end the wait on the launch command
@@ -3203,7 +3203,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
         if (remaining <= 0) break;
         betweenRelaunches = true;
         await pause(Math.min(launchTiming.capPollMs, remaining), waitSignal);
-        throwIfCancelled(waitSignal, 'launch_game');
+        throwIfCanceled(waitSignal, 'launch_game');
         betweenRelaunches = false;
         watcher = launcherExitWatcher(await spawnLauncher());
         attempts++;
@@ -3236,7 +3236,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
     if (!watcher.reason && !vanilla) {
       // Only a record or port file this launch wrote is this launch's
       const taken = await waitForLaunchEndpoint(config, { notBeforeMs: spawnedAt });
-      throwIfCancelled(signal, 'launch_game');
+      throwIfCanceled(signal, 'launch_game');
       if (taken === null) {
         const writtenAt = await fileMtimeMs(config.portFile);
         const recordAt = await fileMtimeMs(config.endpointFile);
@@ -3387,13 +3387,13 @@ async function vanillaOutcome({ signal, config, nextTarget, launch, carried, ste
   if (!config.isAgentInstance && launch.waitsOnExit) {
     const waitStart = Date.now();
     finished = await within(watcher.exit.then(() => true), launchTiming.vanillaExitWaitMs, signal, false);
-    throwIfCancelled(signal, 'launch_game');
+    throwIfCanceled(signal, 'launch_game');
     let extended = false;
     while (!finished && Date.now() - waitStart < launchTiming.launchCommandMs && await launchPending(watcher, config)) {
       extended = true;
       const left = launchTiming.launchCommandMs - (Date.now() - waitStart);
       finished = await within(watcher.exit.then(() => true), Math.min(launchTiming.startPollMs, left), signal, false);
-      throwIfCancelled(signal, 'launch_game');
+      throwIfCanceled(signal, 'launch_game');
     }
     if (extended) waitedS = Number(((Date.now() - waitStart) / 1000).toFixed(1));
   }
@@ -3482,7 +3482,7 @@ async function stopGame(args, order) {
     if (!config.isAgentInstance && (await isGameRunning(config)) === false) {
       killResult = {
         killed: false,
-        detail: `No Broforce process is running for ${targetDescription()}, so nothing was signalled.`,
+        detail: `No Broforce process is running for ${targetDescription()}, so nothing was signaled.`,
       };
     } else {
       unityClient.disconnect('stop_game stopped the game before this command was answered');
@@ -3686,7 +3686,7 @@ async function captureOptions(args) {
     includeLethal: args.includeLethal === true,
     allowSideEffects: args.allowSideEffects === true,
     only: captureOnly(args.only),
-    backdrop: backdropColour(args.backdrop),
+    backdrop: backdropColor(args.backdrop),
   };
 }
 

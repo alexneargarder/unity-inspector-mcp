@@ -490,7 +490,7 @@ test('an answer the server wrote before it died reaches the client, and only onc
   assert.deepEqual(replies[0].result, { answered: true }, `answered ${JSON.stringify(replies[0].error)}`);
 });
 
-test('a cancelled request is forgotten: its late answer is dropped and a later restart fails nothing for it', { timeout: 60000, skip: !posix }, async (t) => {
+test('a canceled request is forgotten: its late answer is dropped and a later restart fails nothing for it', { timeout: 60000, skip: !posix }, async (t) => {
   const w = startWrapper();
   t.after(() => w.stop());
   await w.initialize(0);
@@ -503,5 +503,5 @@ test('a cancelled request is forgotten: its late answer is dropped and a later r
 
   w.send({ jsonrpc: '2.0', id: 602, method: 'tools/call', params: { name: 'restart_server', arguments: {} } });
   assert.ok(await w.waitFor((m) => m.id === 602, 15000), 'restart_server did not answer');
-  assert.equal(w.messages.some((m) => m.id === 600 || m.id === 601), false, 'a cancelled request was answered');
+  assert.equal(w.messages.some((m) => m.id === 600 || m.id === 601), false, 'a canceled request was answered');
 });

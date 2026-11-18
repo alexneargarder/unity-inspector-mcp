@@ -430,7 +430,7 @@ test('with the test marker absent, defaultProcReader hands out one reader of the
   assert.ok((await reader.pids()).includes(String(process.pid)), 'it reads the real /proc');
 });
 
-test('a real kill under UNITY_INSPECTOR_TEST refuses without signalling, and the liveness probe still answers', { skip: process.platform === 'win32' }, async (t) => {
+test('a real kill under UNITY_INSPECTOR_TEST refuses without signaling, and the liveness probe still answers', { skip: process.platform === 'win32' }, async (t) => {
   const { realKill } = await import('../lib/game-process.js');
   const child = spawn('sleep', ['30'], { stdio: 'ignore' });
   t.after(() => child.kill('SIGKILL'));

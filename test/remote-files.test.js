@@ -13,7 +13,7 @@ import { startStubServer } from './support/stub-server.js';
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'remote-files-'));
 
 const { handleToolCall, resetTargetResolution, setLaunchResolver, setTarget, unityClient } = await import('../index.js');
-const { LINUX_GAME_COMM, setKillSignaller, setProcReader } = await import('../lib/game-process.js');
+const { LINUX_GAME_COMM, setKillSignaler, setProcReader } = await import('../lib/game-process.js');
 const { sessionFolder } = await import('../lib/instance.js');
 const { LOG_READ_MAX_BYTES } = await import('../lib/log-delta.js');
 const {
@@ -34,7 +34,7 @@ let resolved = 0;
 test.after(async () => {
   unityClient.disconnect();
   setProcReader(null);
-  setKillSignaller(null);
+  setKillSignaler(null);
   setLaunchResolver();
   delete process.env.UNITY_INSPECTOR_LOG;
   await fs.rm(scratch, { recursive: true, force: true });
@@ -47,7 +47,7 @@ beforeEach(() => {
   setProcReader(reader);
   procCalls = calls;
   kill = recordingKill();
-  setKillSignaller(kill);
+  setKillSignaler(kill);
   resolved = 0;
   setLaunchResolver(async () => {
     resolved++;

@@ -113,7 +113,7 @@ test('a game whose main thread does not answer is main-thread-hung, not ready', 
   assert.equal(pings, 3, 'a hung main thread is polled again');
 });
 
-test('a cancelled wait_for_game stops polling and frees the connection for the next call', { timeout: 30000 }, async () => {
+test('a canceled wait_for_game stops polling and frees the connection for the next call', { timeout: 30000 }, async () => {
   onPing = () => {};
   const controller = new AbortController();
   const started = Date.now();
@@ -122,10 +122,10 @@ test('a cancelled wait_for_game stops polling and frees the connection for the n
 
   const response = await waiting;
   assert.equal(response.isError, true);
-  assert.match(textOf(response), /wait for the game was cancelled/);
+  assert.match(textOf(response), /wait for the game was canceled/);
   assert.ok(Date.now() - started < 3000, 'the wait ran on after its cancellation');
 
   onPing = (request, socket) => reply(socket, request.id, { message: 'pong' });
   const ping = await handleToolCall({ params: { name: 'ping', arguments: {} } });
-  assert.match(textOf(ping), /pong/, 'the cancelled ping no longer holds the connection');
+  assert.match(textOf(ping), /pong/, 'the canceled ping no longer holds the connection');
 });

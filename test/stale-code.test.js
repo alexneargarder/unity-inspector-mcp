@@ -68,8 +68,8 @@ test('changedSince reports a file with a later mtime and a deleted one, and noth
 });
 
 test('a call whose runCall rejects keeps rejecting', async (t) => {
-  t.mock.method(unityClient, 'runCall', () => Promise.reject(new Error('cancelled')));
-  await assert.rejects(handleToolCall({ params: { name: 'list_scripts', arguments: {} } }), /^Error: cancelled$/);
+  t.mock.method(unityClient, 'runCall', () => Promise.reject(new Error('canceled')));
+  await assert.rejects(handleToolCall({ params: { name: 'list_scripts', arguments: {} } }), /^Error: canceled$/);
 });
 
 async function copiedServer(t, env = {}) {

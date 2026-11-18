@@ -18,7 +18,7 @@ paths:
 | S | a state that damages, disturbs or kills: `levelChanges`, `suppressed`, `damageCalls` | not produced by any step: only a live sweep reaches it |
 | C | a step call (`RunGun`, `StartHanging`, `AttachToZipline`), the `written` flags and `gunFrame`; a provided ladder or zipline | not produced by any step: only a live sweep reaches it |
 | N | a box whose strip passes the GPU texture limit; `capture.json` after an unload mid-sweep | not produced by any step: only a live sweep reaches it |
-| C | `backdrop`: strips on the flat colour, the contribution check's second render through it too, a blank capture against the colour | not produced by any step: only a live sweep reaches it |
+| C | `backdrop`: strips on the flat color, the contribution check's second render through it too, a blank capture against the color | not produced by any step: only a live sweep reaches it |
 | S | a sweep on a remote target: strips and `capture.json` fetched into `out` matching a local sweep's, the `hold` lease | not produced by any step: a step cannot declare a remote target, since `run_test_script` refuses `launch_game`; RC covers the server's side |
 
 ## execute_code

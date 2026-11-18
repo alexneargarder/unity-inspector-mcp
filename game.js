@@ -161,20 +161,20 @@ function ask(socketPath, request) {
     let socket = null;
     let settled = false;
     const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
-    const stopListening = () => { for (const signal of signals) process.off(signal, signalled); };
+    const stopListening = () => { for (const signal of signals) process.off(signal, signaled); };
     const settle = (fn) => {
       if (settled) return;
       settled = true;
       stopListening();
       fn();
     };
-    function signalled(signal) {
+    function signaled(signal) {
       settle(() => {
         socket?.destroy();
         resolve({ signal });
       });
     }
-    for (const signal of signals) process.on(signal, signalled);
+    for (const signal of signals) process.on(signal, signaled);
 
     connectTo(socketPath).then((connected) => {
       socket = connected;
@@ -222,7 +222,7 @@ async function callCommand(argv) {
     return unreachable(socket, err);
   }
   if (answer.signal) {
-    log(`Cancelled: ${answer.signal} arrived before ${tool} was answered`);
+    log(`Canceled: ${answer.signal} arrived before ${tool} was answered`);
     return EXIT_FAILED;
   }
   if (answer.response === null) {

@@ -11,7 +11,7 @@
     public static readonly string[] MapRootTypes = { "MapController" };
     public static readonly string[] SkippedCameraLayers = { "UI", "FLUI", "Victory", "Cutscene" };
 
-    public const string DefaultColour = "#FF00FF";
+    public const string DefaultColor = "#FF00FF";
     private const int KeptMark = 1;
     private const int HiddenMark = 2;
     private const int ThrowableMark = 4;
@@ -20,14 +20,14 @@
 
     private static readonly Dictionary<Type, int> typeMarks = new Dictionary<Type, int>();
 
-    public static Color32 ParseColour(string hex)
+    public static Color32 ParseColor(string hex)
     {
         int value;
         if (hex == null || hex.Length != 7 || hex[0] != '#'
             || !int.TryParse(hex.Substring(1), System.Globalization.NumberStyles.AllowHexSpecifier,
                 System.Globalization.CultureInfo.InvariantCulture, out value))
         {
-            throw new Exception("backdrop must be a colour as #RRGGBB, got '" + hex + "'");
+            throw new Exception("backdrop must be a color as #RRGGBB, got '" + hex + "'");
         }
         return new Color32((byte)((value >> 16) & 0xFF), (byte)((value >> 8) & 0xFF), (byte)(value & 0xFF), 255);
     }
@@ -98,11 +98,11 @@
     private static int ObjectMarks(Transform t)
     {
         int marks = 0;
-        MonoBehaviour[] behaviours = t.GetComponents<MonoBehaviour>();
-        for (int i = 0; i < behaviours.Length; i++)
+        MonoBehaviour[] behaviors = t.GetComponents<MonoBehaviour>();
+        for (int i = 0; i < behaviors.Length; i++)
         {
             // A component whose script is missing comes back null
-            if (behaviours[i] != null) marks |= TypeMarks(behaviours[i].GetType());
+            if (behaviors[i] != null) marks |= TypeMarks(behaviors[i].GetType());
         }
         return marks;
     }
@@ -192,7 +192,7 @@
         return a.depth.CompareTo(b.depth);
     }
 
-    public static int Render(RenderTexture target, Camera temp, Color32 colour, List<Renderer> hidden)
+    public static int Render(RenderTexture target, Camera temp, Color32 color, List<Renderer> hidden)
     {
         List<Renderer> disabled = new List<Renderer>();
         List<Camera> cameras;
@@ -210,7 +210,7 @@
             try
             {
                 RenderTexture.active = target;
-                GL.Clear(true, true, colour);
+                GL.Clear(true, true, color);
             }
             finally
             {
@@ -241,7 +241,7 @@
 
     public static string Screenshot(string hex)
     {
-        Color32 colour = ParseColour(hex);
+        Color32 color = ParseColor(hex);
         int width = Mathf.Max(1, Screen.width);
         int height = Mathf.Max(1, Screen.height);
         RenderTexture previousActive = RenderTexture.active;
@@ -254,7 +254,7 @@
         {
             target.Create();
             temp = CreateCamera();
-            if (Render(target, temp, colour, HiddenRenderers()) == 0) throw new Exception("no screen camera to render");
+            if (Render(target, temp, color, HiddenRenderers()) == 0) throw new Exception("no screen camera to render");
 
             image = new Texture2D(width, height, TextureFormat.RGB24, false);
             RenderTexture.active = target;

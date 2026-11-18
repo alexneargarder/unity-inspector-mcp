@@ -12,7 +12,7 @@ import { conditionalProcReader, fakeFileSystem, fakeProcReader } from './support
 
 const isLinux = process.platform === 'linux';
 const SESSION = 'launch-session-a41f';
-// The server canonicalises the instances root the launcher reports, and TMPDIR can be a symlink
+// The server canonicalizes the instances root the launcher reports, and TMPDIR can be a symlink
 const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'instances-')));
 const binDir = await fs.mkdtemp(path.join(os.tmpdir(), 'launcher-bin-'));
 const { instanceDir, launcher, stagePath } = await useStubLauncher({ session: SESSION, root, binDir });
@@ -33,13 +33,13 @@ const {
   unityClient,
   userGame,
 } = await import('../index.js');
-const { LINUX_GAME_COMM, forgetGameDataLocations, gameDataLocations, instanceModeChecked, invalidateGameProcessScan, lastSpawnOptions, resetInstanceModeProbe, setKillSignaller, setProcReader, setStderrDrainProgram } = await import('../lib/game-process.js');
+const { LINUX_GAME_COMM, forgetGameDataLocations, gameDataLocations, instanceModeChecked, invalidateGameProcessScan, lastSpawnOptions, resetInstanceModeProbe, setKillSignaler, setProcReader, setStderrDrainProgram } = await import('../lib/game-process.js');
 const { launchOutputFile } = await import('../lib/session-stores.js');
 
 const inspector = await fakeInspector();
 test.after(() => inspector.close());
 test.after(() => setProcReader(null));
-test.after(() => setKillSignaller());
+test.after(() => setKillSignaler());
 test.after(() => fs.rm(root, { recursive: true, force: true }));
 test.after(() => fs.rm(binDir, { recursive: true, force: true }));
 
@@ -747,12 +747,12 @@ test('a launcher that answers after startup has its running instance claimed and
   assert.match((await fs.readFile(ownerFile, 'utf8')).trim(), OWNER_LINE_RE);
 });
 
-// A game of the user's own, and a signaller that records what it was sent and lets the process die
-function gameRunning(pid, cwd, signalled) {
+// A game of the user's own, and a signaler that records what it was sent and lets the process die
+function gameRunning(pid, cwd, signaled) {
   const alive = new Set([pid]);
   setProcReader(fakeProcReader({ [pid]: { comm: LINUX_GAME_COMM, cwd, startTicks: 100 } }));
-  setKillSignaller((target, signal) => {
-    if (signal !== 0) signalled.push(`${signal} ${target}`);
+  setKillSignaler((target, signal) => {
+    if (signal !== 0) signaled.push(`${signal} ${target}`);
     if (!alive.has(target)) {
       const error = new Error('ESRCH');
       error.code = 'ESRCH';
@@ -763,20 +763,20 @@ function gameRunning(pid, cwd, signalled) {
   });
 }
 
-const userGameRunning = (signalled) => gameRunning(800, '/home/x/.local/share/broforce-linux', signalled);
-const foreignInstanceRunning = (signalled) => gameRunning(800, path.join(root, 'other-session', 'work'), signalled);
+const userGameRunning = (signaled) => gameRunning(800, '/home/x/.local/share/broforce-linux', signaled);
+const foreignInstanceRunning = (signaled) => gameRunning(800, path.join(root, 'other-session', 'work'), signaled);
 
 const clearProcessStubs = () => {
   setProcReader(null);
-  setKillSignaller();
+  setKillSignaler();
 };
 
 test('a stop after the root is discovered acts on the config that knows it', { timeout: 40000, skip: !isLinux }, async (t) => {
   withoutSessionId();
   await control('list-fails-after', '0');
-  const signalled = [];
+  const signaled = [];
   // Another session's instance game, which only the discovered root tells from the user's own
-  foreignInstanceRunning(signalled);
+  foreignInstanceRunning(signaled);
   t.after(clearProcessStubs);
 
   assert.equal(await resolveTarget(), 'steam');
@@ -788,7 +788,7 @@ test('a stop after the root is discovered acts on the config that knows it', { t
 
   const stopped = payload(await stop());
 
-  assert.deepEqual(signalled, [], "another session's instance was signalled");
+  assert.deepEqual(signaled, [], "another session's instance was signaled");
   assert.equal(stopped.success, false, stopped.message);
   assert.match(stopped.message, /No Broforce process is running for the user's game/);
 });
@@ -797,8 +797,8 @@ test('with no launcher configured the user\'s game is stopped as it always was',
   const configured = process.env.BROFORCE_INSTANCE_CMD;
   delete process.env.BROFORCE_INSTANCE_CMD;
   resetTargetResolution();
-  const signalled = [];
-  userGameRunning(signalled);
+  const signaled = [];
+  userGameRunning(signaled);
   t.after(() => {
     process.env.BROFORCE_INSTANCE_CMD = configured;
     clearProcessStubs();
@@ -808,13 +808,13 @@ test('with no launcher configured the user\'s game is stopped as it always was',
   const stopped = payload(await stop());
 
   assert.equal(stopped.success, true, stopped.message);
-  assert.deepEqual(signalled, ['SIGTERM 800']);
+  assert.deepEqual(signaled, ['SIGTERM 800']);
 });
 
 test('off Linux the user\'s game is stopped as it always was', { timeout: 40000, skip: !isLinux }, async (t) => {
   setServerPlatform('darwin');
-  const signalled = [];
-  userGameRunning(signalled);
+  const signaled = [];
+  userGameRunning(signaled);
   t.after(() => {
     setServerPlatform();
     clearProcessStubs();
@@ -824,13 +824,13 @@ test('off Linux the user\'s game is stopped as it always was', { timeout: 40000,
   const stopped = payload(await stop());
 
   assert.equal(stopped.success, true, stopped.message);
-  assert.deepEqual(signalled, ['SIGTERM 800']);
+  assert.deepEqual(signaled, ['SIGTERM 800']);
 });
 
 test('a launcher with no instance mode leaves the stop alone', { timeout: 40000, skip: !isLinux }, async (t) => {
   await control('no-instance-mode', '1');
-  const signalled = [];
-  userGameRunning(signalled);
+  const signaled = [];
+  userGameRunning(signaled);
   t.after(clearProcessStubs);
 
   assert.equal(await resolveTarget(), 'steam');
@@ -838,16 +838,16 @@ test('a launcher with no instance mode leaves the stop alone', { timeout: 40000,
   const stopped = payload(await stop());
 
   assert.equal(stopped.success, true, stopped.message);
-  assert.deepEqual(signalled, ['SIGTERM 800']);
+  assert.deepEqual(signaled, ['SIGTERM 800']);
   // There are no instances to be confused with, so the launcher was never asked for a list
   assert.deepEqual((await launcherCalls()).filter(call => call.includes('list')), []);
 });
 
 test('a launch of the user\'s game is held back while the instances root is unknown', { timeout: 40000, skip: !isLinux }, async (t) => {
   await control('list-fails-after', '0');
-  const signalled = [];
+  const signaled = [];
   // A game in another session's instance, which without the root reads as the user's own
-  foreignInstanceRunning(signalled);
+  foreignInstanceRunning(signaled);
 
   // A launch command that leaves a mark, so "nothing was launched" is a fact and not an absence
   const marker = path.join(root, 'user-game-launched');
@@ -890,7 +890,7 @@ test('a launch of the user\'s game is held back while the instances root is unkn
   assert.equal(launched.success, true, launched.message);
   assert.equal(launched.target, 'steam');
   await fs.access(marker);
-  assert.deepEqual(signalled, []);
+  assert.deepEqual(signaled, []);
 });
 
 test('game_state recovers the root for a session with no instance of its own', { timeout: 30000, skip: !isLinux }, async (t) => {
@@ -916,9 +916,9 @@ test('game_state recovers the root for a session with no instance of its own', {
 test('a launcher that could not answer --help holds the stop back too', { timeout: 40000, skip: !isLinux }, async (t) => {
   withoutSessionId();
   await control('help-fails', '1');
-  const signalled = [];
+  const signaled = [];
   // A game in another session's instance: with no verdict there is no root, and no way to tell
-  foreignInstanceRunning(signalled);
+  foreignInstanceRunning(signaled);
   t.after(clearProcessStubs);
 
   assert.equal(await resolveTarget(), 'steam');
@@ -927,21 +927,21 @@ test('a launcher that could not answer --help holds the stop back too', { timeou
   assert.equal(held.success, false, held.message);
   assert.equal(held.unknown, true);
   assert.match(held.message, /did not answer `--help`/);
-  assert.deepEqual(signalled, []);
+  assert.deepEqual(signaled, []);
 
   // The retry is what changes the answer, not the wait: while the launcher keeps failing, so does it
   configureLaunchTiming({ probeRetryMs: 0 });
   const retried = payload(await stop());
   assert.equal(retried.success, false, retried.message);
   assert.match(retried.message, /did not answer `--help`/);
-  assert.deepEqual(signalled, []);
+  assert.deepEqual(signaled, []);
 
   // The launcher answers, and the process it can now place is not the user's game
   await clearControl('help-fails');
   const settled = payload(await stop());
   assert.equal(settled.success, false, settled.message);
   assert.match(settled.message, /No Broforce process is running for the user's game/);
-  assert.deepEqual(signalled, [], "another session's instance was signalled");
+  assert.deepEqual(signaled, [], "another session's instance was signaled");
 });
 
 test('game_state alone drives the probe retry and the discovery after it', { timeout: 40000, skip: !isLinux }, async () => {
@@ -1015,8 +1015,8 @@ test('a --help that never answers is given up on inside the probe\'s budget', { 
 
 test('a launch of the user\'s game is held back while --help goes unanswered', { timeout: 40000, skip: !isLinux }, async (t) => {
   await control('help-fails', '1');
-  const signalled = [];
-  foreignInstanceRunning(signalled);
+  const signaled = [];
+  foreignInstanceRunning(signaled);
   t.after(clearProcessStubs);
 
   const held = payload(await launch({ steam: true, vanilla: true }));
@@ -1026,7 +1026,7 @@ test('a launch of the user\'s game is held back while --help goes unanswered', {
   assert.match(held.message, /did not answer `--help`/);
   assert.deepEqual((await launcherCalls()).filter(call => call.includes('list')), [],
     'the list was asked for by a launcher that had answered nothing');
-  assert.deepEqual(signalled, []);
+  assert.deepEqual(signaled, []);
 });
 
 test('a --help that answered and named no instance mode is never asked again', { timeout: 30000, skip: !isLinux }, async () => {
@@ -1066,14 +1066,14 @@ test('the user\'s game is not stopped by process while the instances root is unk
   setProcReader(fakeProcReader({
     800: { comm: LINUX_GAME_COMM, cwd: path.join(root, 'other-session', 'work'), startTicks: 100 },
   }));
-  const signalled = [];
-  setKillSignaller((pid, signal) => {
-    if (signal !== 0) signalled.push(`${signal} ${pid}`);
+  const signaled = [];
+  setKillSignaler((pid, signal) => {
+    if (signal !== 0) signaled.push(`${signal} ${pid}`);
     return true;
   });
   t.after(() => {
     setProcReader(null);
-    setKillSignaller();
+    setKillSignaler();
   });
 
   assert.equal(await resolveTarget(), 'steam');
@@ -1083,7 +1083,7 @@ test('the user\'s game is not stopped by process while the instances root is unk
   assert.equal(stopped.unknown, true);
   assert.match(stopped.message, /instances root is unknown/);
   assert.match(stopped.message, /could not be read/);
-  assert.deepEqual(signalled, [], "another session's instance was signalled");
+  assert.deepEqual(signaled, [], "another session's instance was signaled");
 
   // A launch is held at the same gate, one step earlier: it cannot tell whether the game it would
   // restart is the user's, so it stops nothing and launches nothing
@@ -1091,7 +1091,7 @@ test('the user\'s game is not stopped by process while the instances root is unk
   assert.equal(relaunch.success, false, relaunch.message);
   assert.equal(relaunch.state, 'root-unknown');
   assert.match(relaunch.message, /instances root is unknown/);
-  assert.deepEqual(signalled, []);
+  assert.deepEqual(signaled, []);
 });
 
 test('off Linux the launcher is asked nothing at all', { timeout: 30000, skip: !isLinux }, async (t) => {
@@ -1188,10 +1188,10 @@ for (const [label, survives] of [['falls back to the signal', false], ['and a si
     const refusal = `instance ${SESSION}: a launch of this id (pid 4242) still holds ${root}/.lock-${SESSION} after 12s; nothing was stopped`;
     await control('stop-refused', refusal);
     const alive = new Set([901]);
-    const signalled = [];
+    const signaled = [];
     setProcReader(fakeProcReader({ 901: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
-    setKillSignaller((pid, signal) => {
-      if (signal !== 0) signalled.push(`${signal} ${pid}`);
+    setKillSignaler((pid, signal) => {
+      if (signal !== 0) signaled.push(`${signal} ${pid}`);
       if (!alive.has(pid)) {
         const error = new Error('ESRCH');
         error.code = 'ESRCH';
@@ -1202,7 +1202,7 @@ for (const [label, survives] of [['falls back to the signal', false], ['and a si
     });
     t.after(() => {
       setProcReader(null);
-      setKillSignaller();
+      setKillSignaler();
     });
     await fs.mkdir(instanceDir, { recursive: true });
 
@@ -1210,7 +1210,7 @@ for (const [label, survives] of [['falls back to the signal', false], ['and a si
 
     assert.equal(result.success, !survives, result.message);
     assert.ok(result.message.includes(refusal), result.message);
-    assert.ok(signalled.includes('SIGTERM 901'), 'the game was left running with no attempt to stop it');
+    assert.ok(signaled.includes('SIGTERM 901'), 'the game was left running with no attempt to stop it');
     assert.equal(Boolean(result.unknown), survives);
     if (survives) assert.match(result.message, /Could not stop/);
     else assert.match(result.message, /by signal/);
@@ -1244,10 +1244,10 @@ test('a launcher that has not finished is not a launcher that wrote no port', { 
 test('a stop that left a process behind removes nothing', { timeout: 40000, skip: !isLinux }, async (t) => {
   const workDir = path.join(instanceDir, 'work');
   const alive = new Set([901, 902]);
-  const signalled = [];
+  const signaled = [];
   // 902 survives everything, as a process whose kill was refused would
   const kill = (pid, signal) => {
-    if (signal !== 0) signalled.push(`${signal} ${pid}`);
+    if (signal !== 0) signaled.push(`${signal} ${pid}`);
     if (!alive.has(pid)) {
       const error = new Error('ESRCH');
       error.code = 'ESRCH';
@@ -1261,10 +1261,10 @@ test('a stop that left a process behind removes nothing', { timeout: 40000, skip
     901: { comm: LINUX_GAME_COMM, cwd: workDir, startTicks: 100 },
     902: { comm: LINUX_GAME_COMM, cwd: workDir, startTicks: 200 },
   }));
-  setKillSignaller(kill);
+  setKillSignaler(kill);
   t.after(() => {
     setProcReader(null);
-    setKillSignaller();
+    setKillSignaler();
   });
   await fs.mkdir(instanceDir, { recursive: true });
 
@@ -1275,7 +1275,7 @@ test('a stop that left a process behind removes nothing', { timeout: 40000, skip
   assert.match(result.message, /pid 902 is still running\. Instance/, result.message);
   assert.match(result.message, /not removed/);
   assert.deepEqual((await launcherCalls()).filter(call => call.includes('remove')), [], 'a live game was removed');
-  assert.ok(signalled.includes('SIGKILL 902'), signalled.join(', '));
+  assert.ok(signaled.includes('SIGKILL 902'), signaled.join(', '));
   await fs.access(instanceDir);
 });
 
@@ -1334,10 +1334,10 @@ test('a restart that could not stop the game launches nothing', { timeout: 40000
   };
 
   setProcReader(fakeProcReader({ 911: { comm: LINUX_GAME_COMM, cwd: workDir, startTicks: 100 } }));
-  setKillSignaller(kill);
+  setKillSignaler(kill);
   t.after(() => {
     setProcReader(null);
-    setKillSignaller();
+    setKillSignaler();
   });
 
   const result = payload(await launch({ restart: true }));
@@ -1444,7 +1444,7 @@ test('stop_game on the user\'s game with none running signals nothing', { timeou
 
   assert.equal(result.success, false, result.message);
   assert.equal(result.target, 'steam');
-  assert.equal(result.message, "No Broforce process is running for the user's game, so nothing was signalled.");
+  assert.equal(result.message, "No Broforce process is running for the user's game, so nothing was signaled.");
 });
 
 // The user's game is the Broforce process outside the instances root; the configured stop command is
@@ -1471,11 +1471,11 @@ test('the user\'s game is stopped with the configured stop command', { timeout: 
   const stopCommand = await writeStubStopCommand(binDir, root);
   process.env.BROFORCE_STOP_CMD = stopCommand;
   setProcReader(userGameReader(root));
-  setKillSignaller(() => true);
+  setKillSignaler(() => true);
   t.after(() => {
     delete process.env.BROFORCE_STOP_CMD;
     setProcReader(null);
-    setKillSignaller();
+    setKillSignaler();
   });
 
   await setTarget('steam');
@@ -1493,15 +1493,15 @@ test('a stop command that leaves the user\'s game running falls back to the sign
   await control('stop-leaves-survivor', '1');
   process.env.BROFORCE_STOP_CMD = stopCommand;
   setProcReader(userGameReader(root));
-  const signalled = [];
-  setKillSignaller((pid, signal) => {
-    if (signal !== 0) signalled.push(signal);
+  const signaled = [];
+  setKillSignaler((pid, signal) => {
+    if (signal !== 0) signaled.push(signal);
     return true;
   });
   t.after(() => {
     delete process.env.BROFORCE_STOP_CMD;
     setProcReader(null);
-    setKillSignaller();
+    setKillSignaler();
   });
 
   await setTarget('steam');
@@ -1509,7 +1509,7 @@ test('a stop command that leaves the user\'s game running falls back to the sign
 
   assert.ok((await launcherCalls()).some(call => call.startsWith('stop ')), 'the stop command never ran');
   assert.match(result.message, /still running/);
-  assert.deepEqual(signalled, ['SIGTERM', 'SIGKILL']);
+  assert.deepEqual(signaled, ['SIGTERM', 'SIGKILL']);
 });
 
 test('remove is refused while the server is pointed at the user\'s game', { timeout: 30000, skip: !isLinux }, async () => {
@@ -1573,9 +1573,9 @@ test('a restart stops the instance\'s game through the launcher and launches it 
   await fs.mkdir(path.join(instanceDir, 'work'), { recursive: true });
   await fs.writeFile(portFile, String(inspector.port));
   setProcReader(instanceGameUntilStopped(905));
-  const signalled = [];
-  setKillSignaller((pid, signal) => {
-    if (signal !== 0) signalled.push(`${signal} ${pid}`);
+  const signaled = [];
+  setKillSignaler((pid, signal) => {
+    if (signal !== 0) signaled.push(`${signal} ${pid}`);
     const error = new Error('ESRCH');
     error.code = 'ESRCH';
     throw error;
@@ -1592,7 +1592,7 @@ test('a restart stops the instance\'s game through the launcher and launches it 
   const launchAt = calls.indexOf(`instance ${SESSION} launch`);
   assert.ok(stopAt >= 0, calls.join(' | '));
   assert.ok(launchAt > stopAt, `the launch did not follow the stop: ${calls.join(' | ')}`);
-  assert.deepEqual(signalled, [], 'the launcher\'s stop was enough, so nothing was signalled');
+  assert.deepEqual(signaled, [], 'the launcher\'s stop was enough, so nothing was signaled');
 });
 
 test('a restart with no game seen running still stops through the launcher, then launches', { timeout: 30000, skip: !isLinux }, async (t) => {
@@ -1627,9 +1627,9 @@ test('BROFORCE_STOP_CMD still stops the user\'s game while the instances root is
   const stopCommand = await writeStubStopCommand(binDir, root);
   process.env.BROFORCE_STOP_CMD = stopCommand;
   setProcReader(userGameReader(root));
-  const signalled = [];
-  setKillSignaller((pid, signal) => {
-    if (signal !== 0) signalled.push(`${signal} ${pid}`);
+  const signaled = [];
+  setKillSignaler((pid, signal) => {
+    if (signal !== 0) signaled.push(`${signal} ${pid}`);
     return true;
   });
   t.after(async () => {
@@ -1644,7 +1644,7 @@ test('BROFORCE_STOP_CMD still stops the user\'s game while the instances root is
   assert.equal(stopped.success, true, stopped.message);
   assert.match(stopped.message, new RegExp(stopCommand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.ok((await launcherCalls()).some(call => call.startsWith('stop ')), 'the stop command never ran');
-  assert.deepEqual(signalled, []);
+  assert.deepEqual(signaled, []);
 
   await fs.rm(path.join(root, 'user-game-stopped'), { force: true });
   await control('stop-leaves-survivor', '1');
@@ -1653,13 +1653,13 @@ test('BROFORCE_STOP_CMD still stops the user\'s game while the instances root is
   assert.equal(held.success, false, held.message);
   assert.equal(held.unknown, true);
   assert.match(held.message, /instances root is unknown/);
-  assert.deepEqual(signalled, [], 'the user\'s game was signalled while the root was unknown');
+  assert.deepEqual(signaled, [], 'the user\'s game was signaled while the root was unknown');
 });
 
 test('a stop that left a process behind keeps the instance claimed', { timeout: 40000, skip: !isLinux }, async (t) => {
   const workDir = path.join(instanceDir, 'work');
   setProcReader(fakeProcReader({ 912: { comm: LINUX_GAME_COMM, cwd: workDir, startTicks: 100 } }));
-  setKillSignaller(() => true);
+  setKillSignaler(() => true);
   t.after(clearProcessStubs);
   await fs.mkdir(instanceDir, { recursive: true });
   await fs.writeFile(ownerFile, `${process.ppid} 1\n`);
@@ -1671,7 +1671,7 @@ test('a stop that left a process behind keeps the instance claimed', { timeout: 
   assert.match((await fs.readFile(ownerFile, 'utf8')).trim(), OWNER_LINE_RE);
 });
 
-test('a launch cancelled while it waits to launch again at the cap wakes at once and launches nothing more', { timeout: 30000, skip: !isLinux }, async () => {
+test('a launch canceled while it waits to launch again at the cap wakes at once and launches nothing more', { timeout: 30000, skip: !isLinux }, async () => {
   const { LAUNCH_OUTPUT_MARK } = await import('../index.js');
   await resolveTarget();
   await control('cap-refusals', '99');
@@ -1680,13 +1680,13 @@ test('a launch cancelled while it waits to launch again at the cap wakes at once
   const launching = handleToolCall({ params: { name: 'launch_game', arguments: {} } }, { signal: controller.signal });
   // The marker reaches the capture once the server has seen the refusal's exit and gone to its pause
   await until(async () => (await fs.readFile(launchOutputFile('instance'), 'utf8').catch(() => '')).includes(LAUNCH_OUTPUT_MARK));
-  const cancelledAt = Date.now();
+  const canceledAt = Date.now();
   controller.abort();
 
   const response = await launching;
-  const after = Date.now() - cancelledAt;
+  const after = Date.now() - canceledAt;
   assert.equal(response.isError, true);
-  assert.match(response.content[0].text, /launch_game was cancelled/);
+  assert.match(response.content[0].text, /launch_game was canceled/);
   assert.ok(after < 5000, `the pause ran on for ${after}ms after the cancellation`);
   await assertNoLaunchAfterCancel();
   assert.equal(await instanceLaunches(), 1, 'the launcher was called more than once');
@@ -2056,7 +2056,7 @@ test('an instances root reported through a symlink is the path the game\'s worki
   assert.equal(sessionInstance().root, path.join(real, SESSION));
   assert.equal(userGame().instancesRoot, real);
   const { isGameRunning } = await import('../lib/game-process.js');
-  assert.equal(await isGameRunning(sessionInstance()), true, 'the instance\'s own game was not recognised');
+  assert.equal(await isGameRunning(sessionInstance()), true, 'the instance\'s own game was not recognized');
 });
 
 test('a launcher that cannot be run says why, not only that it did not answer', { timeout: 30000, skip: !isLinux }, async (t) => {

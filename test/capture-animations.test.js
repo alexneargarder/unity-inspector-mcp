@@ -65,7 +65,7 @@ import { UnityInspectorClient, commandTimeout } from '../lib/unity-client.js';
 import { CSHARP_SCRIPTS_DIR, SCRIPTS_DIR, listCSharpScripts } from '../lib/script-library.js';
 import { startStubServer, reply } from './support/stub-server.js';
 import { fakeProcReader } from './support/fake-proc.js';
-import { LINUX_GAME_COMM, setKillSignaller, setProcReader } from '../lib/game-process.js';
+import { LINUX_GAME_COMM, setKillSignaler, setProcReader } from '../lib/game-process.js';
 
 const UNPLAYED_STATES_PATH = path.join(path.dirname(DEFAULT_STATES_PATH), 'unplayed-states.json');
 
@@ -619,7 +619,7 @@ const fixtureCapture = {
   ],
 };
 
-test('buildReport summarises captured, mismatched, skipped and unreached states', () => {
+test('buildReport summarizes captured, mismatched, skipped and unreached states', () => {
   const { text: report } = buildReport({
     capture: fixtureCapture,
     states: fixtureStates,
@@ -2837,7 +2837,7 @@ test('capture_animations takes backdrop as take_screenshot does, refusing any ot
   const before = seen.length;
   const refused = await callCapture({ out: outDir, backdrop: 'magenta', timeout: 5 });
   assert.equal(refused.isError, true);
-  assert.equal(textOf(refused), 'Error: backdrop must be true, false or a colour as #RRGGBB, got "magenta"');
+  assert.equal(textOf(refused), 'Error: backdrop must be true, false or a color as #RRGGBB, got "magenta"');
   assert.equal(seen.length, before, 'nothing reached the game');
 });
 
@@ -3795,7 +3795,7 @@ test('stop_game during a sweep is let through, and the sweep ends game-gone with
   const processes = { 4242: { comm: LINUX_GAME_COMM, cwd: '/home/someone/games/broforce', startTicks: 100 } };
   const signals = [];
   setProcReader(fakeProcReader(processes));
-  setKillSignaller((pid, signal) => {
+  setKillSignaler((pid, signal) => {
     if (signal !== 0) signals.push(`${signal} ${pid}`);
     if (!(String(pid) in processes)) {
       const error = new Error('ESRCH');
@@ -3805,7 +3805,7 @@ test('stop_game during a sweep is let through, and the sweep ends game-gone with
     if (signal === 'SIGTERM') delete processes[pid];
     return true;
   });
-  t.after(() => { setProcReader(null); setKillSignaller(); });
+  t.after(() => { setProcReader(null); setKillSignaler(); });
 
   let sweeping;
   const started = new Promise((resolve) => { sweeping = resolve; });
@@ -3962,7 +3962,7 @@ test('shutdownServer exits after its budget when the teardown never answers, and
   await sweep;
 });
 
-test('a cancelled sweep stops waiting, tears the game down and releases the sweep', { timeout: 30000 }, async (t) => {
+test('a canceled sweep stops waiting, tears the game down and releases the sweep', { timeout: 30000 }, async (t) => {
   const dir = await tempDir(t);
   let started = false;
   const { methods } = await toolStub(t, (request) => {
@@ -3976,20 +3976,20 @@ test('a cancelled sweep stops waiting, tears the game down and releases the swee
     { signal: controller.signal },
   );
   await until(() => started);
-  const cancelledAt = Date.now();
+  const canceledAt = Date.now();
   controller.abort();
 
   const response = await sweep;
   assert.equal(response.isError, true);
-  assert.match(textOf(response), /(capture_animations|execute_script) was cancelled/);
-  assert.ok(Date.now() - cancelledAt < 5000, 'the sweep sat out its wait after the cancellation');
+  assert.match(textOf(response), /(capture_animations|execute_script) was canceled/);
+  assert.ok(Date.now() - canceledAt < 5000, 'the sweep sat out its wait after the cancellation');
   assert.deepEqual(methods().slice(-1), ['unload_script'], 'the game was left frozen');
 
   const next = await callCapture({ out: path.join(dir, 'other'), timeout: 5, level: 'nonsense' });
-  assert.doesNotMatch(textOf(next), /while a capture_animations sweep/, 'the cancelled sweep still holds the server');
+  assert.doesNotMatch(textOf(next), /while a capture_animations sweep/, 'the canceled sweep still holds the server');
 });
 
-test('a cancelled setup wakes, sends nothing more and releases its claim', { timeout: 20000 }, async (t) => {
+test('a canceled setup wakes, sends nothing more and releases its claim', { timeout: 20000 }, async (t) => {
   const fake = fakeSlot();
   let holdSnapshot = false;
   let held = null;
@@ -4008,7 +4008,7 @@ test('a cancelled setup wakes, sends nothing more and releases its claim', { tim
   );
   await until(() => methods().includes('go_to_level') && methods().at(-1) === 'game_state');
   waiting.abort();
-  await assert.rejects(levelRun, /capture_animations was cancelled/);
+  await assert.rejects(levelRun, /capture_animations was canceled/);
   assert.deepEqual(methods().filter((method) => method !== 'game_state'), ['ping', 'execute_code', 'go_to_level', 'execute_code'], 'no swap, the claim released');
   assert.equal(fake.slot, null);
 
@@ -4019,7 +4019,7 @@ test('a cancelled setup wakes, sends nothing more and releases its claim', { tim
   await until(() => held !== null);
   snapshot.abort();
   held();
-  await assert.rejects(swapRun, /capture_animations was cancelled/);
+  await assert.rejects(swapRun, /capture_animations was canceled/);
   assert.deepEqual(methods().slice(start), ['ping', 'execute_code', 'game_state', 'execute_code'], 'no swap_bro after the cancel');
   assert.equal(fake.slot, null);
 });

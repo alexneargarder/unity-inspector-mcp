@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  COMMAND_CANCELLED,
+  COMMAND_CANCELED,
   COMMAND_TIMEOUT,
   UnityInspectorClient,
   commandTimeout,
@@ -203,7 +203,7 @@ test('toolCommand sends a take_screenshot backdrop as the render on execute_code
   assert.equal(toolCommand('take_screenshot', { backdrop: '#a0B1c2' }).backdrop, '#a0B1c2');
 
   assert.throws(() => toolCommand('take_screenshot', { backdrop: true, highlight: { instanceId: 4 } }), /backdrop cannot take highlight/);
-  assert.throws(() => toolCommand('take_screenshot', { backdrop: '#fff' }), /backdrop must be true, false or a colour as #RRGGBB, got "#fff"/);
+  assert.throws(() => toolCommand('take_screenshot', { backdrop: '#fff' }), /backdrop must be true, false or a color as #RRGGBB, got "#fff"/);
 });
 
 test('a routed tool call waits on its mod command\'s budget', () => {
@@ -541,17 +541,17 @@ test('all.after-timeout: the next command goes out on a fresh connection and get
   assert.deepEqual(await next, { success: true, resultSet: true, result: 2 });
 });
 
-test('cancelling a call drops its running command and lets the next one through on a fresh connection', { timeout: 10000 }, async (t) => {
+test('canceling a call drops its running command and lets the next one through on a fresh connection', { timeout: 10000 }, async (t) => {
   const stub = await heldStub(t);
   const client = await mockedClockClient(t, stub.port);
 
   const controller = new AbortController();
-  const cancelled = client.runCall(controller.signal, () => client.sendCommand('execute_script', { name: 'slow' }));
+  const canceled = client.runCall(controller.signal, () => client.sendCommand('execute_script', { name: 'slow' }));
   await stub.next();
   const after = client.sendCommand('game_state', {});
 
   controller.abort();
-  await assert.rejects(cancelled, { code: COMMAND_CANCELLED, message: 'execute_script was cancelled' });
+  await assert.rejects(canceled, { code: COMMAND_CANCELED, message: 'execute_script was canceled' });
 
   const { request, socket } = await stub.next();
   assert.equal(request.method, 'game_state');
@@ -560,7 +560,7 @@ test('cancelling a call drops its running command and lets the next one through 
   assert.deepEqual(await after, { scene: 'Test Evan2' });
 });
 
-test('cancelling a call takes its queued command out unwritten and leaves the running one alone', { timeout: 10000 }, async (t) => {
+test('canceling a call takes its queued command out unwritten and leaves the running one alone', { timeout: 10000 }, async (t) => {
   const stub = await heldStub(t);
   const client = await mockedClockClient(t, stub.port);
 
@@ -570,13 +570,13 @@ test('cancelling a call takes its queued command out unwritten and leaves the ru
   const queued = client.runCall(controller.signal, () => client.sendCommand('game_state', {}));
 
   controller.abort();
-  await assert.rejects(queued, { code: COMMAND_CANCELLED });
+  await assert.rejects(queued, { code: COMMAND_CANCELED });
   assert.deepEqual(client.inFlightCommands(), ['execute_code']);
 
   reply(held.socket, held.request.id, { success: true, resultSet: true, result: 1 });
   assert.deepEqual(await running, { success: true, resultSet: true, result: 1 });
   await settleIo();
-  assert.equal(stub.lines.length, 1, 'the cancelled command was never written');
+  assert.equal(stub.lines.length, 1, 'the canceled command was never written');
   assert.equal(stub.connectionCount, 1);
 });
 

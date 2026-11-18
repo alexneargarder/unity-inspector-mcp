@@ -12,7 +12,7 @@ import { startStubServer, reply } from './support/stub-server.js';
 import { withNoRealGame } from './support/real-game.js';
 
 const { LAUNCH_OUTPUT_MARK, commandIsRunnable, configureLaunchTiming, handleToolCall, launcherExitWatcher, launchPending, pollUntilResponsive, setLaunchResolver, unityClient, userGame, vanillaTookEffect } = await import('../index.js');
-const { LINUX_GAME_COMM, composeExtraLaunchArgs, isGameRunning, lastSpawnOptions, resolveLaunchCommand, setCommandSpawner, setKillSignaller, setProcReader, setStderrDrainProgram, setWslProbe } = await import('../lib/game-process.js');
+const { LINUX_GAME_COMM, composeExtraLaunchArgs, isGameRunning, lastSpawnOptions, resolveLaunchCommand, setCommandSpawner, setKillSignaler, setProcReader, setStderrDrainProgram, setWslProbe } = await import('../lib/game-process.js');
 const { launchOutputFile } = await import('../lib/session-stores.js');
 const { tokenizeCommand } = await import('../lib/command-line.js');
 
@@ -140,7 +140,7 @@ test('a vanilla launch whose command exits cleanly but leaves no game running is
   });
 });
 
-test('a cancelled vanilla launch stops waiting for the game to start at once', { timeout: 60000, skip: process.platform !== 'linux' }, async (t) => {
+test('a canceled vanilla launch stops waiting for the game to start at once', { timeout: 60000, skip: process.platform !== 'linux' }, async (t) => {
   await withNoRealGame(t, realGameUp, USER_GAME_UP, async () => {
     process.env.BROFORCE_LAUNCH_CMD = NO_OP_LAUNCH_CMD;
     configureLaunchTiming({ startConfirmMs: 15000 });
@@ -153,7 +153,7 @@ test('a cancelled vanilla launch stops waiting for the game to start at once', {
     const response = await launching;
 
     assert.equal(response.isError, true);
-    assert.match(textOf(response), /launch_game was cancelled/);
+    assert.match(textOf(response), /launch_game was canceled/);
     assert.ok(Date.now() - started < 5000, 'the start confirmation ran on after the cancellation');
   });
 });
@@ -261,7 +261,7 @@ const noGame = () => setProcReader(fakeProcReader({}));
 
 function clearStubs() {
   setProcReader(null);
-  setKillSignaller();
+  setKillSignaler();
   process.env.BROFORCE_LAUNCH_CMD = NO_OP_LAUNCH_CMD;
   process.env.UNITY_INSPECTOR_PORT = NO_LISTENER_PORT;
   unityClient.disconnect();
@@ -440,7 +440,7 @@ test('a cancel ends the wait for a slow drain\'s capture at once', { timeout: 30
   noGame();
   setStderrDrainProgram(slowDrain(STALLED_DRAIN_S));
   outputBound(t, PAST_THE_TEST_TIMEOUT_MS);
-  process.env.BROFORCE_LAUNCH_CMD = await refusingCommand('cancelled-capture-wait');
+  process.env.BROFORCE_LAUNCH_CMD = await refusingCommand('canceled-capture-wait');
   await fs.rm(launchOutputFile(), { force: true });
   t.after(() => {
     setStderrDrainProgram();
@@ -826,9 +826,9 @@ test('launchArgs that are not a string or do not parse are refused before anythi
 
 test('a restart whose launch command cannot run stops nothing', { timeout: 30000, skip: !isLinux }, async (t) => {
   userGameUp();
-  const signalled = [];
-  setKillSignaller((pid, signal) => {
-    signalled.push(`${signal} ${pid}`);
+  const signaled = [];
+  setKillSignaler((pid, signal) => {
+    signaled.push(`${signal} ${pid}`);
     return true;
   });
   const missing = path.join(scratch, 'no-such-launcher');
@@ -841,14 +841,14 @@ test('a restart whose launch command cannot run stops nothing', { timeout: 30000
   assert.match(textOf(response), /so nothing was stopped/);
   assert.match(textOf(response), /BROFORCE_LAUNCH_CMD/);
   assert.ok(textOf(response).includes(missing), textOf(response));
-  assert.deepEqual(signalled, [], 'the running game was signalled before the relaunch was known to be possible');
+  assert.deepEqual(signaled, [], 'the running game was signaled before the relaunch was known to be possible');
 });
 
 async function restartThroughSteam(t, { env = {} } = {}) {
   userGameUp();
-  const signalled = [];
-  setKillSignaller((pid, signal) => {
-    if (signal !== 0) signalled.push(`${signal} ${pid}`);
+  const signaled = [];
+  setKillSignaler((pid, signal) => {
+    if (signal !== 0) signaled.push(`${signal} ${pid}`);
     return true;
   });
   const root = await fs.mkdtemp(path.join(scratch, 'steam-'));
@@ -872,14 +872,14 @@ async function restartThroughSteam(t, { env = {} } = {}) {
     setLaunchResolver();
     clearStubs();
   });
-  return { signalled, marker, profile, userReg: path.join(steamapps, 'compatdata/274190/pfx/user.reg') };
+  return { signaled, marker, profile, userReg: path.join(steamapps, 'compatdata/274190/pfx/user.reg') };
 }
 function userGameGone() {
   setProcReader(fakeProcReader({}));
 }
 
 test('a restart whose profile scripts cannot be made executable stops nothing', { timeout: 30000, skip: !isLinux }, async (t) => {
-  const { signalled, marker, profile } = await restartThroughSteam(t, {});
+  const { signaled, marker, profile } = await restartThroughSteam(t, {});
   await fs.symlink(path.join(profile, 'gone'), path.join(profile, 'run_umm.sh'));
 
   const response = await launch({ restart: true });
@@ -887,13 +887,13 @@ test('a restart whose profile scripts cannot be made executable stops nothing', 
   assert.equal(response.isError, true, textOf(response));
   assert.match(textOf(response), /Could not prepare the Steam launch/);
   assert.match(textOf(response), /nothing was stopped/);
-  assert.deepEqual(signalled, [], 'the running game was signalled before the relaunch was known to be possible');
+  assert.deepEqual(signaled, [], 'the running game was signaled before the relaunch was known to be possible');
   assert.equal(existsSync(marker), false);
 });
 
 test('a restart whose Proton user.reg cannot be written stops nothing', { timeout: 30000, skip: !isLinux }, async (t) => {
   for (const unwritable of ['file', 'folder']) {
-    const { signalled, marker, userReg } = await restartThroughSteam(t, { env: { BROFORCE_LAUNCH_TYPE: 'proton' } });
+    const { signaled, marker, userReg } = await restartThroughSteam(t, { env: { BROFORCE_LAUNCH_TYPE: 'proton' } });
     await fs.mkdir(path.dirname(userReg), { recursive: true });
     await fs.writeFile(userReg, 'WINE REGISTRY Version 2\n');
     const locked = unwritable === 'file' ? userReg : path.dirname(userReg);
@@ -905,19 +905,19 @@ test('a restart whose Proton user.reg cannot be written stops nothing', { timeou
 
     assert.equal(response.isError, true, textOf(response));
     assert.match(textOf(response), /nothing was stopped/);
-    assert.deepEqual(signalled, [], unwritable);
+    assert.deepEqual(signaled, [], unwritable);
     assert.equal(existsSync(marker), false, unwritable);
     await fs.chmod(locked, mode);
   }
 });
 
 test('a Proton user.reg write that fails once the restart stopped the game says the game was stopped', { timeout: 30000, skip: !isLinux }, async (t) => {
-  const { signalled, marker, userReg } = await restartThroughSteam(t, { env: { BROFORCE_LAUNCH_TYPE: 'proton' } });
+  const { signaled, marker, userReg } = await restartThroughSteam(t, { env: { BROFORCE_LAUNCH_TYPE: 'proton' } });
   await fs.mkdir(path.dirname(userReg), { recursive: true });
   await fs.writeFile(userReg, 'WINE REGISTRY Version 2\n');
-  setKillSignaller((pid, signal) => {
+  setKillSignaler((pid, signal) => {
     if (signal === 0) throw Object.assign(new Error('gone'), { code: 'ESRCH' });
-    signalled.push(`${signal} ${pid}`);
+    signaled.push(`${signal} ${pid}`);
     userGameGone();
     rmSync(userReg);
     mkdirSync(userReg);
@@ -929,7 +929,7 @@ test('a Proton user.reg write that fails once the restart stopped the game says 
   assert.equal(response.isError, true, textOf(response));
   assert.match(textOf(response), /Could not write the Proton override/);
   assert.match(textOf(response), /had already been stopped/);
-  assert.ok(signalled.length > 0);
+  assert.ok(signaled.length > 0);
   assert.equal(existsSync(marker), false);
 });
 
@@ -988,7 +988,7 @@ test('a restart never takes the old game, still answering as it shuts down, for 
     error.code = 'ESRCH';
     return error;
   };
-  setKillSignaller((pid, signal) => {
+  setKillSignaler((pid, signal) => {
     if (pid !== 800 || !processes[800]) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
     if (signal === 'SIGTERM') {
       termSent = true;
@@ -1234,8 +1234,8 @@ test('a launch whose game came up and died while its command keeps running is no
   assert.ok(waited >= 1000 && waited < 2400, `waited ${waited}ms`);
 });
 
-test('a launch cancelled while its command is still running with no game stops waiting at once', { timeout: 15000, skip: !isLinux }, async (t) => {
-  const held = await heldLauncher(t, 'cancelled-launcher');
+test('a launch canceled while its command is still running with no game stops waiting at once', { timeout: 15000, skip: !isLinux }, async (t) => {
+  const held = await heldLauncher(t, 'canceled-launcher');
   process.env.BROFORCE_LAUNCH_CMD = held.command;
   noGame();
   shortLaunchWaits(t, { launchPollMs: 2000, launchCommandMs: 8000 });
@@ -1249,12 +1249,12 @@ test('a launch cancelled while its command is still running with no game stops w
   const late = Date.now() - abortedAt;
 
   assert.equal(response.isError, true, textOf(response));
-  assert.match(textOf(response), /was cancelled/);
+  assert.match(textOf(response), /was canceled/);
   assert.ok(late < 500, `answered ${late}ms after the cancel`);
 });
 
-test('a vanilla launch cancelled while its command is still running with no game stops waiting at once', { timeout: 15000, skip: !isLinux }, async (t) => {
-  const held = await heldLauncher(t, 'cancelled-vanilla-launcher');
+test('a vanilla launch canceled while its command is still running with no game stops waiting at once', { timeout: 15000, skip: !isLinux }, async (t) => {
+  const held = await heldLauncher(t, 'canceled-vanilla-launcher');
   process.env.BROFORCE_LAUNCH_CMD = held.command;
   noGame();
   shortLaunchWaits(t, { vanillaExitWaitMs: 200, launchCommandMs: 5000 });
@@ -1267,7 +1267,7 @@ test('a vanilla launch cancelled while its command is still running with no game
   const response = await launching;
 
   assert.equal(response.isError, true, textOf(response));
-  assert.match(textOf(response), /launch_game was cancelled/);
+  assert.match(textOf(response), /launch_game was canceled/);
   assert.ok(Date.now() - started < 1500, `answered after ${Date.now() - started}ms`);
 });
 

@@ -114,7 +114,7 @@ There are 33, 32 from the server and `restart_server` from the wrapper.
 | `inspect_gameobject` | Inspect one GameObject by path or `instanceId`. |
 | `inspect_component` | Inspect a component's fields and properties, or read one member of it. |
 | `modify_component` | Write fields and properties on a component and read each back. |
-| `take_screenshot` | Capture the game window, optionally outlining a target or drawing only the characters on a flat colour. |
+| `take_screenshot` | Capture the game window, optionally outlining a target or drawing only the characters on a flat color. |
 | `inspect_player` | Each player's bro, position and state. |
 | `teleport_player` | Move a player (or all players) to a coordinate. |
 | `set_player_health` | Set a player's health. |

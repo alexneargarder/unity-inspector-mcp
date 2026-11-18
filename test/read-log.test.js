@@ -20,7 +20,7 @@ setProcReader(fakeProcReader({}));
 test.after(() => setProcReader(null));
 
 // os.homedir() reads the registry on Windows, so a fake HOME proves nothing there
-const fakeHomeWorks = { skip: process.platform === 'win32' && 'HOME is not honoured on Windows' };
+const fakeHomeWorks = { skip: process.platform === 'win32' && 'HOME is not honored on Windows' };
 
 async function withFakeHome(run) {
   const fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'fake-home-'));

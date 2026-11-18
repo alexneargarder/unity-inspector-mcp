@@ -169,7 +169,7 @@ test('a refused step fails the script before any command is sent', async (t) => 
     [{ command: 'execute_script', params: { path: 'watch-field', compileOnly: true, args: { a: 1 } } }, /compileOnly cannot take args/],
     [{ command: 'read_log', params: { onlyNew: true } }, /implemented by the MCP server/],
     [{ command: 'take_screenshot', params: { backdrop: true, highlight: '/Player' } }, /backdrop cannot take highlight/],
-    [{ command: 'take_screenshot', params: { backdrop: 'pink' } }, /backdrop must be true, false or a colour as #RRGGBB/],
+    [{ command: 'take_screenshot', params: { backdrop: 'pink' } }, /backdrop must be true, false or a color as #RRGGBB/],
   ]) {
     startRecording();
     const run = await runTestScript(await writeScript(t, { steps: [{ command: 'ping' }, step] }), client);
@@ -1171,7 +1171,7 @@ test('a take_screenshot step through the real client reports the path this machi
   assert.equal(run.results[0].result.path, '/pfx/dosdevices/c:/users/steamuser/shot.png');
 });
 
-test('a run_test_script cancelled during a step\'s wait sends no later step, runs its cleanup and returns at once', { timeout: 20000 }, async (t) => {
+test('a run_test_script canceled during a step\'s wait sends no later step, runs its cleanup and returns at once', { timeout: 20000 }, async (t) => {
   startRecording();
   const controller = new AbortController();
   answer = (request, socket) => {
@@ -1196,10 +1196,10 @@ test('a run_test_script cancelled during a step\'s wait sends no later step, run
   assert.equal(sent('game_state').length, 0, 'a step after the cancel reached the game');
   assert.equal(sent('list_campaigns').length, 1, 'the cleanup did not run');
   assert.equal(payload.passed, false);
-  assert.match(payload.cancelled, /the run was cancelled/);
+  assert.match(payload.canceled, /the run was canceled/);
 });
 
-test('a run cancelled inside a simulate_input step cancels the plan in the game, and its cleanup still runs', { timeout: 20000 }, async (t) => {
+test('a run canceled inside a simulate_input step cancels the plan in the game, and its cleanup still runs', { timeout: 20000 }, async (t) => {
   startRecording();
   setProcReader(fakeProcReader({ 900: { comm: 'Broforce.x86_64', cwd: '/game', startTicks: 100 } }));
   t.after(() => setProcReader(fakeProcReader({})));
@@ -1231,10 +1231,10 @@ test('a run cancelled inside a simulate_input step cancels the plan in the game,
   assert.equal(sent('game_state').length, 0, 'a step after the cancel reached the game');
   assert.equal(sent('list_campaigns').length, 1, 'the cleanup did not run');
   assert.equal(payload.passed, false);
-  assert.match(payload.cancelled, /the run was cancelled/);
+  assert.match(payload.canceled, /the run was canceled/);
 });
 
-test('a cancelled run\'s cleanup input is polled to its end, not recorded as cancelled', { timeout: 20000 }, async (t) => {
+test('a canceled run\'s cleanup input is polled to its end, not recorded as canceled', { timeout: 20000 }, async (t) => {
   startRecording();
   const controller = new AbortController();
   answer = (request, socket) => {
@@ -1257,9 +1257,9 @@ test('a cancelled run\'s cleanup input is polled to its end, not recorded as can
   t.after(() => rm(payload.resultsFile, { force: true }));
   const saved = JSON.parse(await readFile(payload.resultsFile, 'utf-8'));
 
-  assert.match(payload.cancelled, /the run was cancelled/);
+  assert.match(payload.canceled, /the run was canceled/);
   assert.equal(sent('input_plan').length, 1, 'the cleanup plan was polled to its end');
   assert.equal(saved.cleanup[0].success, true, saved.cleanup[0].error);
-  assert.equal(saved.cleanup[0].cancelled, undefined);
+  assert.equal(saved.cleanup[0].canceled, undefined);
   assert.equal(saved.cleanup[0].result.framesRead, 3);
 });

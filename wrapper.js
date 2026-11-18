@@ -445,7 +445,7 @@ function handleChildMessage(line, proc) {
   if (isResponse) {
     const request = outstandingRequests.get(id);
     if (request?.proc !== proc) {
-      log(`Dropped a response to request ${JSON.stringify(id)}, which was already answered or cancelled`);
+      log(`Dropped a response to request ${JSON.stringify(id)}, which was already answered or canceled`);
       return;
     }
     outstandingRequests.delete(id);

@@ -291,10 +291,10 @@ test('serve kills a wrapper that has not exited within its end wait, and exits',
   });
   assert.ok(wrapper, 'serve started no wrapper');
 
-  const signalled = Date.now();
+  const signaled = Date.now();
   serve.proc.kill('SIGTERM');
   assert.equal(await serve.exited, 0);
-  assert.ok(Date.now() - signalled < 2500, `serve took ${Date.now() - signalled}ms to end`);
+  assert.ok(Date.now() - signaled < 2500, `serve took ${Date.now() - signaled}ms to end`);
   assert.equal(alive(wrapper), false, 'the wrapper outlived serve');
   await serve.reaperDone();
   assert.doesNotMatch(serve.readLog(), /Wrapper exiting/, 'the wrapper ended on its own');
@@ -522,22 +522,22 @@ test('call by id and by --socket takes inline, @file and stdin arguments, prints
   assert.deepEqual(codesSent(fake), ['inline', 'from a file', 'from stdin'], 'a refused call reached the game');
 });
 
-test('a call signalled before its answer cancels its command in the server, and the server answers the next call', { timeout: 120000, skip: !isLinux }, async (t) => {
+test('a call signaled before its answer cancels its command in the server, and the server answers the next call', { timeout: 120000, skip: !isLinux }, async (t) => {
   const fake = await inspector(t, 'game-a');
   const serve = await startServe(t);
   const { id } = await serve.ready();
   await placeGame(id, fake.port);
 
-  const cancelled = await serve.run(['call', id, 'execute_code', '{"code":"hold"}'], {
+  const canceled = await serve.run(['call', id, 'execute_code', '{"code":"hold"}'], {
     onStart: async (proc, out) => {
       await heldInGame(fake, proc, out);
       proc.kill('SIGINT');
     },
   });
-  assert.equal(cancelled.code, 1);
-  assert.match(cancelled.stderr, /^Cancelled: SIGINT arrived before execute_code was answered$/m);
-  // The server drops the connection a cancelled command runs on, which is how the game hears of it
-  await until(() => fake.closes.length > 0, 10000, 'the cancelled command\'s connection closing');
+  assert.equal(canceled.code, 1);
+  assert.match(canceled.stderr, /^Canceled: SIGINT arrived before execute_code was answered$/m);
+  // The server drops the connection a canceled command runs on, which is how the game hears of it
+  await until(() => fake.closes.length > 0, 10000, 'the canceled command\'s connection closing');
 
   const next = await serve.run(['call', id, 'execute_code', '{"code":"after"}']);
   assert.equal(next.code, 0, next.stderr);
@@ -817,7 +817,7 @@ async function launchOwn(t, serve, id, port) {
 const plainSessionCalls = async () => (await fs.readFile(path.join(root, 'calls.log'), 'utf8').catch(() => ''))
   .split('\n').filter((line) => new RegExp(`^instance ${SESSION} (stop|remove|launch|status)\\b`).test(line));
 
-test('a served id reaches no game but its own: neither UNITY_INSPECTOR_PORT and UNITY_INSPECTOR_HOST nor the session id\'s own instance is dialled, before or after its own launch', { timeout: 180000, skip: !isLinux }, async (t) => {
+test('a served id reaches no game but its own: neither UNITY_INSPECTOR_PORT and UNITY_INSPECTOR_HOST nor the session id\'s own instance is dialed, before or after its own launch', { timeout: 180000, skip: !isLinux }, async (t) => {
   const decoys = [await decoyGame(t), await decoyGame(t)];
   const sessionDir = path.join(root, SESSION);
   t.after(() => fs.rm(sessionDir, { recursive: true, force: true }));

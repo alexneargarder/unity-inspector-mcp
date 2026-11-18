@@ -32,7 +32,7 @@ const {
   ownedGameProcesses,
   ownsProcess,
   runningGameDir,
-  setKillSignaller,
+  setKillSignaler,
   setProcReader,
   setWslProbe,
   userGameOutOfReach,
@@ -94,7 +94,7 @@ const declare = (remote, extra = {}) => call('launch_game', { remote, ...extra }
 test.after(async () => {
   unityClient.disconnect();
   setProcReader(null);
-  setKillSignaller(null);
+  setKillSignaler(null);
   setLaunchResolver();
   await fs.rm(scratch, { recursive: true, force: true });
 });
@@ -104,7 +104,7 @@ beforeEach(async () => {
   unityClient.disconnect();
   setProcReader(fakeProcReader({}));
   kill = recordingKill();
-  setKillSignaller(kill);
+  setKillSignaler(kill);
   resolved = 0;
   setLaunchResolver(countingResolver);
   process.env.UNITY_INSPECTOR_PORT = NO_LISTENER_PORT;

@@ -390,7 +390,7 @@ test('contains is matched against the result as the tools print it', async (t) =
   assert.equal(run.results[0].success, true, JSON.stringify(run.results[0].expectations));
 });
 
-test('a step without expect keeps the old pass/fail behaviour', async (t) => {
+test('a step without expect keeps the old pass/fail behavior', async (t) => {
   const scriptPath = await writeTestScript(t, [
     { command: 'execute_code', params: { code: 'nope' } },
     { command: 'ping', params: {} },
@@ -664,7 +664,7 @@ test('a take_screenshot step reports the path as this machine sees it', async (t
   assert.equal(run.results[0].result.path, '/tmp/shot.png');
 });
 
-test('a take_screenshot step with backdrop sends the render and records its path and colour, or a plain failure', async (t) => {
+test('a take_screenshot step with backdrop sends the render and records its path and color, or a plain failure', async (t) => {
   const scriptPath = await writeTestScript(t, [
     { command: 'take_screenshot', params: { backdrop: true } },
     { command: 'take_screenshot', params: { backdrop: '#102030' } },
@@ -683,14 +683,14 @@ test('a take_screenshot step with backdrop sends the render and records its path
   assert.equal(run.results[1].error, 'The backdrop render failed: boom');
 });
 
-test('a take_screenshot step whose backdrop is no colour or comes with a highlight is refused', () => {
+test('a take_screenshot step whose backdrop is no color or comes with a highlight is refused', () => {
   const problems = validateTestScriptSteps([
     { command: 'take_screenshot', params: { backdrop: 'magenta' } },
     { command: 'take_screenshot', params: { backdrop: true, highlight: '/Player' } },
     { command: 'take_screenshot', params: { backdrop: false, highlight: '/Player' } },
   ], { toolArguments: toolArguments() });
   assert.deepEqual(problems, [
-    'step 1: backdrop must be true, false or a colour as #RRGGBB, got "magenta"',
+    'step 1: backdrop must be true, false or a color as #RRGGBB, got "magenta"',
     "step 2: take_screenshot's backdrop cannot take highlight: the outline is the mod's own, drawn outside the backdrop render",
   ]);
 });
@@ -894,7 +894,7 @@ test('a step wait that is not a usable number of milliseconds is refused', () =>
   assert.match(problems[0], /"wait" must be a number of milliseconds from 0 to 2147483647/);
 });
 
-test('a cancelled run stops between steps, runs its cleanup and says it was cancelled', async (t) => {
+test('a canceled run stops between steps, runs its cleanup and says it was canceled', async (t) => {
   const dir = await scratchDir(t, {
     'cancel.json': JSON.stringify({
       name: 'Cancel',
@@ -917,17 +917,17 @@ test('a cancelled run stops between steps, runs its cleanup and says it was canc
   });
   assert.deepEqual(client.sent.map((s) => s.command), ['ping', 'list_campaigns']);
   assert.equal(run.passed, false);
-  assert.equal(run.cancelled, 'the run was cancelled after 1 of 3 steps');
+  assert.equal(run.canceled, 'the run was canceled after 1 of 3 steps');
   assert.equal(run.cleanup.length, 1);
 
-  const uncancelled = await runTestScript(path.join(dir, 'cancel.json'), stubClient([{}, {}, {}, {}]), {
+  const uncanceled = await runTestScript(path.join(dir, 'cancel.json'), stubClient([{}, {}, {}, {}]), {
     isRunning: async () => true,
   });
-  assert.equal(uncancelled.cancelled, undefined);
-  assert.equal(uncancelled.passed, true);
+  assert.equal(uncanceled.canceled, undefined);
+  assert.equal(uncanceled.passed, true);
 });
 
-test('a cancel during an until sleep sends no further attempt, and cleanup polls unsignalled', async (t) => {
+test('a cancel during an until sleep sends no further attempt, and cleanup polls unsignaled', async (t) => {
   const dir = await scratchDir(t, {
     'cancel-until.json': JSON.stringify({
       name: 'Cancel until',
@@ -960,11 +960,11 @@ test('a cancel during an until sleep sends no further attempt, and cleanup polls
   assert.equal(run.results[0].attempts, 1);
   assert.equal(run.cleanup[0].success, true);
   assert.equal(run.cleanup[0].attempts, 2);
-  assert.match(run.cancelled, /cancelled after 1 of 1 steps/);
+  assert.match(run.canceled, /canceled after 1 of 1 steps/);
 });
 
 test('a step whose command the cancel cut short never passes, an expected failure included', async (t) => {
-  const { cancelledError } = await import('../lib/unity-client.js');
+  const { canceledError } = await import('../lib/unity-client.js');
   const dir = await scratchDir(t, {
     'cancel-expect.json': JSON.stringify({
       name: 'Cancel expect',
@@ -980,7 +980,7 @@ test('a step whose command the cancel cut short never passes, an expected failur
       sent.push(command);
       if (command === 'ping') {
         controller.abort();
-        throw cancelledError('ping');
+        throw canceledError('ping');
       }
       return {};
     },
@@ -990,12 +990,12 @@ test('a step whose command the cancel cut short never passes, an expected failur
     signal: controller.signal,
     isRunning: async () => true,
   });
-  assert.equal(run.results[0].success, false, 'the cancelled step met its expect only by being cut short');
-  assert.equal(run.results[0].cancelled, true);
-  assert.match(run.results[0].error, /cancelled before the step's command answered/);
+  assert.equal(run.results[0].success, false, 'the canceled step met its expect only by being cut short');
+  assert.equal(run.results[0].canceled, true);
+  assert.match(run.results[0].error, /canceled before the step's command answered/);
   assert.equal(run.successfulSteps, 0);
   assert.equal(run.passed, false);
-  assert.equal(run.cancelled, 'the run was cancelled during step 1 of 2, before its command answered');
+  assert.equal(run.canceled, 'the run was canceled during step 1 of 2, before its command answered');
   assert.deepEqual(sent, ['ping', 'list_campaigns'], 'no later step; the cleanup still ran');
   assert.equal(run.cleanup[0].success, true);
 });
@@ -1035,7 +1035,7 @@ test('a continueOnFailure script stops at a cancel, neither waiting its wait nor
   assert.deepEqual(sent, ['ping', 'list_campaigns'], 'no later step; the cleanup still ran');
   assert.deepEqual(sleeps, [], 'the step\'s wait was not slept after the cancel');
   assert.equal(run.passed, false);
-  assert.equal(run.cancelled, 'the run was cancelled after 1 of 2 steps');
+  assert.equal(run.canceled, 'the run was canceled after 1 of 2 steps');
   assert.deepEqual(run.failures.map((f) => f.step), [1]);
   assert.equal(run.cleanup[0].success, true);
 });

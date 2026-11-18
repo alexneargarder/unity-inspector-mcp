@@ -159,7 +159,7 @@ test('the player and level tools advertise their reply fields', async () => {
   assert.match(teleport, /skipped slots/);
 });
 
-test('go_to_level advertises the index-range behaviour', async () => {
+test('go_to_level advertises the index-range behavior', async () => {
   const { description } = await toolNamed('go_to_level');
   assert.match(description, /out-of-range campaignIndex/i);
   assert.match(description, /Victory/);
@@ -353,7 +353,7 @@ test('trace_spawns advertises its actions, targets and the read cursor', async (
   assert.match(tool.description, /`restart_server` always does/);
 });
 
-test('take_screenshot and capture_animations advertise backdrop as a boolean or a colour', async () => {
+test('take_screenshot and capture_animations advertise backdrop as a boolean or a color', async () => {
   for (const name of ['take_screenshot', 'capture_animations']) {
     const { backdrop } = (await toolNamed(name)).inputSchema.properties;
     assert.deepEqual(backdrop?.type, ['boolean', 'string'], name);

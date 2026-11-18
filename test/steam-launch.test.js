@@ -12,7 +12,7 @@ import { reply, startStubServer } from './support/stub-server.js';
 const { configureLaunchTiming, handleToolCall, setLaunchResolver, unityClient } = await import('../index.js');
 const { LINUX_GAME_COMM, composeExtraLaunchArgs, lastSpawnOptions, resolveLaunchCommand, setProcReader, wineserverHoldsPrefix } = await import('../lib/game-process.js');
 const { LAUNCH_REFUSED, parseRegQuery, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, realFlatpakDataRoot, realOnPath, realProfilesRoot, resolveSteamLaunch, withWinhttpOverride, withdrawWrapperArgs } = await import('../lib/steam-launch.js');
-const { COMMAND_CANCELLED, FLATPAK_STEAM_ROOT } = await import('../lib/unity-client.js');
+const { COMMAND_CANCELED, FLATPAK_STEAM_ROOT } = await import('../lib/unity-client.js');
 
 const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'steam-launch-')));
 test.after(() => fs.rm(scratch, { recursive: true, force: true }));
@@ -304,7 +304,7 @@ test('no r2modman profile: vanilla is the game folder\'s Doorstop switched off, 
   }
 });
 
-test('no r2modman profile and no Doorstop in the game folder: vanilla is not honoured and says so', async () => {
+test('no r2modman profile and no Doorstop in the game folder: vanilla is not honored and says so', async () => {
   for (const f of [await fixture({ profile: null }), await fixture({ profile: null, gameFiles: { 'run_umm.sh': '' } })]) {
     const launch = await resolve({ vanilla: true, extraArgs: ['-x'] }, { lookups: f.lookups });
     assert.deepEqual(applaunchArgs(launch), ['-x']);
@@ -438,7 +438,7 @@ test('a modded Flatpak launch writes r2modman\'s lines to wrapper_args.txt: linu
   setProcReader(null);
 });
 
-test('a vanilla Flatpak launch writes r2modman\'s vanilla arguments the same way, honoured with nothing ignored', async () => {
+test('a vanilla Flatpak launch writes r2modman\'s vanilla arguments the same way, honored with nothing ignored', async () => {
   const native = await fixture({ profile: null, flatpakProfile: 'Default' });
   const launch = await resolve({ vanilla: true, extraArgs: ['-x', 'two words'] }, { lookups: native.lookups });
   assert.equal(launch.vanilla, true);
@@ -631,7 +631,7 @@ test('a cancel during the wait stops it and writes nothing', async () => {
 
   await assert.rejects(
     prepare({ userReg }, { waitMs: 20000, signal: controller.signal, sleep: async () => controller.abort() }),
-    (err) => err.code === COMMAND_CANCELLED,
+    (err) => err.code === COMMAND_CANCELED,
   );
   assert.equal(await fs.readFile(userReg, 'utf8'), USER_REG + OVERRIDES);
   setProcReader(null);
@@ -740,7 +740,7 @@ test('a vanilla launch through Steam that leaves no game is no-process after the
   assert.doesNotMatch(payload.message, /exited cleanly/);
 });
 
-test('a cancelled vanilla launch through Steam stops waiting out the cold-start budget', { timeout: 30000, skip: !isLinux }, async (t) => {
+test('a canceled vanilla launch through Steam stops waiting out the cold-start budget', { timeout: 30000, skip: !isLinux }, async (t) => {
   await stubSteam(t, 'exit 0');
   noGame();
   configureLaunchTiming({ steamStartMs: 20000 });
@@ -752,7 +752,7 @@ test('a cancelled vanilla launch through Steam stops waiting out the cold-start 
   const response = await pending;
 
   assert.equal(response.isError, true, textOf(response));
-  assert.match(textOf(response), /launch_game was cancelled/);
+  assert.match(textOf(response), /launch_game was canceled/);
   assert.ok(Date.now() - started < 5000, 'the wait woke on the cancel');
 });
 
@@ -986,7 +986,7 @@ test('a Flatpak launch whose wrapper read the file leaves it alone: with the gam
   assert.equal(await fs.readFile(f.file, 'utf8'), '\n');
 });
 
-test('a cancelled Flatpak launch withdraws the arguments Steam never read', { timeout: 30000, skip: !isLinux }, async (t) => {
+test('a canceled Flatpak launch withdraws the arguments Steam never read', { timeout: 30000, skip: !isLinux }, async (t) => {
   const f = await stubFlatpak(t, 'exit 0');
   noGame();
   configureLaunchTiming({ steamStartMs: 20000 });
@@ -997,7 +997,7 @@ test('a cancelled Flatpak launch withdraws the arguments Steam never read', { ti
   const response = await pending;
 
   assert.equal(response.isError, true, textOf(response));
-  assert.match(textOf(response), /was cancelled/);
+  assert.match(textOf(response), /was canceled/);
   assert.equal(await fs.readFile(f.file, 'utf8'), '');
 });
 

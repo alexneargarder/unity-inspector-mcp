@@ -261,8 +261,8 @@ paths:
 
 | | class | covered by |
 |---|---|---|
-| C | a plan cancelled by its own connection, by another's, twice and then polled, its keys released; a cancel of no such plan and with no `planId` | input-sequence 13-16; through a real cancelled call: not produced by any step, since a step cannot cancel the call it runs in; SI and RTS rows |
-| C | a `tracks` call cancelled by its own connection, by another's, twice and then polled; a plan or a `tracks` call released with its connection's plans (`InputSimulator.ReleaseOwner`); every key released | input-sequence 27-29; a real connection closing: not produced by any step; SI rows |
+| C | a plan canceled by its own connection, by another's, twice and then polled, its keys released; a cancel of no such plan and with no `planId` | input-sequence 13-16; through a real canceled call: not produced by any step, since a step cannot cancel the call it runs in; SI and RTS rows |
+| C | a `tracks` call canceled by its own connection, by another's, twice and then polled; a plan or a `tracks` call released with its connection's plans (`InputSimulator.ReleaseOwner`); every key released | input-sequence 27-29; a real connection closing: not produced by any step; SI rows |
 | C | a press, in any case | input 11-12, 19 |
 | C | a hold; 5 s, released when its reply arrives | input 14-17 |
 | C | a pause step with a duration | input 18 |
@@ -397,7 +397,7 @@ paths:
 | S | another caller's `ScreenCapture.CaptureScreenshot` every frame: both captures written | levels 97-102 |
 | S | a frame not ended within the 3s wait: the main-thread answer, nothing written late | not produced by any step: a step's hold (levels 48, inspection 155) starts before the request, never inside its frame |
 | S | two captures from two connections in one frame | not produced by any step: a test script sends one command at a time; the capture lock is code review only |
-| C | `backdrop` true and a colour | inspection 182-183 |
+| C | `backdrop` true and a color | inspection 182-183 |
 | S | a backdrop render on the starting level: over half its PNG exactly `#FF00FF`, and the enabled renderers the same before and after it | inspection 184 |
 | S | a remote target, through a tunnel and at a LAN address: plain, highlighted and backdrop shots whose fetched copies match the game's files | not produced by any step: a step cannot declare a remote target, since `run_test_script` refuses `launch_game`; RF covers the fetch |
 

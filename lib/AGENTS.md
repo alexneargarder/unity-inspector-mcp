@@ -3,7 +3,7 @@
 ## The TCP client
 
 - Protocol: `{"id":"...","method":"...","params":{...}}\n` → `{"id":"...","success":true,"result":{...}}\n`. Every connection opens with the hello, `{"id":"...","method":"hello","params":{"token":...,"protocol":1}}`; `connect()` resolves only once the mod accepts it (Handshake in `.claude/rules/connection.md`).
-- The mod answers one line at a time per connection, so `sendCommand` queues: a command is written only once the previous one settled, and its timeout starts at its own write. A command that times out, or is cancelled while the mod still runs it, drops the socket, so the next command gets a fresh connection and mod receive thread. Replies route by `id`; one arriving after its command timed out is dropped. A `success: false` reply rejects with the mod's `error` and `code` `COMMAND_FAILED`.
+- The mod answers one line at a time per connection, so `sendCommand` queues: a command is written only once the previous one settled, and its timeout starts at its own write. A command that times out, or is canceled while the mod still runs it, drops the socket, so the next command gets a fresh connection and mod receive thread. Replies route by `id`; one arriving after its command timed out is dropped. A `success: false` reply rejects with the mod's `error` and `code` `COMMAND_FAILED`.
 
 ## The animation-capture sweep driver
 
@@ -27,7 +27,7 @@
 
 - The code writes `System.IO` names in full, quotes every path through `csString()`, declares no generic type or enum, and opens the game files it reads with `FileShare.ReadWrite` (`openShared()`).
 - A read's result is one string, a JSON object of index → base64 (null for a file it could not read), never an array, since a result array is cut at 100 items. A call carries at most `TRANSFER_MAX_BYTES` (2 MiB) of file bytes, a larger file going in 2 MiB segments, and a write at most `WRITE_CHUNK_BYTES` (96 KiB).
-- The code's first line is `CODE_MARK`, the operation and its JSON parameters. The stub mod in `test/support/remote-fs.js` rebuilds the code from those parameters (a write's data read back from the body) with the same builder, refuses code that differs, then answers from its own model: the check catches a parameter missing from the header and code no builder made, not a change to what the C# does, so changing a builder's behaviour needs the same change in the stub's answers.
+- The code's first line is `CODE_MARK`, the operation and its JSON parameters. The stub mod in `test/support/remote-fs.js` rebuilds the code from those parameters (a write's data read back from the body) with the same builder, refuses code that differs, then answers from its own model: the check catches a parameter missing from the header and code no builder made, not a change to what the C# does, so changing a builder's behavior needs the same change in the stub's answers.
 
 ## Shared helpers
 

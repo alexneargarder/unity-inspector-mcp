@@ -1,5 +1,5 @@
 // #name Animation Capture
-// #description Sweep a bro through a list of pinned animation states, step each state's frames through ChangeFrame, and write one PNG strip per state plus a capture.json record of the sheet cells the game addressed. Completion is signalled by a "done" file in the output directory; failure by an "error" file.
+// #description Sweep a bro through a list of pinned animation states, step each state's frames through ChangeFrame, and write one PNG strip per state plus a capture.json record of the sheet cells the game addressed. Completion is signaled by a "done" file in the output directory; failure by an "error" file.
 // #tags animation, sprites, capture, testing
 // #args outDir: Directory the game writes strips, capture.json and the done/error sentinel into (created if missing)
 // #args statesFile: Path to the JSON state list (lib/animation-capture/states/base-states.json is the shape to follow)
@@ -7,7 +7,7 @@
 // #args box: World-unit half-size of the crop box; each strip cell is 2*box pixels (default 24)
 // #args suppress: "false" to let the swept animations fire their real specials and attacks (default true)
 // #args claim: The token of the claim capture_animations took for this run, which Main() may replace (default none)
-// #args backdrop: A colour as #RRGGBB to render the strips on, with the level's scenery hidden (default none)
+// #args backdrop: A color as #RRGGBB to render the strips on, with the level's scenery hidden (default none)
 // #args hold: Seconds a finished sweep keeps the game claimed under claim, for the server to fetch outDir (default 0)
 
 using System.Globalization;
@@ -201,7 +201,7 @@ public class AnimationCapture : MonoBehaviour
     private RenderTexture captureTexture;
     private RenderTexture contributionTexture;
     private bool backdropOn;
-    private Color32 backdropColour;
+    private Color32 backdropColor;
     private Camera backdropCamera;
 
     private static void Log(string message)
@@ -267,7 +267,7 @@ public class AnimationCapture : MonoBehaviour
             if (string.IsNullOrEmpty(statesFile)) throw new Exception("statesFile is required");
             if (player < 0 || player > 3) throw new Exception("player must be 0-3, got " + player);
             if (boxSize < 1f) throw new Exception("box must be at least 1, got " + boxSize);
-            Color32 colour = backdrop == "" ? new Color32(0, 0, 0, 0) : PlainBackdrop.ParseColour(backdrop);
+            Color32 color = backdrop == "" ? new Color32(0, 0, 0, 0) : PlainBackdrop.ParseColor(backdrop);
 
             JObject parameters;
             JArray stateList = ReadStates(statesFile, out parameters);
@@ -301,7 +301,7 @@ public class AnimationCapture : MonoBehaviour
             if (backdrop != "")
             {
                 instance.backdropOn = true;
-                instance.backdropColour = colour;
+                instance.backdropColor = color;
                 instance.backdropCamera = PlainBackdrop.CreateCamera();
                 ScriptContext.GameObjects.Add(instance.backdropCamera.gameObject);
             }
@@ -1562,7 +1562,7 @@ public class AnimationCapture : MonoBehaviour
         if (stateOnscreenCells == 0 || stateSawWritten) return;
 
         AddStateError("state '" + currentName + "' blank capture: every pixel of the strip read back as zero"
-            + (backdropOn ? " or the backdrop colour" : ""));
+            + (backdropOn ? " or the backdrop color" : ""));
 
         if (blankLogged) return;
         blankLogged = true;
@@ -2304,10 +2304,10 @@ public class AnimationCapture : MonoBehaviour
 
     private static Effects.IPoolableEffect EffectOn(Transform t)
     {
-        MonoBehaviour[] behaviours = t.GetComponents<MonoBehaviour>();
-        for (int i = 0; i < behaviours.Length; i++)
+        MonoBehaviour[] behaviors = t.GetComponents<MonoBehaviour>();
+        for (int i = 0; i < behaviors.Length; i++)
         {
-            Effects.IPoolableEffect effect = behaviours[i] as Effects.IPoolableEffect;
+            Effects.IPoolableEffect effect = behaviors[i] as Effects.IPoolableEffect;
             if (effect != null) return effect;
         }
         return null;
@@ -2349,20 +2349,20 @@ public class AnimationCapture : MonoBehaviour
         ReleaseBroSnapshot();
 
         BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-        MonoBehaviour[] behaviours = character.GetComponentsInChildren<MonoBehaviour>(true);
-        for (int b = 0; b < behaviours.Length; b++)
+        MonoBehaviour[] behaviors = character.GetComponentsInChildren<MonoBehaviour>(true);
+        for (int b = 0; b < behaviors.Length; b++)
         {
-            if (behaviours[b] == null) continue;
-            for (Type type = behaviours[b].GetType(); type != null && type != typeof(MonoBehaviour); type = type.BaseType)
+            if (behaviors[b] == null) continue;
+            for (Type type = behaviors[b].GetType(); type != null && type != typeof(MonoBehaviour); type = type.BaseType)
             {
                 FieldInfo[] fields = type.GetFields(flags);
                 for (int i = 0; i < fields.Length; i++)
                 {
                     if (fields[i].IsLiteral || fields[i].IsInitOnly) continue;
                     BroField entry = new BroField();
-                    entry.Owner = behaviours[b];
+                    entry.Owner = behaviors[b];
                     entry.Field = fields[i];
-                    entry.Value = fields[i].GetValue(behaviours[b]);
+                    entry.Value = fields[i].GetValue(behaviors[b]);
                     broFields.Add(entry);
                 }
             }
@@ -2784,7 +2784,7 @@ public class AnimationCapture : MonoBehaviour
         {
             Color32 p = pixels[i];
             if (p.a == 0 && p.r == 0 && p.g == 0 && p.b == 0) continue;
-            if (backdropOn && p.r == backdropColour.r && p.g == backdropColour.g && p.b == backdropColour.b) continue;
+            if (backdropOn && p.r == backdropColor.r && p.g == backdropColor.g && p.b == backdropColor.b) continue;
             return true;
         }
         return false;
@@ -2798,7 +2798,7 @@ public class AnimationCapture : MonoBehaviour
     {
         if (backdropOn)
         {
-            if (PlainBackdrop.Render(target, backdropCamera, backdropColour, hidden) == 0) NoteNoCamera();
+            if (PlainBackdrop.Render(target, backdropCamera, backdropColor, hidden) == 0) NoteNoCamera();
             return;
         }
 
@@ -2893,7 +2893,7 @@ public class AnimationCapture : MonoBehaviour
     }
 
     // The sprite quad sits at the character transform plus the sprite's own offset and anchor, so
-    // centring on the transform alone puts the art in the top half of the cell.
+    // centering on the transform alone puts the art in the top half of the cell.
     private Vector3 CropCenterOf(SpriteSM sprite)
     {
         Vector3 center = character.transform.position;

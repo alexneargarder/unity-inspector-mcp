@@ -38,7 +38,7 @@ const {
   setServerPlatform,
   unityClient,
 } = await import('../index.js');
-const { LINUX_GAME_COMM, invalidateGameProcessScan, resetInstanceModeProbe, setKillSignaller, setProcReader } = await import('../lib/game-process.js');
+const { LINUX_GAME_COMM, invalidateGameProcessScan, resetInstanceModeProbe, setKillSignaler, setProcReader } = await import('../lib/game-process.js');
 const { NO_INSTANCE_REASONS, instanceConfig, sessionFolder, sessionInstanceId } = await import('../lib/instance.js');
 const { launchOutputFile } = await import('../lib/session-stores.js');
 const { logMirrorPaths } = await import('../lib/remote-files.js');
@@ -58,7 +58,7 @@ let kill = recordingKill();
 test.after(async () => {
   unityClient.disconnect();
   setProcReader(null);
-  setKillSignaller(null);
+  setKillSignaler(null);
   setServerPlatform();
   delete process.env.UNITY_INSPECTOR_INSTANCE_ID;
   for (const dir of [root, binDir, scratch]) await fs.rm(dir, { recursive: true, force: true });
@@ -74,7 +74,7 @@ beforeEach(async () => {
   process.env.BROFORCE_INSTANCE_CMD = launcher;
   setProcReader(fakeProcReader({ ...WATCHER, ...USER_GAME }));
   kill = recordingKill();
-  setKillSignaller(kill);
+  setKillSignaler(kill);
   await fs.rm(instanceDir, { recursive: true, force: true });
   await fs.rm(path.join(root, SESSION), { recursive: true, force: true });
   for (const name of CONTROLS) await fs.rm(path.join(root, name), { recursive: true, force: true });
@@ -260,7 +260,7 @@ test('with no usable instance every game tool is refused with the reason, game_s
     const { reader, calls } = recordingProcReader(USER_GAME);
     setProcReader(reader);
     kill = recordingKill();
-    setKillSignaller(kill);
+    setKillSignaler(kill);
 
     const state = payload(await call('game_state'));
     assert.equal(state.target, null, cause);

@@ -355,7 +355,7 @@ test('a hangup of the process group, and a kill of whatever it left, still stops
   assert.match(w.readLog(), new RegExp(`Stopped instance ${SESSION}, \\d+ms after SIGHUP`));
 });
 
-test('a signalled wrapper whose instance was taken over first stops nothing', { timeout: 60000, skip: !isLinux }, async (t) => {
+test('a signaled wrapper whose instance was taken over first stops nothing', { timeout: 60000, skip: !isLinux }, async (t) => {
   const w = startWrapper(wrapperEnv);
   t.after(() => w.stop());
   await w.initialize(0);

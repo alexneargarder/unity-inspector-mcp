@@ -17,7 +17,7 @@ const {
   CLAIM_SLACK_MS, FETCH_BUDGET_MS, buildReport, runCapture, LEFTOVER_AGE_MS, LEFTOVER_REMOVALS_PER_RUN, REMOTE_CAPTURE_DIR, SCRIPT_PATH, claimLeaseMs,
   fetchLeaseMs, remoteSetupMs,
 } = await import('../lib/animation-capture.js');
-const { LINUX_GAME_COMM, setKillSignaller, setProcReader } = await import('../lib/game-process.js');
+const { LINUX_GAME_COMM, setKillSignaler, setProcReader } = await import('../lib/game-process.js');
 const { WRITE_CHUNK_BYTES } = await import('../lib/remote-files.js');
 const { UnityInspectorClient, commandTimeout } = await import('../lib/unity-client.js');
 
@@ -31,7 +31,7 @@ let resolved = 0;
 test.after(async () => {
   unityClient.disconnect();
   setProcReader(null);
-  setKillSignaller(null);
+  setKillSignaler(null);
   setLaunchResolver();
   delete process.env.UNITY_INSPECTOR_HOST;
   await fs.rm(scratch, { recursive: true, force: true });
@@ -44,7 +44,7 @@ beforeEach(() => {
   setProcReader(reader);
   procCalls = calls;
   kill = recordingKill();
-  setKillSignaller(kill);
+  setKillSignaler(kill);
   resolved = 0;
   setLaunchResolver(async () => {
     resolved++;
@@ -344,7 +344,7 @@ test('the claim lease covers the setup calls a remote sweep adds, and the fetch 
   assert.equal(claim.lease, Number((expected / 1000).toFixed(1)), 'the lease the claim asks for covers the removals and writes it went on to make');
 });
 
-test('a cancelled remote sweep still delivers capture.json, and writes no report.md', { timeout: 30000 }, async (t) => {
+test('a canceled remote sweep still delivers capture.json, and writes no report.md', { timeout: 30000 }, async (t) => {
   const { out, statesPath } = await sweepSetup(t);
   const unloaded = { ...CAPTURE, complete: false, states: CAPTURE.states.slice(0, 1) };
   let gameOut = null;
@@ -365,7 +365,7 @@ test('a cancelled remote sweep still delivers capture.json, and writes no report
   controller.abort();
   const response = await sweep;
   assert.equal(response.isError, true);
-  assert.match(textOf(response), /capture_animations was cancelled/);
+  assert.match(textOf(response), /capture_animations was canceled/);
 
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(out, 'capture.json'), 'utf-8')), unloaded, 'the capture.json the unload wrote is fetched');
   assert.deepEqual(await fs.readFile(path.join(out, 'running.png')), STRIPS['running.png']);

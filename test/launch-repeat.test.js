@@ -32,7 +32,7 @@ const binDir = path.join(scratch, 'bin');
 const instanceCalls = path.join(instancesRoot, 'calls.log');
 
 const { activeTarget, configureLaunchTiming, handleToolCall, resetTargetResolution, setLaunchResolver, unityClient } = await import('../index.js');
-const { LINUX_GAME_COMM, invalidateGameProcessScan, resetInstanceModeProbe, resolveLaunchCommand, setKillSignaller, setProcReader } = await import('../lib/game-process.js');
+const { LINUX_GAME_COMM, invalidateGameProcessScan, resetInstanceModeProbe, resolveLaunchCommand, setKillSignaler, setProcReader } = await import('../lib/game-process.js');
 const { forgetLaunchRecords, lastLaunch, pruneLaunchRecords, setLaunchRecordWriter } = await import('../lib/launch-record.js');
 const { launchOutputFile, launchRecordFile } = await import('../lib/session-stores.js');
 
@@ -86,7 +86,7 @@ let kill = recordingKill();
 test.after(async () => {
   unityClient.disconnect();
   setProcReader(null);
-  setKillSignaller();
+  setKillSignaler();
   setLaunchResolver();
   process.env.BROFORCE_LAUNCH_CMD = NO_OP_LAUNCH_CMD;
   process.env.UNITY_INSPECTOR_PORT = NO_LISTENER_PORT;
@@ -118,7 +118,7 @@ beforeEach(async () => {
   instanceDiedAt = 0;
   setProcReader(procTable());
   kill = recordingKill();
-  setKillSignaller(kill);
+  setKillSignaler(kill);
   process.env.BROFORCE_LAUNCH_CMD = STEAM_LAUNCH_CMD;
   process.env.UNITY_INSPECTOR_PORT = String(steamGame.port);
   process.env.UNITY_INSPECTOR_TOKEN_FILE = NO_TOKEN_FILE;
@@ -205,7 +205,7 @@ test('a bare restart after a launch with launchArgs is refused before it stops t
   await launched({ launchArgs: '--some-flag' });
 
   refused(await launch({ restart: true }));
-  assert.deepEqual(kill.calls, [], 'the refusal signalled nothing');
+  assert.deepEqual(kill.calls, [], 'the refusal signaled nothing');
   assert.equal(await exists(steamUp), true, 'the game is still running');
   assert.deepEqual(await steamLaunches(), ['--some-flag']);
   assert.equal(activeTarget(), 'steam');
@@ -429,15 +429,15 @@ test('a launch whose launcher exits non-zero after the spawn still leaves its re
   assert.deepEqual(await steamLaunches(), ['--some-flag']);
 });
 
-test('a call cancelled after its spawn still leaves its record, and the next bare launch is refused', { timeout: 30000, skip: !isLinux }, async () => {
+test('a call canceled after its spawn still leaves its record, and the next bare launch is refused', { timeout: 30000, skip: !isLinux }, async () => {
   process.env.BROFORCE_LAUNCH_CMD = `sh ${idleLauncher}`;
   const controller = new AbortController();
   const launching = handleToolCall({ params: { name: 'launch_game', arguments: { launchArgs: '--some-flag' } } }, { signal: controller.signal });
   for (let waited = 0; (await steamLaunches()).length === 0 && waited < 15000; waited += 25) await delay(25);
   controller.abort();
-  const cancelled = await launching;
-  assert.equal(cancelled.isError, true);
-  assert.match(textOf(cancelled), /cancelled/);
+  const canceled = await launching;
+  assert.equal(canceled.isError, true);
+  assert.match(textOf(canceled), /canceled/);
 
   refused(await launch({}));
   assert.deepEqual(await steamLaunches(), ['--some-flag']);

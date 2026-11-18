@@ -569,8 +569,8 @@
     {
       "command": "execute_script",
       "params": {
-        "name": "lifecycle-behaviour",
-        "source": "public class LifecycleTicker : MonoBehaviour\n{\n    public static int Ticks;\n\n    void Update() { Ticks++; }\n}\n\npublic static class LifecycleBehaviour\n{\n    public static void Main()\n    {\n        LifecycleTicker.Ticks = 0;\n        var go = new GameObject(\"LifecycleBehaviourGO\");\n        ScriptContext.GameObjects.Add(go);\n        go.AddComponent<LifecycleTicker>();\n        ScriptContext.Logger(\"ticker added\");\n    }\n}\n"
+        "name": "lifecycle-behavior",
+        "source": "public class LifecycleTicker : MonoBehaviour\n{\n    public static int Ticks;\n\n    void Update() { Ticks++; }\n}\n\npublic static class LifecycleBehavior\n{\n    public static void Main()\n    {\n        LifecycleTicker.Ticks = 0;\n        var go = new GameObject(\"LifecycleBehaviorGO\");\n        ScriptContext.GameObjects.Add(go);\n        go.AddComponent<LifecycleTicker>();\n        ScriptContext.Logger(\"ticker added\");\n    }\n}\n"
       },
       "expect": {
         "success": true,
@@ -584,7 +584,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "LifecycleTicker.Ticks > 5 && GameObject.Find(\"LifecycleBehaviourGO\") != null"
+        "code": "LifecycleTicker.Ticks > 5 && GameObject.Find(\"LifecycleBehaviorGO\") != null"
       },
       "expect": {
         "success": true,
@@ -597,7 +597,7 @@
     {
       "command": "unload_script",
       "params": {
-        "path": "lifecycle-behaviour"
+        "path": "lifecycle-behavior"
       },
       "expect": {
         "success": true,
@@ -612,7 +612,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "GameObject.Find(\"LifecycleBehaviourGO\") == null"
+        "code": "GameObject.Find(\"LifecycleBehaviorGO\") == null"
       },
       "expect": {
         "success": true,
@@ -1205,7 +1205,7 @@
       "command": "execute_script",
       "params": {
         "name": "lifecycle-busy",
-        "source": "public class LifecycleBusyBehaviour : MonoBehaviour\n{\n    public static bool SleepNext;\n    public static int HoldMs;\n\n    void Update()\n    {\n        if (!SleepNext) return;\n        SleepNext = false;\n        var queue = (System.Collections.ICollection)typeof(Unity_Inspector_Mod.MainThreadDispatcher)\n            .GetField(\"executionQueue\", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);\n        var start = System.DateTime.UtcNow;\n        System.DateTime queued = System.DateTime.MinValue;\n        while (true)\n        {\n            var now = System.DateTime.UtcNow;\n            if (queued == System.DateTime.MinValue && queue.Count > 0) queued = now;\n            if (queued != System.DateTime.MinValue && (now - queued).TotalMilliseconds >= HoldMs) break;\n            if ((now - start).TotalMilliseconds >= HoldMs + 20000) break;\n            System.Threading.Thread.Sleep(10);\n        }\n    }\n}\n\npublic static class LifecycleBusy\n{\n    public static void Main()\n    {\n        var go = new GameObject(\"LifecycleBusyGO\");\n        ScriptContext.GameObjects.Add(go);\n        go.AddComponent<LifecycleBusyBehaviour>();\n        ScriptContext.Logger(\"busy ready\");\n    }\n\n    public static void Unload() { }\n}\n"
+        "source": "public class LifecycleBusyBehavior : MonoBehaviour\n{\n    public static bool SleepNext;\n    public static int HoldMs;\n\n    void Update()\n    {\n        if (!SleepNext) return;\n        SleepNext = false;\n        var queue = (System.Collections.ICollection)typeof(Unity_Inspector_Mod.MainThreadDispatcher)\n            .GetField(\"executionQueue\", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);\n        var start = System.DateTime.UtcNow;\n        System.DateTime queued = System.DateTime.MinValue;\n        while (true)\n        {\n            var now = System.DateTime.UtcNow;\n            if (queued == System.DateTime.MinValue && queue.Count > 0) queued = now;\n            if (queued != System.DateTime.MinValue && (now - queued).TotalMilliseconds >= HoldMs) break;\n            if ((now - start).TotalMilliseconds >= HoldMs + 20000) break;\n            System.Threading.Thread.Sleep(10);\n        }\n    }\n}\n\npublic static class LifecycleBusy\n{\n    public static void Main()\n    {\n        var go = new GameObject(\"LifecycleBusyGO\");\n        ScriptContext.GameObjects.Add(go);\n        go.AddComponent<LifecycleBusyBehavior>();\n        ScriptContext.Logger(\"busy ready\");\n    }\n\n    public static void Unload() { }\n}\n"
       },
       "expect": {
         "success": true,
@@ -1218,7 +1218,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "LifecycleBusyBehaviour.HoldMs = 13000;\nLifecycleBusyBehaviour.SleepNext = true;"
+        "code": "LifecycleBusyBehavior.HoldMs = 13000;\nLifecycleBusyBehavior.SleepNext = true;"
       },
       "expect": {
         "success": true
@@ -1256,7 +1256,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "LifecycleBusyBehaviour.HoldMs = 13000;\nLifecycleBusyBehaviour.SleepNext = true;"
+        "code": "LifecycleBusyBehavior.HoldMs = 13000;\nLifecycleBusyBehavior.SleepNext = true;"
       },
       "expect": {
         "success": true
@@ -1294,7 +1294,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "LifecycleBusyBehaviour.HoldMs = 13000;\nLifecycleBusyBehaviour.SleepNext = true;"
+        "code": "LifecycleBusyBehavior.HoldMs = 13000;\nLifecycleBusyBehavior.SleepNext = true;"
       },
       "expect": {
         "success": true
@@ -1740,7 +1740,7 @@
       "command": "execute_script",
       "params": {
         "name": "lifecycle-untracked",
-        "source": "public class LifecycleUntrackedBehaviour : MonoBehaviour\n{\n    public static int Ticks;\n    void Update() { Ticks++; }\n}\n\npublic static class LifecycleUntracked\n{\n    public static void Main()\n    {\n        new GameObject(\"LifecycleUntrackedGO\").AddComponent<LifecycleUntrackedBehaviour>();\n        ScriptContext.Logger(\"untracked added\");\n    }\n}\n"
+        "source": "public class LifecycleUntrackedBehavior : MonoBehaviour\n{\n    public static int Ticks;\n    void Update() { Ticks++; }\n}\n\npublic static class LifecycleUntracked\n{\n    public static void Main()\n    {\n        new GameObject(\"LifecycleUntrackedGO\").AddComponent<LifecycleUntrackedBehavior>();\n        ScriptContext.Logger(\"untracked added\");\n    }\n}\n"
       },
       "expect": {
         "success": true,
@@ -1769,7 +1769,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var go = GameObject.Find(\"LifecycleUntrackedGO\");\nvar gone = go != null && go.GetComponent(\"LifecycleUntrackedBehaviour\") == null;\nUnityEngine.Object.DestroyImmediate(go);\nreturn gone;"
+        "code": "var go = GameObject.Find(\"LifecycleUntrackedGO\");\nvar gone = go != null && go.GetComponent(\"LifecycleUntrackedBehavior\") == null;\nUnityEngine.Object.DestroyImmediate(go);\nreturn gone;"
       },
       "expect": {
         "success": true,

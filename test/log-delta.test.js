@@ -234,7 +234,7 @@ test('a yellow mirror makes the Unity call below it a warning, and only that cal
   ]);
   const engine = entries.filter((e) => e.source === 'Unity (engine)');
   assert.equal(engine.length, 2);
-  assert.ok(engine.every((e) => e.severity === null), 'the mirror colour does not leak past its call');
+  assert.ok(engine.every((e) => e.severity === null), 'the mirror color does not leak past its call');
 });
 
 test('a red mirror makes even a keyword-free Debug.LogError an error', () => {

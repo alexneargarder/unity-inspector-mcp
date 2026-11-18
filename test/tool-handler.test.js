@@ -773,7 +773,7 @@ test('take_screenshot translates the game-side path the way the platform needs',
   assert.equal(await shot('C:/shot.png', 'linux'), 'C:/shot.png', 'a native Linux game has no drive letters to map');
 });
 
-test('take_screenshot with backdrop sends the render as one execute_code and answers its path and colour', async (t) => {
+test('take_screenshot with backdrop sends the render as one execute_code and answers its path and color', async (t) => {
   t.after(() => {
     answers.delete('execute_code');
     resetPlatformDetection();
@@ -808,10 +808,10 @@ test('take_screenshot with backdrop false or absent is the ordinary shot', async
   }
 });
 
-test('take_screenshot refuses a backdrop that is no colour, and one with a highlight, before the game', async () => {
+test('take_screenshot refuses a backdrop that is no color, and one with a highlight, before the game', async () => {
   for (const backdrop of ['red', '#12345', '#1234567', 'FF00FF', '#GG0000']) {
     const text = await assertRefusedBeforeTheGame('take_screenshot', { backdrop }, /backdrop must be/);
-    assert.equal(text, `Error: backdrop must be true, false or a colour as #RRGGBB, got ${JSON.stringify(backdrop)}`);
+    assert.equal(text, `Error: backdrop must be true, false or a color as #RRGGBB, got ${JSON.stringify(backdrop)}`);
   }
   for (const highlight of ['/Player', { x: 0, y: 0, width: 1, height: 1 }]) {
     for (const backdrop of [true, '#000000']) {

@@ -67,7 +67,7 @@ test('the scan finds every Broforce process and nothing else', async () => {
 });
 
 test('/proc field parsing survives the shapes the kernel emits', () => {
-  // The comm field is parenthesised and may itself contain spaces and brackets
+  // The comm field is parenthesized and may itself contain spaces and brackets
   assert.equal(parseStatStartTicks(`7 (odd ) name) S ${Array(18).fill(0).join(' ')} 4242 0 0`), 4242);
   assert.equal(parseStatStartTicks(''), null);
   assert.equal(parseStatStartTicks(null), null);
@@ -421,7 +421,7 @@ test('a stop command that leaves a process behind is followed by a signal', { sk
   assert.equal(result.killed, true, result.detail);
   assert.match(result.detail, /still running/);
   assert.deepEqual(kill.signalsFor(111).filter(signal => signal !== 0), ['SIGTERM', 'SIGKILL']);
-  assert.deepEqual(kill.signalsFor(101), [], 'the pid the command stopped must not be signalled');
+  assert.deepEqual(kill.signalsFor(101), [], 'the pid the command stopped must not be signaled');
 });
 
 test('BROFORCE_LAUNCH_CMD is the user\'s game and never touches an instance stop', { skip: !isLinux }, async (t) => {
@@ -444,7 +444,7 @@ test('BROFORCE_LAUNCH_CMD is the user\'s game and never touches an instance stop
 
   assert.equal(result.killed, true, result.detail);
   assert.deepEqual(runStop.calls, [`${LAUNCHER} instance ${SESSION_ONE} stop`]);
-  assert.deepEqual(kill.calls.filter(call => call.signal !== 0), [], 'nothing should have been signalled');
+  assert.deepEqual(kill.calls.filter(call => call.signal !== 0), [], 'nothing should have been signaled');
 });
 
 test('a launcher without instance mode is never asked to stop anything', { skip: !isLinux }, async () => {
@@ -486,7 +486,7 @@ test("an instance is stopped with the launcher's instance mode, not by signal", 
   assert.equal(result.killed, true, result.detail);
   assert.deepEqual(runStop.calls, [`${LAUNCHER} instance ${SESSION_ONE} stop`]);
   assert.match(result.detail, new RegExp(`${LAUNCHER} instance ${SESSION_ONE} stop`));
-  assert.deepEqual(kill.calls.filter(call => call.signal !== 0), [], 'nothing should have been signalled');
+  assert.deepEqual(kill.calls.filter(call => call.signal !== 0), [], 'nothing should have been signaled');
   assert.equal(fileSystem.store.has(agentOne.pidfile), false);
 });
 
@@ -508,7 +508,7 @@ test('an instance stop that exited non-zero but left nothing running is still a 
   assert.equal(result.killed, true, result.detail);
   assert.match(result.detail, new RegExp(`Stopped instance ${SESSION_ONE} with`));
   assert.match(result.detail, /though .* exited 3/);
-  assert.deepEqual(kill.calls.filter(call => call.signal !== 0), [], 'nothing should have been signalled');
+  assert.deepEqual(kill.calls.filter(call => call.signal !== 0), [], 'nothing should have been signaled');
   assert.equal(fileSystem.store.has(agentOne.pidfile), false, 'the pidfile outlived the stop');
 });
 
@@ -571,7 +571,7 @@ test("BROFORCE_STOP_CMD stops the user's game and is named for it", { skip: !isL
   assert.deepEqual(runProbe.calls, [], "the user's game is nothing to do with the instance launcher");
   assert.equal(result.killed, true, result.detail);
   assert.match(result.detail, new RegExp(`Stopped the user's game with .${STOP_CMD}`));
-  assert.deepEqual(kill.calls.filter(call => call.signal !== 0), [], 'nothing should have been signalled');
+  assert.deepEqual(kill.calls.filter(call => call.signal !== 0), [], 'nothing should have been signaled');
 });
 
 test('a stop command that leaves the game running hands over to the signal', { skip: !isLinux }, async () => {

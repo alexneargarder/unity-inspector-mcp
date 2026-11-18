@@ -3427,7 +3427,7 @@
           22
         ]
       },
-      "note": "ChangeFrame's Jumping arm -> AnimateJumping, which dispatches on attachedToZipline != null to AnimateZipline. provide: zipline gives the state an inactive, horizontal ZipLine 128 units wide centred over the bro, pinned as attachedToZipline on every step; inactive, it never runs ZipLine.Start or ZipLine.Update. Holding right on a horizontal line, the moving arm draws 11 + frame % 12 on row 4 with the gun deactivated."
+      "note": "ChangeFrame's Jumping arm -> AnimateJumping, which dispatches on attachedToZipline != null to AnimateZipline. provide: zipline gives the state an inactive, horizontal ZipLine 128 units wide centered over the bro, pinned as attachedToZipline on every step; inactive, it never runs ZipLine.Start or ZipLine.Update. Holding right on a horizontal line, the moving arm draws 11 + frame % 12 on row 4 with the gun deactivated."
     },
     {
       "name": "zipline_hanging",
@@ -3490,7 +3490,7 @@
         "row": 1,
         "col": 6
       },
-      "note": "ChangeFrame's Jumping arm -> AnimateJumping, which dispatches on attachedToZipline != null to AnimateZipline. provide: zipline gives the state an inactive, horizontal ZipLine 128 units wide centred over the bro, pinned as attachedToZipline on every step; inactive, it never runs ZipLine.Start or ZipLine.Update. With no input the hanging arm draws 23 + Mathf.Clamp(frame, 0, 5) on row 4 and writes no gun cell, so each step calls AttachToZipline with the provided line, as the game does on grabbing one: SetGunSprite(gunFrame, 0) with Jumping and a zipline adds gunSpriteHangingFrame (6), row 1 column 6. It also zeroes frame after the cell is drawn, which the next step's pin undoes."
+      "note": "ChangeFrame's Jumping arm -> AnimateJumping, which dispatches on attachedToZipline != null to AnimateZipline. provide: zipline gives the state an inactive, horizontal ZipLine 128 units wide centered over the bro, pinned as attachedToZipline on every step; inactive, it never runs ZipLine.Start or ZipLine.Update. With no input the hanging arm draws 23 + Mathf.Clamp(frame, 0, 5) on row 4 and writes no gun cell, so each step calls AttachToZipline with the provided line, as the game does on grabbing one: SetGunSprite(gunFrame, 0) with Jumping and a zipline adds gunSpriteHangingFrame (6), row 1 column 6. It also zeroes frame after the cell is drawn, which the next step's pin undoes."
     },
     {
       "name": "zipline_firing",
@@ -3557,7 +3557,7 @@
           6
         ]
       },
-      "note": "ChangeFrame's Jumping arm -> AnimateJumping, which dispatches on attachedToZipline != null to AnimateZipline. provide: zipline gives the state an inactive, horizontal ZipLine 128 units wide centred over the bro, pinned as attachedToZipline on every step; inactive, it never runs ZipLine.Start or ZipLine.Update. Firing takes the hanging arm (!fire fails the moving test), 23 on row 4 at frame 0; ZipLine.isGuts is false and slidingOnZipline is pinned false, so no particles are spawned. Each step pins gunFrame one above the cell and gunCounter over RunGun's 0.0334 threshold, then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects. SetGunSprite's zipline branch adds 6: row 1 columns 9 to 6."
+      "note": "ChangeFrame's Jumping arm -> AnimateJumping, which dispatches on attachedToZipline != null to AnimateZipline. provide: zipline gives the state an inactive, horizontal ZipLine 128 units wide centered over the bro, pinned as attachedToZipline on every step; inactive, it never runs ZipLine.Start or ZipLine.Update. Firing takes the hanging arm (!fire fails the moving test), 23 on row 4 at frame 0; ZipLine.isGuts is false and slidingOnZipline is pinned false, so no particles are spawned. Each step pins gunFrame one above the cell and gunCounter over RunGun's 0.0334 threshold, then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects. SetGunSprite's zipline branch adds 6: row 1 columns 9 to 6."
     },
     {
       "name": "impaled",

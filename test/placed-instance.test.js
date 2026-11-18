@@ -17,7 +17,7 @@ import { fakeRemoteFs, remoteFsHandler } from './support/remote-fs.js';
 
 const isLinux = process.platform === 'linux';
 const SESSION = 'placed-session-5c2e';
-// The server canonicalises the instances root the launcher reports, and TMPDIR can be a symlink
+// The server canonicalizes the instances root the launcher reports, and TMPDIR can be a symlink
 const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'placed-instances-')));
 const binDir = await fs.mkdtemp(path.join(os.tmpdir(), 'placed-launcher-bin-'));
 const { instanceDir } = await useStubLauncher({ session: SESSION, root, binDir });
@@ -45,7 +45,7 @@ const {
   readEndpointRecord,
   resetInstanceModeProbe,
   runningGameDir,
-  setKillSignaller,
+  setKillSignaler,
   setProcReader,
   userGameOutOfReach,
 } = await import('../lib/game-process.js');
@@ -54,7 +54,7 @@ const { REMOTE_GONE_MESSAGE } = await import('../lib/unity-client.js');
 const { logMirrorPaths } = await import('../lib/remote-files.js');
 
 test.after(() => setProcReader(null));
-test.after(() => setKillSignaller());
+test.after(() => setKillSignaler());
 test.after(() => unityClient.disconnect());
 test.after(() => fs.rm(root, { recursive: true, force: true }));
 test.after(() => fs.rm(binDir, { recursive: true, force: true }));
@@ -543,7 +543,7 @@ test('restart_server and a crash respawn adopt the instance from its directory a
 const FENCED_SERVER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'support', 'fenced-server.js');
 const exists = (name) => fs.access(path.join(root, name)).then(() => true, () => false);
 
-test('a launch outlives a restart_server in its middle: never signalled, its stderr drained, the launcher\'s lock quoted, its record adopted', { timeout: 120000, skip: !isLinux }, async (t) => {
+test('a launch outlives a restart_server in its middle: never signaled, its stderr drained, the launcher\'s lock quoted, its record adopted', { timeout: 120000, skip: !isLinux }, async (t) => {
   const { stub, tokenFile } = await launcherPlacesGame(t);
   await control('outlive-launch', '');
   await fs.mkdir(path.join(instanceDir, 'profile'), { recursive: true });
@@ -607,13 +607,13 @@ test('a launch outlives a restart_server in its middle: never signalled, its std
   assert.equal(state.target, 'instance');
   assert.deepEqual(state.remote, { host: '127.0.0.1', port: stub.port, tokenFile });
   assert.equal(stub.hellos.length, 1, 'the game the first launch placed was not reached');
-  assert.deepEqual(await verbs(), [`${SESSION} launch`, `${SESSION} launch`], 'the launch was stopped or signalled through the launcher');
+  assert.deepEqual(await verbs(), [`${SESSION} launch`, `${SESSION} launch`], 'the launch was stopped or signaled through the launcher');
 });
 
 test('no tool reads the process table but the watcher\'s stat, or signals anything, for an instance with a record', { timeout: 60000, skip: !isLinux }, async (t) => {
   const { tokenFile, stub } = await placedGame(t, (request, socket) => reply(socket, request.id, {}));
   const kill = recordingKill();
-  setKillSignaller(kill);
+  setKillSignaler(kill);
 
   for (const record of [
     { host: '127.0.0.1', port: stub.port, tokenFile, watch: WATCH, state: 'up' },
@@ -650,7 +650,7 @@ test('stop_game stops an instance on another machine through the launcher: an ex
   await placedGame(t, (request, socket) => reply(socket, request.id, {}));
   await resolveTarget();
   const kill = recordingKill();
-  setKillSignaller(kill);
+  setKillSignaler(kill);
 
   const result = payload(await call('stop_game'));
   assert.equal(result.success, true, result.message);
@@ -668,14 +668,14 @@ test('a stop that cannot reach the other machine is unknown, quoting the launche
   await resolveTarget();
   await control('endpoint-unreachable', UNREACHABLE);
   const kill = recordingKill();
-  setKillSignaller(kill);
+  setKillSignaler(kill);
   const { reader, calls } = watcherReader();
   setProcReader(reader);
 
   const result = payload(await call('stop_game'));
   assert.equal(result.success, false);
   assert.equal(result.unknown, true);
-  assert.match(result.message, new RegExp(`^Could not confirm that instance ${SESSION}'s game, which the configured launcher holds on another machine, stopped: \`.* instance ${SESSION} stop\` exited 1 \\(stop: ${UNREACHABLE}\\)\\. Nothing on this machine was signalled\\.$`));
+  assert.match(result.message, new RegExp(`^Could not confirm that instance ${SESSION}'s game, which the configured launcher holds on another machine, stopped: \`.* instance ${SESSION} stop\` exited 1 \\(stop: ${UNREACHABLE}\\)\\. Nothing on this machine was signaled\\.$`));
   assert.doesNotMatch(result.message, /user's game/);
   assert.deepEqual(kill.calls, []);
   assert.deepEqual(calls.filter((call) => call !== 'stat'), [], 'a process-table read was made for an instance on another machine');
@@ -688,19 +688,19 @@ test('a stop that exits 0 but leaves the record is unknown, naming the record', 
   await resolveTarget();
   await control('endpoint-stop-leaves', '');
   const kill = recordingKill();
-  setKillSignaller(kill);
+  setKillSignaler(kill);
 
   const result = payload(await call('stop_game'));
   assert.equal(result.success, false);
   assert.equal(result.unknown, true);
-  assert.match(result.message, new RegExp(`stopped: \`.* instance ${SESSION} stop\` exited 0 but left the endpoint record at ${endpointFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(state up\\)\\. Nothing on this machine was signalled\\.$`));
+  assert.match(result.message, new RegExp(`stopped: \`.* instance ${SESSION} stop\` exited 0 but left the endpoint record at ${endpointFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(state up\\)\\. Nothing on this machine was signaled\\.$`));
   assert.deepEqual(kill.calls, []);
 });
 
 test('stop_game { remove: true } skips the remove after a stop that failed, and removes after one that stopped', { timeout: 30000, skip: !isLinux }, async (t) => {
   await placedGame(t, (request, socket) => reply(socket, request.id, {}));
   await resolveTarget();
-  setKillSignaller(recordingKill());
+  setKillSignaler(recordingKill());
   await control('endpoint-unreachable', UNREACHABLE);
 
   const failed = payload(await call('stop_game', { remove: true }));
@@ -719,7 +719,7 @@ test('stop_game { remove: true } skips the remove after a stop that failed, and 
 });
 
 test('restart on an instance with a record stops it through the launcher first, and launches nothing when that stop did not stop', { timeout: 60000, skip: !isLinux }, async (t) => {
-  setKillSignaller(recordingKill());
+  setKillSignaler(recordingKill());
   await launcherPlacesGame(t);
   assert.equal(payload(await call('launch_game')).success, true);
 
@@ -737,7 +737,7 @@ test('restart on an instance with a record stops it through the launcher first, 
 });
 
 test('a plain launch on a lost record goes to the launcher, which settles it or refuses in its own words', { timeout: 60000, skip: !isLinux }, async (t) => {
-  setKillSignaller(recordingKill());
+  setKillSignaler(recordingKill());
   await launcherPlacesGame(t);
   assert.equal(payload(await call('launch_game')).success, true);
   const lost = { ...(await readRecord()), state: 'lost', reason: 'the connection dropped' };
@@ -771,7 +771,7 @@ const errorText = (response) => {
 };
 
 test('a vanilla game\'s record answers every game tool in the vanilla wording, its relaunch one the gate accepts, after a restart too', { timeout: 60000, skip: !isLinux }, async (t) => {
-  setKillSignaller(recordingKill());
+  setKillSignaler(recordingKill());
   await control('endpoint-watch', WATCH);
   const launched = payload(await call('launch_game', { vanilla: true, launchArgs: '--keep-here' }));
   assert.equal(launched.success, true, launched.message);
@@ -820,7 +820,7 @@ test('a vanilla launch takes only an endpoint record written since its spawn to 
 
 test('stop_game and stop_game { remove: true } stop and remove a vanilla game on another machine through the launcher', { timeout: 30000, skip: !isLinux }, async () => {
   const kill = recordingKill();
-  setKillSignaller(kill);
+  setKillSignaler(kill);
   await control('endpoint-watch', WATCH);
   assert.equal(payload(await call('launch_game', { vanilla: true })).success, true);
 
@@ -839,7 +839,7 @@ test('stop_game and stop_game { remove: true } stop and remove a vanilla game on
 });
 
 test('a launch word in launchArgs reaches the launcher and is recorded, so a restart without it is refused, never as a declared remote', { timeout: 60000, skip: !isLinux }, async (t) => {
-  setKillSignaller(recordingKill());
+  setKillSignaler(recordingKill());
   const { stub, tokenFile } = await launcherPlacesGame(t);
   const launched = payload(await call('launch_game', { launchArgs: '--keep-here' }));
   assert.equal(launched.success, true, launched.message);

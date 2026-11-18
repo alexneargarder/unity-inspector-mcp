@@ -17,7 +17,7 @@ const otherLauncher = await writeStubLauncher(otherBinDir, otherRoot);
 const OTHER_ARGS_HELP = 'other launch arguments:\n  --profile NAME   the profile it launches';
 const INSTANCE_BLOCK = '  --port P   the inspector port it allocates';
 const PLAIN_BLOCK = '  --visible   opens a window on the user\'s desktop';
-const LABELLED_ARGS_HELP = `[instance launch]\n${INSTANCE_BLOCK}\n\n[plain launch]\n${PLAIN_BLOCK}\n`;
+const LABELED_ARGS_HELP = `[instance launch]\n${INSTANCE_BLOCK}\n\n[plain launch]\n${PLAIN_BLOCK}\n`;
 
 const { buildToolList, configureLaunchTiming, resetLaunchHelpCapture, resetTargetResolution, sessionInstance, setServerPlatform, setToolListChangedNotifier } = await import('../index.js');
 const { probeInstanceMode, resetInstanceModeProbe } = await import('../lib/game-process.js');
@@ -281,9 +281,9 @@ test('the quoted help is a bounded tail on top of the tool\'s own text', { skip:
   assert.ok(added <= 2048 + 400, `the quoted tail added ${added} characters`);
 });
 
-test('a labelled answer is a block per launch', { skip: process.platform !== 'linux' }, async () => {
-  await otherControl('args-help-text', LABELLED_ARGS_HELP);
-  await control('args-help-text', LABELLED_ARGS_HELP);
+test('a labeled answer is a block per launch', { skip: process.platform !== 'linux' }, async () => {
+  await otherControl('args-help-text', LABELED_ARGS_HELP);
+  await control('args-help-text', LABELED_ARGS_HELP);
   process.env.CLAUDE_SESSION_ID = SESSION;
   process.env.BROFORCE_INSTANCE_CMD = otherLauncher;
   process.env.BROFORCE_LAUNCH_CMD = launcher;
@@ -296,15 +296,15 @@ test('a labelled answer is a block per launch', { skip: process.platform !== 'li
   assert.doesNotMatch(description, /\[instance launch\]|\[plain launch\]/);
 });
 
-test('one program labelling its blocks is two sections', { skip: process.platform !== 'linux' }, async () => {
-  await control('args-help-text', LABELLED_ARGS_HELP);
+test('one program labeling its blocks is two sections', { skip: process.platform !== 'linux' }, async () => {
+  await control('args-help-text', LABELED_ARGS_HELP);
   process.env.CLAUDE_SESSION_ID = SESSION;
   process.env.BROFORCE_INSTANCE_CMD = launcher;
   process.env.BROFORCE_LAUNCH_CMD = launcher;
 
   const description = await launchDescription();
 
-  assert.doesNotMatch(description, /both launches go through/, 'a labelled answer speaks for each launch separately');
+  assert.doesNotMatch(description, /both launches go through/, 'a labeled answer speaks for each launch separately');
   assert.match(description, /Arguments the instance launch accepts, in the instance launcher's own words:/);
   assert.match(description, /Arguments the launch command accepts with steam: true, in its own words:/);
   assert.deepEqual(fencedBlocks(description).map((block) => block.trim()), [INSTANCE_BLOCK.trim(), PLAIN_BLOCK.trim()]);

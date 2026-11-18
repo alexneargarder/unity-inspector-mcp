@@ -39,7 +39,7 @@ paths:
 | | class | covered by |
 |---|---|---|
 | N | a record the launch wrote, its token refused until copied; one older than the spawn; a local instance's port file | PL `a launch that writes an endpoint record answers on the record's address, with its token`, `launch_game's readiness poll waits out a token refusal`, `an endpoint record older than the launch is an earlier run's and is not taken`, `a port file written since the spawn is still taken for a local instance` |
-| N | a `restart_server` in the middle of a launch | PL `a launch outlives a restart_server in its middle: never signalled, its stderr drained, the launcher's lock quoted, its record adopted` |
+| N | a `restart_server` in the middle of a launch | PL `a launch outlives a restart_server in its middle: never signaled, its stderr drained, the launcher's lock quoted, its record adopted` |
 | C | `restart` on an instance with a record: the stop stopping or not | PL `restart on an instance with a record stops it through the launcher first, and launches nothing when that stop did not stop` |
 | N | a `lost` record, settled or refused by the launcher; one whose inspector does not answer | PL `a plain launch on a lost record goes to the launcher, which settles it or refuses in its own words`, `wait_for_game and a plain launch on a record whose inspector does not answer name the launcher and quote the record` |
 | C | `vanilla` on another machine: a record written since the spawn, an older one, one reading `lost` | PL `a vanilla launch takes only an endpoint record written since its spawn to confirm its game started`, `a vanilla launch whose record reads lost confirms no start, quoting the record rather than process detection` |
