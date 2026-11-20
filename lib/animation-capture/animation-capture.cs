@@ -1123,10 +1123,10 @@ public class AnimationCapture : MonoBehaviour
                 return false;
             }
 
-            string unmet = CheckRequires(state["requires"] as JObject);
+            string unmet = CheckClassGates(state);
             if (unmet != null)
             {
-                Skip("requires not met: " + unmet);
+                Skip(unmet);
                 return false;
             }
 
@@ -2628,6 +2628,51 @@ public class AnimationCapture : MonoBehaviour
         throw new Exception("field '" + name + "' has unsupported type " + type.Name);
     }
 
+    private string CheckClassGates(JObject state)
+    {
+        List<string> only = ClassList(state, "classes");
+        List<string> except = ClassList(state, "exceptClasses");
+        List<string> always = ClassList(state, "alwaysClasses");
+
+        string broClass = character.GetType().Name;
+        string excepted = ClassMatch(except);
+        if (excepted != null) return "exceptClasses names " + excepted + ", a class of " + broClass;
+        if (ClassMatch(always) != null) return null;
+
+        if (only != null && ClassMatch(only) == null)
+            return "classes not met: " + broClass + " is none of " + string.Join(", ", only.ToArray());
+
+        string unmet = CheckRequires(state["requires"] as JObject);
+        return unmet == null ? null : "requires not met: " + unmet;
+    }
+
+    private static List<string> ClassList(JObject state, string key)
+    {
+        JToken token = state[key];
+        if (token == null || token.Type == JTokenType.Null) return null;
+
+        JArray names = token as JArray;
+        if (names == null || names.Count == 0) throw new Exception(key + " must be a non-empty list of class names");
+        List<string> list = new List<string>();
+        foreach (JToken entry in names)
+        {
+            if (entry.Type != JTokenType.String || string.IsNullOrEmpty(entry.ToString().Trim()))
+                throw new Exception(key + " must hold class names");
+            list.Add(entry.ToString());
+        }
+        return list;
+    }
+
+    private string ClassMatch(List<string> names)
+    {
+        if (names == null) return null;
+        for (Type type = character.GetType(); type != null; type = type.BaseType)
+        {
+            if (names.Contains(type.Name)) return type.Name;
+        }
+        return null;
+    }
+
     private string CheckRequires(JObject requires)
     {
         if (requires == null) return null;
@@ -2638,9 +2683,26 @@ public class AnimationCapture : MonoBehaviour
             if (field == null) return "no field '" + prop.Name + "' on " + character.GetType().Name;
 
             object actual = field.GetValue(character);
-            object wanted = ConvertValue(field.FieldType, prop.Value, prop.Name);
-            if (!wanted.Equals(actual))
-                return prop.Name + " is " + actual + ", the state needs " + wanted;
+            JArray anyOf = prop.Value as JArray;
+            if (anyOf == null)
+            {
+                object wanted = ConvertValue(field.FieldType, prop.Value, prop.Name);
+                if (!wanted.Equals(actual))
+                    return prop.Name + " is " + actual + ", the state needs " + wanted;
+                continue;
+            }
+
+            if (anyOf.Count == 0) throw new Exception("requires." + prop.Name + " is an empty list");
+            List<string> wantedNames = new List<string>();
+            bool matched = false;
+            foreach (JToken entry in anyOf)
+            {
+                object wanted = ConvertValue(field.FieldType, entry, prop.Name);
+                wantedNames.Add(wanted.ToString());
+                if (wanted.Equals(actual)) matched = true;
+            }
+            if (!matched)
+                return prop.Name + " is " + actual + ", the state needs one of " + string.Join(", ", wantedNames.ToArray());
         }
         return null;
     }

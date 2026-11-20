@@ -2129,6 +2129,7 @@ test('the states the game never plays for a player are a layer of their own, not
     'gesture_kneedrop',
     'gesture_shhh',
     'dancing',
+    'panicking',
   ];
   const baseNames = validateStates(JSON.parse(await fs.readFile(DEFAULT_STATES_PATH, 'utf-8'))).states.map(
     (state) => state.name,
@@ -2142,6 +2143,31 @@ test('the states the game never plays for a player are a layer of their own, not
 
   const merged = await loadStates([DEFAULT_STATES_PATH, UNPLAYED_STATES_PATH]);
   assert.deepEqual(merged.slice(-unplayed.length).map((state) => state.name), unplayed, 'layered, they append');
+});
+
+test('the bundled list gates each state away from the bros and configurations that never play it', async () => {
+  const { states } = validateStates(JSON.parse(await fs.readFile(DEFAULT_STATES_PATH, 'utf-8')));
+  const byName = new Map(states.map((state) => [state.name, state]));
+
+  const suicideBlocked = [
+    'special_new', 'special_legacy', 'pocketed_special', 'pocketed_special_airstrike',
+    'highfive_hold', 'highfive_hold_legacy', 'highfive_release', 'highfive_release_legacy',
+    'throwing_new', 'throwing_legacy', 'melee_knife_standing', 'melee_knife_jumping',
+  ];
+  for (const name of suicideBlocked) {
+    assert.ok(byName.get(name).exceptClasses?.includes('SuicideBro'), `${name}: SuicideBro never plays it`);
+  }
+
+  for (const name of ['ladder_transition_in', 'ladder_transition_out']) {
+    assert.equal(byName.get(name).requires?.useNewLadderClimbingFrames, true, `${name}: only a new-frames ladder climb moves the transition counter`);
+  }
+
+  for (const state of states) {
+    for (const [field, value] of Object.entries(state.setup ?? {})) {
+      if (!/^can[A-Z]/.test(field)) continue;
+      assert.deepEqual(state.requires?.[field], value, `${state.name}: pins ${field}, so it requires the bro's own ${field} to be ${value}`);
+    }
+  }
 });
 
 test('the bundled list marks the states that pin the bro dead', async () => {
@@ -4554,9 +4580,20 @@ test('validateStates refuses a setup, requires or step pin block that the game w
     { name: 'pins_no_call', step: { values: [0], before: { gunCounter: 0.04 } } },
     { name: 'bad_call', step: { values: [0], call: [] } },
     { name: 'bad_provide', provide: 'rope', step: { values: [0] } },
+    { name: 'empty_any_of', requires: { meleeType: [] }, step: { values: [0] } },
+    { name: 'nested_any_of', requires: { meleeType: ['Punch', ['Knife']] }, step: { values: [0] } },
+    { name: 'object_in_any_of', requires: { meleeType: [{ name: 'Punch' }] }, step: { values: [0] } },
+    { name: 'string_classes', classes: 'Nebro', step: { values: [0] } },
+    { name: 'empty_except', exceptClasses: [], step: { values: [0] } },
+    { name: 'blank_always', alwaysClasses: ['Xebro', ' '], step: { values: [0] } },
+    { name: 'number_classes', classes: [7], step: { values: [0] } },
+    { name: 'padded_classes', classes: [' Nebro'], step: { values: [0] } },
     { name: 'ok', setup: { actionState: 'Idle', health: 3, fire: true }, requires: { useNewFrames: true },
       provide: 'ladder', step: { values: [4, 3], call: ['RunGun'], before: { gunCounter: 0.04 }, after: { gunCounter: 0 } } },
+    { name: 'ok_gated', requires: { meleeType: ['Punch', 'JetpackPunch'], useNewFrames: true },
+      classes: ['Nebro'], exceptClasses: ['TheBrocketeer'], alwaysClasses: ['Xebro'], step: { values: [0] } },
   ]);
+  const anyOf = 'requires holds values that are not a boolean, number or string, or a non-empty list of them: meleeType';
   assert.deepEqual(errors, [
     'list_setup: setup must be an object of field values',
     'list_requires: requires must be an object of field values',
@@ -4564,6 +4601,14 @@ test('validateStates refuses a setup, requires or step pin block that the game w
     'pins_no_call: step.before pins fields around step.call, so it needs one',
     'bad_call: step.call must be a non-empty list of method names',
     'bad_provide: provide must be one of zipline, ladder',
+    `empty_any_of: ${anyOf}`,
+    `nested_any_of: ${anyOf}`,
+    `object_in_any_of: ${anyOf}`,
+    'string_classes: classes must be a non-empty list of class names',
+    'empty_except: exceptClasses must be a non-empty list of class names',
+    'blank_always: alwaysClasses must hold class names',
+    'number_classes: classes must hold class names',
+    'padded_classes: classes must hold class names without surrounding spaces',
   ]);
 });
 

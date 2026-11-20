@@ -102,7 +102,8 @@
     {
       "name": "idle_ducking",
       "requires": {
-        "useDuckingFrames": true
+        "useDuckingFrames": true,
+        "canDuck": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -144,7 +145,8 @@
     {
       "name": "idle_ducking_firing",
       "requires": {
-        "useDuckingFrames": true
+        "useDuckingFrames": true,
+        "canDuck": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -314,7 +316,8 @@
       "name": "running_dashing",
       "requires": {
         "useNewFrames": true,
-        "useDashFrames": true
+        "useDashFrames": true,
+        "canDash": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -410,7 +413,8 @@
       "name": "running_ducking",
       "requires": {
         "useDuckingFrames": true,
-        "useNewDuckingFrames": true
+        "useNewDuckingFrames": true,
+        "canDuck": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -460,7 +464,8 @@
       "name": "running_ducking_legacy",
       "requires": {
         "useDuckingFrames": true,
-        "useNewDuckingFrames": false
+        "useNewDuckingFrames": false,
+        "canDuck": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -505,7 +510,8 @@
     {
       "name": "pushing",
       "requires": {
-        "useNewPushingFrames": true
+        "useNewPushingFrames": true,
+        "canPushBlocks": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -551,39 +557,6 @@
         ]
       },
       "note": "AnimateRunning needs pushingTime > 0 && useNewPushingFrames && !fire -> AnimatePushing (frame % 8 on row 5). The gun overlay is mirrored by AnimatePushing's last statement. gunFrame is pinned at 0, since the gun cell is written only while gunFrame <= 0."
-    },
-    {
-      "name": "panicking",
-      "setup": {
-        "frozenTime": 0.0,
-        "health": 3,
-        "throwingHeldObject": false,
-        "doingMelee": false,
-        "usingSpecial": false,
-        "usingPockettedSpecial": false,
-        "usingSpecial2": false,
-        "usingSpecial3": false,
-        "usingSpecial4": false,
-        "actionState": "Panicking"
-      },
-      "step": {
-        "field": "frame",
-        "values": [
-          0,
-          1,
-          2,
-          3
-        ]
-      },
-      "expect": {
-        "sheet": "main",
-        "row": 1,
-        "cols": [
-          15,
-          18
-        ]
-      },
-      "note": "ChangeFrame's Panicking arm sets the cell inline: 15 + frame % 4 at y = spritePixelHeight. No Animate* method and no layout flag is involved."
     },
     {
       "name": "jumping_rising_momentum",
@@ -984,7 +957,8 @@
     {
       "name": "jumping_ducking_rising",
       "requires": {
-        "useDuckingFrames": true
+        "useDuckingFrames": true,
+        "canDuck": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -1035,7 +1009,8 @@
     {
       "name": "jumping_ducking_falling",
       "requires": {
-        "useDuckingFrames": true
+        "useDuckingFrames": true,
+        "canDuck": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -1294,6 +1269,9 @@
       "requires": {
         "canAirdash": true
       },
+      "exceptClasses": [
+        "TheBrocketeer"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -1342,13 +1320,16 @@
           2
         ]
       },
-      "note": "ChangeFrame's Jumping airdash arm needs canAirdash && airdashTime > 0 -> AnimateAirdash; the Left/Right case with airDashDelay <= 0 is frame % 3 on row 8."
+      "note": "ChangeFrame's Jumping airdash arm needs canAirdash && airdashTime > 0 -> AnimateAirdash; the Left/Right case with airDashDelay <= 0 is frame % 3 on row 8. TheBrocketeer.CanAirDash refuses every direction but Down."
     },
     {
       "name": "airdash_side_delayed",
       "requires": {
         "canAirdash": true
       },
+      "exceptClasses": [
+        "TheBrocketeer"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -1397,13 +1378,17 @@
           15
         ]
       },
-      "note": "AnimateAirdash, the Left/Right case while airDashDelay > 0: 13 + frame % 3 on row 8."
+      "note": "AnimateAirdash, the Left/Right case while airDashDelay > 0: 13 + frame % 3 on row 8. TheBrocketeer.CanAirDash refuses every direction but Down."
     },
     {
       "name": "airdash_up",
       "requires": {
         "canAirdash": true
       },
+      "classes": [
+        "Nebro",
+        "BroLee"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -1452,13 +1437,18 @@
           12
         ]
       },
-      "note": "AnimateAirdash, the Up case: 10 + frame % 3 on row 8. The gun is deactivated in that case."
+      "note": "AnimateAirdash, the Up case: 10 + frame % 3 on row 8. The gun is deactivated in that case. TestVanDammeAnim.CheckAirDash has no caller and CalculateMovement air-dashes only left or right, so a vertical dash is a bro's own code: Nebro and BroLee reach this one."
     },
     {
       "name": "airdash_down",
       "requires": {
         "canAirdash": true
       },
+      "classes": [
+        "Nebro",
+        "BroLee",
+        "TheBrocketeer"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -1508,10 +1498,13 @@
           5
         ]
       },
-      "note": "AnimateAirdash's Down case -> AnimateAirdashDown, which needs yI <= -50 or it falls through to AnimateJumping. 3 + frame % 3 on row 8."
+      "note": "AnimateAirdash's Down case -> AnimateAirdashDown, which needs yI <= -50 or it falls through to AnimateJumping. 3 + frame % 3 on row 8. TestVanDammeAnim.CheckAirDash has no caller and CalculateMovement air-dashes only left or right, so a vertical dash is a bro's own code: Nebro and BroLee reach this one, and TheBrocketeer through TheBrocketeer.PressSpecial."
     },
     {
       "name": "chimney_flip",
+      "requires": {
+        "canChimneyFlip": true
+      },
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -1571,7 +1564,8 @@
     {
       "name": "rolling",
       "requires": {
-        "doRollOnLand": true
+        "doRollOnLand": true,
+        "useNewFrames": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -1618,7 +1612,7 @@
           31
         ]
       },
-      "note": "AnimateIdle's rollingFrames > 0 arm -> AnimateRolling, which addresses 19 + (13 - rollingFrames) on row 2. ChangeFrame decrements rollingFrames before dispatch, so the stepped values run 13..2 to address columns 20..31. AnimateRunning's rollingFrames > 0 arm reaches the same method from actionState Running. The animation is only authored for bros that roll on landing, hence the requires; the dispatch itself does not read doRollOnLand."
+      "note": "AnimateIdle's rollingFrames > 0 arm -> AnimateRolling, which addresses 19 + (13 - rollingFrames) on row 2. ChangeFrame decrements rollingFrames before dispatch, so the stepped values run 13..2 to address columns 20..31. AnimateRunning's rollingFrames > 0 arm reaches the same method from actionState Running. The animation is only authored for bros that roll on landing, hence the requires; the dispatch itself does not read doRollOnLand. TestVanDammeAnim.Land starts the roll (RollOnLand) only inside its useNewFrames arm."
     },
     {
       "name": "insemination",
@@ -1662,7 +1656,8 @@
     {
       "name": "ladder_transition_out",
       "requires": {
-        "useLadderClimbingTransition": true
+        "useLadderClimbingTransition": true,
+        "useNewLadderClimbingFrames": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -1698,10 +1693,59 @@
           5
         ]
       },
-      "note": "ChangeFrame's ClimbingLadder arm (with throwingHeldObject/doingMelee/usingSpecial* false) -> AnimateClimbingLadder. Both the no-ladder arm and the no-input arm reach AnimateClimbingLadderTransition(false) when useLadderClimbingTransition && ladderClimbingTransitionFrames > 0, so it is the one ladder cell group reachable away from a ladder. Mathf.Clamp(ladderClimbingTransitionFrames, 0, 5) on row 7; column 0 is unreachable because the gate is > 0."
+      "note": "ChangeFrame's ClimbingLadder arm (with throwingHeldObject/doingMelee/usingSpecial* false) -> AnimateClimbingLadder. Both the no-ladder arm and the no-input arm reach AnimateClimbingLadderTransition(false) when useLadderClimbingTransition && ladderClimbingTransitionFrames > 0, so it is the one ladder cell group reachable away from a ladder. Mathf.Clamp(ladderClimbingTransitionFrames, 0, 5) on row 7; column 0 is unreachable because the gate is > 0. ladderClimbingTransitionFrames only rises in AnimateClimbingLadderTransition(true), whose callers sit past AnimateClimbingLadder's !useNewLadderClimbingFrames arm, so the out-transition needs useNewLadderClimbingFrames too."
+    },
+    {
+      "name": "ladder_transition_in",
+      "requires": {
+        "useLadderClimbingTransition": true,
+        "useNewLadderClimbingFrames": true
+      },
+      "provide": "ladder",
+      "setup": {
+        "frozenTime": 0.0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "ClimbingLadder",
+        "up": true,
+        "down": false,
+        "left": false,
+        "right": false,
+        "fire": false,
+        "gunFrame": 0,
+        "hangingOneArmed": false
+      },
+      "step": {
+        "field": "ladderClimbingTransitionFrames",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 7,
+        "cols": [
+          0,
+          4
+        ]
+      },
+      "note": "ChangeFrame's ClimbingLadder arm -> AnimateClimbingLadder. With a ladder in reach (provide: ladder, as ladder_climb_up), useNewLadderClimbingFrames and up held, its last arm calls AnimateClimbingLadderTransition(true) while useLadderClimbingTransition && ladderClimbingTransitionFrames < 5, so only a bro with both flags plays it; down held takes the same call. Mathf.Clamp(ladderClimbingTransitionFrames, 0, 5) on row 7 with the gun deactivated; column 5 is unreachable because the gate is < 5. The call bumps ladderClimbingTransitionFrames after the draw, which the step resets."
     },
     {
       "name": "hanging_moving",
+      "requires": {
+        "canCeilingHang": true
+      },
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -1747,6 +1791,9 @@
     },
     {
       "name": "hanging_one_armed",
+      "requires": {
+        "canCeilingHang": true
+      },
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -1796,6 +1843,9 @@
     },
     {
       "name": "hanging_firing",
+      "requires": {
+        "canCeilingHang": true
+      },
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -1853,6 +1903,9 @@
       "requires": {
         "useNewHighFivingFrames": true
       },
+      "exceptClasses": [
+        "SuicideBro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -1893,13 +1946,16 @@
           19
         ]
       },
-      "note": "AnimateIdle's holdingHighFive arm -> AnimateHighFiveHold: 16 + 1 + Mathf.Clamp(frame, 0, 2) on row 1. highfiveHoldTime is pinned far negative so its highfiveHoldTime > 0.5 check cannot call high5Bubble.RestartBubble, and highFiveNoBoost suppresses its CheckHighFive."
+      "note": "AnimateIdle's holdingHighFive arm -> AnimateHighFiveHold: 16 + 1 + Mathf.Clamp(frame, 0, 2) on row 1. highfiveHoldTime is pinned far negative so its highfiveHoldTime > 0.5 check cannot call high5Bubble.RestartBubble, and highFiveNoBoost suppresses its CheckHighFive. SuicideBro (the Suicide Horde hero) never plays it: SuicideBro.PressSpecial and SuicideBro.PressHighFiveMelee do nothing."
     },
     {
       "name": "highfive_hold_legacy",
       "requires": {
         "useNewHighFivingFrames": false
       },
+      "exceptClasses": [
+        "SuicideBro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -1940,13 +1996,16 @@
           18
         ]
       },
-      "note": "AnimateHighFiveHold, the !useNewHighFivingFrames arm of its cell expression: 16 + Mathf.Clamp(frame, 0, 2) on row 1."
+      "note": "AnimateHighFiveHold, the !useNewHighFivingFrames arm of its cell expression: 16 + Mathf.Clamp(frame, 0, 2) on row 1. SuicideBro (the Suicide Horde hero) never plays it: SuicideBro.PressSpecial and SuicideBro.PressHighFiveMelee do nothing."
     },
     {
       "name": "highfive_release",
       "requires": {
         "useNewHighFivingFrames": true
       },
+      "exceptClasses": [
+        "SuicideBro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -1988,13 +2047,16 @@
           22
         ]
       },
-      "note": "AnimateIdle's releasingHighFive arm -> AnimateHighFiveRelease: 16 + 1 + Mathf.Clamp(frame, 2, 5) on row 1. successfulHighFive false keeps it from spawning effects and highFiveNoBoost blocks its CheckHighFive. The terminating branch is frame >= 6 here, so no step self-cancels."
+      "note": "AnimateIdle's releasingHighFive arm -> AnimateHighFiveRelease: 16 + 1 + Mathf.Clamp(frame, 2, 5) on row 1. successfulHighFive false keeps it from spawning effects and highFiveNoBoost blocks its CheckHighFive. The terminating branch is frame >= 6 here, so no step self-cancels. SuicideBro (the Suicide Horde hero) never plays it: SuicideBro.PressSpecial and SuicideBro.PressHighFiveMelee do nothing."
     },
     {
       "name": "highfive_release_legacy",
       "requires": {
         "useNewHighFivingFrames": false
       },
+      "exceptClasses": [
+        "SuicideBro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -2036,13 +2098,16 @@
         ]
       },
       "knownMismatch": "frame 4 writes column 20 and then clears releasingHighFive and re-enters ChangeFrame (AnimateHighFiveRelease's terminating branch), so the captured cell for the last step is the post-cancel idle pose rather than column 20",
-      "note": "AnimateHighFiveRelease, the legacy arm: 16 + Mathf.Clamp(frame, 2, 4) on row 1. Known limitation: the terminating branch is frame >= 4 for legacy, so the last step writes column 20 and then clears releasingHighFive and re-enters ChangeFrame, which overwrites the sprite with the idle pose before the harness reads it."
+      "note": "AnimateHighFiveRelease, the legacy arm: 16 + Mathf.Clamp(frame, 2, 4) on row 1. Known limitation: the terminating branch is frame >= 4 for legacy, so the last step writes column 20 and then clears releasingHighFive and re-enters ChangeFrame, which overwrites the sprite with the idle pose before the harness reads it. SuicideBro (the Suicide Horde hero) never plays it: SuicideBro.PressSpecial and SuicideBro.PressHighFiveMelee do nothing."
     },
     {
       "name": "throwing_new",
       "requires": {
         "useNewThrowingFrames": true
       },
+      "exceptClasses": [
+        "SuicideBro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -2085,13 +2150,16 @@
         ]
       },
       "knownMismatch": "frame 7 writes column 24 and then clears throwingHeldObject and re-enters ChangeFrame (AnimateThrowingHeldObject's case 7), so the captured cell for the last step is the post-cancel pose rather than column 24",
-      "note": "AnimateIdle's throwingHeldObject arm -> AnimateThrowingHeldObject; the useNewThrowingFrames arm is 17 + Mathf.Clamp(frame, 0, 7) at y = spritePixelHeight * 5. SetHeldObjectPos and ReleaseHeldObject are null-safe. Known limitation: frame 7 clears throwingHeldObject and re-enters ChangeFrame in that arm's case 7, so that step's captured cell is the post-cancel pose."
+      "note": "AnimateIdle's throwingHeldObject arm -> AnimateThrowingHeldObject; the useNewThrowingFrames arm is 17 + Mathf.Clamp(frame, 0, 7) at y = spritePixelHeight * 5. SetHeldObjectPos and ReleaseHeldObject are null-safe. Known limitation: frame 7 clears throwingHeldObject and re-enters ChangeFrame in that arm's case 7, so that step's captured cell is the post-cancel pose. SuicideBro (the Suicide Horde hero) never plays it: SuicideBro.PressSpecial and SuicideBro.PressHighFiveMelee do nothing."
     },
     {
       "name": "throwing_legacy",
       "requires": {
         "useNewThrowingFrames": false
       },
+      "exceptClasses": [
+        "SuicideBro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -2131,13 +2199,21 @@
           22
         ]
       },
-      "note": "AnimateThrowingHeldObject, the legacy arm: 17 + Mathf.Clamp(frame, 0, 5) on row 1. Frame 3 clears throwingHeldObject in that arm's case 3; the harness re-applies the setup before every step, so frames 4 and 5 still dispatch. No recursive ChangeFrame here, so every column is captured."
+      "note": "AnimateThrowingHeldObject, the legacy arm: 17 + Mathf.Clamp(frame, 0, 5) on row 1. Frame 3 clears throwingHeldObject in that arm's case 3; the harness re-applies the setup before every step, so frames 4 and 5 still dispatch. No recursive ChangeFrame here, so every column is captured. SuicideBro (the Suicide Horde hero) never plays it: SuicideBro.PressSpecial and SuicideBro.PressHighFiveMelee do nothing."
     },
     {
       "name": "special_new",
       "requires": {
         "useNewThrowingFrames": true
       },
+      "exceptClasses": [
+        "Broden",
+        "BroGummer",
+        "CherryBroling",
+        "McBrover",
+        "TheBrocketeer",
+        "SuicideBro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -2180,13 +2256,21 @@
         ]
       },
       "knownMismatch": "frame 7 writes column 24 and then clears usingSpecial and re-enters ChangeFrame (AnimateSpecial's frame >= 7 branch), so the captured cell for the last step is the post-cancel pose rather than column 24",
-      "note": "AnimateIdle's usingSpecial arm -> AnimateSpecial; the useNewThrowingFrames arm is 17 + Mathf.Clamp(frame, 0, 7) at y = spritePixelHeight * 5. Frame 4 would fire the bro's real special via UseSpecial; the harness patches UseSpecial out for the sweep. Known limitation: frame 7 clears usingSpecial and re-enters ChangeFrame in that arm, so that step's captured cell is the post-cancel pose."
+      "note": "AnimateIdle's usingSpecial arm -> AnimateSpecial; the useNewThrowingFrames arm is 17 + Mathf.Clamp(frame, 0, 7) at y = spritePixelHeight * 5. Frame 4 would fire the bro's real special via UseSpecial; the harness patches UseSpecial out for the sweep. Known limitation: frame 7 clears usingSpecial and re-enters ChangeFrame in that arm, so that step's captured cell is the post-cancel pose. The excepted bros override PressSpecial without calling the base and never set usingSpecial; SuicideBro.PressSpecial does nothing."
     },
     {
       "name": "special_legacy",
       "requires": {
         "useNewThrowingFrames": false
       },
+      "exceptClasses": [
+        "Broden",
+        "BroGummer",
+        "CherryBroling",
+        "McBrover",
+        "TheBrocketeer",
+        "SuicideBro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -2225,10 +2309,13 @@
           20
         ]
       },
-      "note": "AnimateSpecial, the legacy arm: 16 + Mathf.Clamp(frame, 0, 4) on row 1. Frame 2 would fire UseSpecial; the harness patches it out for the sweep. Frame 4 clears usingSpecial in that arm but does not re-enter ChangeFrame, so every column is captured."
+      "note": "AnimateSpecial, the legacy arm: 16 + Mathf.Clamp(frame, 0, 4) on row 1. Frame 2 would fire UseSpecial; the harness patches it out for the sweep. Frame 4 clears usingSpecial in that arm but does not re-enter ChangeFrame, so every column is captured. The excepted bros override PressSpecial without calling the base and never set usingSpecial; SuicideBro.PressSpecial does nothing."
     },
     {
       "name": "pocketed_special",
+      "exceptClasses": [
+        "SuicideBro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -2275,10 +2362,13 @@
         ]
       },
       "knownMismatch": "frame 10 writes column 26 and then clears usingPockettedSpecial and re-enters ChangeFrame (TestVanDammeAnim.AnimatePockettedSpecial's frame >= 10 branch), so the captured cell for the last step is the post-cancel pose rather than column 26",
-      "note": "AnimateIdle's usingPockettedSpecial arm -> BroBase.AnimatePockettedSpecial, which forwards to TestVanDammeAnim.AnimatePockettedSpecial for every type except Airstrike/MechDrop/AlienPheromones: 16 + Mathf.Clamp(frame, 0, 10) at y = spritePixelHeight * 12. Frame 4 would fire UsePockettedSpecial, which the harness patches out for the sweep. Known limitation: frame 10 clears the flag and re-enters ChangeFrame in its frame >= 10 branch, so that step's captured cell is the post-cancel pose."
+      "note": "AnimateIdle's usingPockettedSpecial arm -> BroBase.AnimatePockettedSpecial, which forwards to TestVanDammeAnim.AnimatePockettedSpecial for every type except Airstrike/MechDrop/AlienPheromones: 16 + Mathf.Clamp(frame, 0, 10) at y = spritePixelHeight * 12. Frame 4 would fire UsePockettedSpecial, which the harness patches out for the sweep. Known limitation: frame 10 clears the flag and re-enters ChangeFrame in its frame >= 10 branch, so that step's captured cell is the post-cancel pose. SuicideBro (the Suicide Horde hero) never plays it: SuicideBro.PressSpecial and SuicideBro.PressHighFiveMelee do nothing."
     },
     {
       "name": "pocketed_special_airstrike",
+      "exceptClasses": [
+        "SuicideBro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -2322,10 +2412,16 @@
         ]
       },
       "knownMismatch": "frame 7 writes column 24 and then clears usingPockettedSpecial and re-enters ChangeFrame (BroBase.AnimatePockettedSpecial's frame >= 7 branch), so the captured cell for the last step is the post-cancel pose rather than column 24",
-      "note": "BroBase.AnimatePockettedSpecial handles Airstrike/MechDrop/AlienPheromones itself: 17 + Mathf.Clamp(frame, 0, 7) at y = spritePixelHeight * 5. Frame 4 would fire BroBase.UsePockettedSpecial, which the harness patches out for the sweep. Known limitation: frame 7 clears the flag and re-enters ChangeFrame in its frame >= 7 branch."
+      "note": "BroBase.AnimatePockettedSpecial handles Airstrike/MechDrop/AlienPheromones itself: 17 + Mathf.Clamp(frame, 0, 7) at y = spritePixelHeight * 5. Frame 4 would fire BroBase.UsePockettedSpecial, which the harness patches out for the sweep. Known limitation: frame 7 clears the flag and re-enters ChangeFrame in its frame >= 7 branch. SuicideBro (the Suicide Horde hero) never plays it: SuicideBro.PressSpecial and SuicideBro.PressHighFiveMelee do nothing."
     },
     {
       "name": "melee_knife_standing",
+      "requires": {
+        "canDoIndependentMeleeAnimation": false
+      },
+      "exceptClasses": [
+        "SuicideBro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -2369,13 +2465,17 @@
         ]
       },
       "knownMismatch": "frame 6 writes column 31 and then CancelMelee clears doingMelee and re-enters ChangeFrame (TestVanDammeAnim.CancelMelee, from BroBase.AnimateKnifeMelee's frame >= 6 branch), so the captured cell for the last step is the post-cancel pose rather than column 31",
-      "note": "AnimateIdle's melee arm (doingMelee && !canDoIndependentMeleeAnimation) -> BroBase.AnimateMelee -> BroBase.AnimateKnifeMelee: 25 + Mathf.Clamp(frame, 0, 6) on row 1 while standingMelee. meleeFollowUp false keeps BroBase.AnimateMeleeCommon from rewinding frame, and highFive false blocks its mook-throw. Frame 3 calls BroBase.PerformKnifeMeleeAttack unconditionally (BroBase.AnimateKnifeMelee's frame == 3 branch); the harness patches it out for the sweep, so the frames still walk but nothing is hit."
+      "note": "AnimateIdle's melee arm (doingMelee && !canDoIndependentMeleeAnimation) -> BroBase.AnimateMelee -> BroBase.AnimateKnifeMelee: 25 + Mathf.Clamp(frame, 0, 6) on row 1 while standingMelee. meleeFollowUp false keeps BroBase.AnimateMeleeCommon from rewinding frame, and highFive false blocks its mook-throw. Frame 3 calls BroBase.PerformKnifeMeleeAttack unconditionally (BroBase.AnimateKnifeMelee's frame == 3 branch); the harness patches it out for the sweep, so the frames still walk but nothing is hit. A bro with canDoIndependentMeleeAnimation true animates melee outside ChangeFrame (RunIndependentMeleeFrames, IndianaBrones.AnimateMelee), so the state requires it false. SuicideBro (the Suicide Horde hero) never plays it: SuicideBro.PressSpecial and SuicideBro.PressHighFiveMelee do nothing."
     },
     {
       "name": "melee_knife_jumping",
       "requires": {
-        "useNewKnifingFrames": true
+        "useNewKnifingFrames": true,
+        "canDoIndependentMeleeAnimation": false
       },
+      "exceptClasses": [
+        "SuicideBro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -2422,13 +2522,20 @@
         ]
       },
       "knownMismatch": "frame 6 writes column 23 and then CancelMelee clears doingMelee and re-enters ChangeFrame (TestVanDammeAnim.CancelMelee, from BroBase.AnimateKnifeMelee's frame >= 6 branch), so the captured cell for the last step is the post-cancel pose rather than column 23",
-      "note": "ChangeFrame takes the melee arm before the Jumping arm -> BroBase.AnimateMelee -> BroBase.AnimateKnifeMelee, its !standingMelee && jumpingMelee arm: 17 + Mathf.Clamp(frame, 0, 6) on row 6. SetMeleeType forces standingMelee for bros without useNewKnifingFrames, which is why these cells are only authored for bros that set the flag. BroBase.StartKnifeMelee hides the gun and ChangeFrame's !doingMelee guard on ActivateGun keeps it hidden; the jumping melee arm never touches it, so step.call runs DeactivateGun. On frame 6 the game's CancelMelee re-enters ChangeFrame and re-activates the gun there, so the call also hides a gun the game shows on that last step, whose body cell is already the known post-cancel mismatch."
+      "note": "ChangeFrame takes the melee arm before the Jumping arm -> BroBase.AnimateMelee -> BroBase.AnimateKnifeMelee, its !standingMelee && jumpingMelee arm: 17 + Mathf.Clamp(frame, 0, 6) on row 6. SetMeleeType forces standingMelee for bros without useNewKnifingFrames, which is why these cells are only authored for bros that set the flag. BroBase.StartKnifeMelee hides the gun and ChangeFrame's !doingMelee guard on ActivateGun keeps it hidden; the jumping melee arm never touches it, so step.call runs DeactivateGun. On frame 6 the game's CancelMelee re-enters ChangeFrame and re-activates the gun there, so the call also hides a gun the game shows on that last step, whose body cell is already the known post-cancel mismatch. A bro with canDoIndependentMeleeAnimation true animates melee outside ChangeFrame (RunIndependentMeleeFrames, IndianaBrones.AnimateMelee), so the state requires it false. SuicideBro (the Suicide Horde hero) never plays it: SuicideBro.PressSpecial and SuicideBro.PressHighFiveMelee do nothing."
     },
     {
       "name": "melee_punch",
       "requires": {
-        "meleeType": "Punch"
+        "meleeType": [
+          "Punch",
+          "JetpackPunch"
+        ],
+        "canDoIndependentMeleeAnimation": false
       },
+      "alwaysClasses": [
+        "Xebro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -2471,7 +2578,7 @@
           31
         ]
       },
-      "note": "BroBase.AnimateMelee routes Punch and JetpackPunch to BroBase.AnimatePunch: 25 + Mathf.Clamp(frame, 0, 8) on row 9, of which the sheet holds 25-31. Its frame == 3 BroBase.PerformPunchAttack is gated on !meleeHasHit, which the setup pins true, so no punch lands even before the harness's suppression patch. Frame 7 would clear the melee in its frame >= 7 branch, which is why the steps stop at 6."
+      "note": "BroBase.AnimateMelee routes Punch and JetpackPunch to BroBase.AnimatePunch: 25 + Mathf.Clamp(frame, 0, 8) on row 9, of which the sheet holds 25-31. Its frame == 3 BroBase.PerformPunchAttack is gated on !meleeHasHit, which the setup pins true, so no punch lands even before the harness's suppression patch. Frame 7 would clear the melee in its frame >= 7 branch, which is why the steps stop at 6. BroBase.StartMelee copies meleeType into currentMeleeType, which the setup pins to Punch. Xebro punches on every melee press (Xebro.PressHighFiveMelee sets meleeType to Punch) though his meleeType reads Custom after a flip attack (Xebro.StartFiring) or a thrown chakram. A bro with canDoIndependentMeleeAnimation true animates melee outside ChangeFrame (RunIndependentMeleeFrames, IndianaBrones.AnimateMelee), so the state requires it false."
     },
     {
       "name": "gesture_flex",
@@ -2607,7 +2714,8 @@
     {
       "name": "wall_drag_hand_a",
       "requires": {
-        "useNewKnifeClimbingFrames": true
+        "useNewKnifeClimbingFrames": true,
+        "canWallClimb": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -2666,7 +2774,8 @@
     {
       "name": "wall_drag_hand_b",
       "requires": {
-        "useNewKnifeClimbingFrames": true
+        "useNewKnifeClimbingFrames": true,
+        "canWallClimb": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -2725,7 +2834,8 @@
     {
       "name": "wall_drag_rising_hand_a",
       "requires": {
-        "useNewKnifeClimbingFrames": true
+        "useNewKnifeClimbingFrames": true,
+        "canWallClimb": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -2778,7 +2888,8 @@
     {
       "name": "wall_drag_rising_hand_b",
       "requires": {
-        "useNewKnifeClimbingFrames": true
+        "useNewKnifeClimbingFrames": true,
+        "canWallClimb": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -2831,7 +2942,8 @@
     {
       "name": "wall_drag_legacy_hand_a",
       "requires": {
-        "useNewKnifeClimbingFrames": false
+        "useNewKnifeClimbingFrames": false,
+        "canWallClimb": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -2888,7 +3000,8 @@
     {
       "name": "wall_drag_legacy_hand_b",
       "requires": {
-        "useNewKnifeClimbingFrames": false
+        "useNewKnifeClimbingFrames": false,
+        "canWallClimb": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -2945,7 +3058,8 @@
     {
       "name": "wall_climb_hand_a",
       "requires": {
-        "useNewKnifeClimbingFrames": true
+        "useNewKnifeClimbingFrames": true,
+        "canWallClimb": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -3001,7 +3115,8 @@
     {
       "name": "wall_climb_hand_b",
       "requires": {
-        "useNewKnifeClimbingFrames": true
+        "useNewKnifeClimbingFrames": true,
+        "canWallClimb": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -3057,7 +3172,8 @@
     {
       "name": "wall_climb_legacy_hand_a",
       "requires": {
-        "useNewKnifeClimbingFrames": false
+        "useNewKnifeClimbingFrames": false,
+        "canWallClimb": true
       },
       "setup": {
         "frozenTime": 0.0,
@@ -3115,7 +3231,8 @@
     {
       "name": "wall_climb_legacy_hand_b",
       "requires": {
-        "useNewKnifeClimbingFrames": false
+        "useNewKnifeClimbingFrames": false,
+        "canWallClimb": true
       },
       "setup": {
         "frozenTime": 0.0,

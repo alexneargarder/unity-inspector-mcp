@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "name": "States the game never plays for a player's bro",
-  "source": "Decompiled Broforce game source: TestVanDammeAnim, BroBase, Map, ImprovedGestureSystem",
-  "note": "The six gestures other than Flex have no input path in the game: the only caller passing one is ImprovedGestureSystem.DisplayGesture, which plays only a selection made while ImprovedGestureSystem.open is true (ImprovedGestureSystem.Update), and nothing writes open (ImprovedGestureSystem.open); RocketLib's optional gesture key bindings can trigger them. The dance plays only for units with playerNum < 0 (Map.MakeMooksDance, the one caller of Dance). The sweep can only force these by pinning fields, so base-states.json leaves them out; layer this list after it to sweep them. Unqualified member names in the entries are TestVanDammeAnim's; BroBase's are qualified.",
+  "source": "Decompiled Broforce game source: TestVanDammeAnim, BroBase, Map, ImprovedGestureSystem, CutsceneAI",
+  "note": "The six gestures other than Flex have no input path in the game: the only caller passing one is ImprovedGestureSystem.DisplayGesture, which plays only a selection made while ImprovedGestureSystem.open is true (ImprovedGestureSystem.Update), and nothing writes open (ImprovedGestureSystem.open); RocketLib's optional gesture key bindings can trigger them. The dance plays only for units with playerNum < 0 (Map.MakeMooksDance, the one caller of Dance). No unit ever enters the panic state (ActionState.Panicking). The sweep can only force these by pinning fields, so base-states.json leaves them out; layer this list after it to sweep them. Unqualified member names in the entries are TestVanDammeAnim's; BroBase's are qualified.",
   "states": [
     {
       "name": "gesture_salute",
@@ -340,6 +340,39 @@
         ]
       },
       "note": "AnimateIdle's dancing arm needs health > 0 && stunTime > 0 && dancingTime > 0 (and currentGesture None) -> AnimateDancingFrames: dancingFramesSheetPosition.x + frame % dancingFrames on row dancingFramesSheetPosition.y. The base defaults are (15, 14) and 12 frames (the dancingFrames and dancingFramesSheetPosition field initializers), so a bro that overrides them will address a different block than the expect below."
+    },
+    {
+      "name": "panicking",
+      "setup": {
+        "frozenTime": 0.0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Panicking"
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 1,
+        "cols": [
+          15,
+          18
+        ]
+      },
+      "note": "ChangeFrame's Panicking arm sets the cell inline: 15 + frame % 4 at y = spritePixelHeight. No unit enters ActionState.Panicking: its only store is CutsceneAI.PanicRun's, into CutsceneAI's own actionState field, not the unit's."
     }
   ]
 }
