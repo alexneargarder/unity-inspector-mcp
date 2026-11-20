@@ -103,7 +103,7 @@ Claude Code loads each when a file matching its `paths:` is read; otherwise read
 - `.claude/rules/game-process.md` — process detection, the launch commands' stderr drain, `launch_game`'s paths and waits, `stop_game`, `pollUntilResponsive()`, crash detection, the server's shutdown triggers
 - `.claude/rules/connection.md` — the handshake and token search, command timeouts, cancellation
 - `.claude/rules/wrapper.md` — `restart_server`, the respawn lockout, the wrapper's log, the reaper at session end, `--own-instance`: the minted id, the id descriptor, its claim file, reaper, stop and file clean-up
-- `.claude/rules/game-cli.md` — `game.js`: its commands, socket, line protocol, canceling, `serve`'s start, its ends and what they remove, exit statuses
+- `.claude/rules/game-cli.md` — `game.js`: its commands, socket, line protocol, canceling, `serve`'s start, its ends and what they remove, what `call` and `stop` print, exit statuses
 - `.claude/rules/tool-behavior.md` — per-tool behavior and reply fields, argument checking, `list_enemies`, the `execute_code` contract
 - `.claude/rules/input.md` — `simulate_input`: plan limits, frame reads, takeover, stops, tracks, which controller reads a press, the pause rule, bindings
 - `.claude/rules/scripts.md` — the C# script library, `execute_script`, `run_test_script`'s shape, cleanup and `logs`

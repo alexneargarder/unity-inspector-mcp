@@ -197,16 +197,14 @@ function unreachable(socketPath, err) {
   return EXIT_USAGE;
 }
 
-function textOf(result) {
-  return (result?.content ?? []).filter((item) => item?.type === 'text').map((item) => item.text).join('\n');
-}
-
 function printResult(response) {
   if (response.error) {
     log(response.error.message ?? JSON.stringify(response.error));
     return EXIT_FAILED;
   }
-  process.stdout.write(`${textOf(response.result)}\n`);
+  const [reply = '', ...notices] = (response.result?.content ?? []).filter((item) => item?.type === 'text').map((item) => item.text);
+  process.stdout.write(`${reply}\n`);
+  for (const notice of notices) log(notice);
   return response.result?.isError ? EXIT_FAILED : EXIT_OK;
 }
 
@@ -283,9 +281,9 @@ async function stopCommand(argv) {
   });
   const elsewhere = code === EXIT_FAILED ? targetNotOwnInstance(answer.response.result) : null;
   if (elsewhere !== null) {
-    process.stdout.write(`The game.js server has ended${elsewhere === 'remote' ? ', leaving the remote game it pointed at running' : ''}. ` +
-      'Its own instance, if it has one, is stopped and removed as the server ends.\n');
-    code = EXIT_OK;
+    log(`The game.js server has ended${elsewhere === 'remote' ? ', leaving the remote game it pointed at running' : ''}. ` +
+      'Its own instance, if it has one, is stopped and removed as the server ends.');
+    if (elsewhere === 'remote') code = EXIT_OK;
   }
   return code;
 }

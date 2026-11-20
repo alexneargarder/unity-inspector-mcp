@@ -15,6 +15,7 @@ import { alive } from './support/wrapper-harness.js';
 import { writeEndpointRecord, writeStubLauncher } from './support/stub-launcher.js';
 import { fakeRemoteFs, remoteFsHandler } from './support/remote-fs.js';
 import { reply, serveConnection, startStubServer } from './support/stub-server.js';
+import { copyServerTree, makeStale } from './support/server-copy.js';
 
 const isLinux = process.platform === 'linux';
 const REPO = fileURLToPath(new URL('..', import.meta.url));
@@ -522,6 +523,64 @@ test('call by id and by --socket takes inline, @file and stdin arguments, prints
   assert.deepEqual(codesSent(fake), ['inline', 'from a file', 'from stdin'], 'a refused call reached the game');
 });
 
+const staleNotice = (advice) => `The server's code changed on disk after this server started (lib/log-delta.js), so it is running older code than its checkout${advice}`;
+const FORGOTTEN_TARGET = 'A game target declared with launch_game { remote } is forgotten by a restart and has to be declared again.';
+
+test('a call on a server whose code changed after it started prints the tool\'s reply alone on stdout and the notice on stderr', { timeout: 120000, skip: !isLinux }, async (t) => {
+  const copy = await fs.mkdtemp(path.join(os.tmpdir(), 'game-cli-copy-'));
+  t.after(() => fs.rm(copy, { recursive: true, force: true }));
+  await fs.mkdir(path.join(copy, 'test'));
+  copyServerTree(copy, ['scripts', 'test/support']);
+  const serve = await startServe(t, { env: { UNITY_INSPECTOR_MCP_CHILD: path.join(copy, 'test', 'support', 'fenced-server.js') } });
+  const { id } = await serve.ready();
+  const fresh = await serve.run(['call', id, 'list_test_scripts', '{}']);
+  assert.equal(fresh.code, 0, fresh.stderr);
+  assert.equal(fresh.stderr, '');
+
+  makeStale(copy);
+  const listed = await serve.run(['call', id, 'list_test_scripts', '{}']);
+  assert.equal(listed.code, 0, listed.stderr);
+  assert.deepEqual(JSON.parse(listed.stdout), JSON.parse(fresh.stdout));
+  assert.equal(listed.stderr, `${staleNotice('. This call ran, so do not repeat it. Call restart_server once no other call is running.')}\n`);
+
+  const state = await serve.run(['call', id, 'game_state', '{}']);
+  assert.equal(state.code, 1, state.stdout + state.stderr);
+  assert.equal(JSON.parse(state.stdout).instance.id, id);
+  assert.equal(state.stderr, `${staleNotice(' and can refuse files the newer code wrote. Call restart_server once no other call is running, then repeat this call unless it may already have acted.')}\n`);
+
+  const stopped = await serve.run(['stop', id]);
+  assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr);
+  assert.equal(JSON.parse(stopped.stdout).success, true, stopped.stdout);
+  assert.match(stopped.stderr, /^The server's code changed on disk after this server started \(lib\/log-delta\.js\)/);
+  assert.equal(await serve.exited, 0);
+  await serve.reaperDone();
+});
+
+test('the first call after a crash respawn prints the tool\'s reply alone on stdout and the forgotten-target sentence on stderr, and the next call none', { timeout: 120000, skip: !isLinux }, async (t) => {
+  const serve = await startServe(t);
+  const { id } = await serve.ready();
+  const child = treeOf(serve.proc.pid).find((pid) => {
+    try {
+      return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('fenced-server.js');
+    } catch {
+      return false;
+    }
+  });
+  assert.ok(child, 'serve started no server process');
+  process.kill(child, 'SIGKILL');
+  await until(() => serve.readLog().includes('Auto-respawn complete'), 30000, 'the respawn');
+
+  const first = await serve.run(['call', id, 'list_test_scripts', '{}']);
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  assert.ok(JSON.parse(first.stdout).scripts.some((script) => script.name === 'bros.json'), first.stdout);
+  assert.equal(first.stderr, `${FORGOTTEN_TARGET}\n`);
+
+  const next = await serve.run(['call', id, 'list_test_scripts', '{}']);
+  assert.equal(next.code, 0, next.stdout + next.stderr);
+  assert.deepEqual(JSON.parse(next.stdout), JSON.parse(first.stdout));
+  assert.equal(next.stderr, '');
+});
+
 test('a call signaled before its answer cancels its command in the server, and the server answers the next call', { timeout: 120000, skip: !isLinux }, async (t) => {
   const fake = await inspector(t, 'game-a');
   const serve = await startServe(t);
@@ -884,14 +943,15 @@ test('with no launcher configured a served id reaches no game: game_state answer
   assertUnreached([decoy], 'with no launcher');
 });
 
-test('stop on a server with no usable instance exits 0, saying the server ended, and serve exits 0', { timeout: 120000, skip: !isLinux }, async (t) => {
+test('stop on a server with no usable instance exits 1, saying the server ended, and serve exits 0', { timeout: 120000, skip: !isLinux }, async (t) => {
   const serve = await startServe(t, { env: { BROFORCE_INSTANCE_CMD: undefined } });
   const { id } = await serve.ready();
 
   const stopped = await serve.run(['stop', id]);
-  assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr);
+  assert.equal(stopped.code, 1, stopped.stdout + stopped.stderr);
   assert.match(stopped.stdout, /^Error: This server serves only its own game instance, which UNITY_INSPECTOR_INSTANCE_ID names, and has none: /);
-  assert.match(stopped.stdout, /\nThe game\.js server has ended\. Its own instance, if it has one, is stopped and removed as the server ends\.\n$/);
+  assert.doesNotMatch(stopped.stdout, /The game\.js server has ended/);
+  assert.equal(stopped.stderr, 'The game.js server has ended. Its own instance, if it has one, is stopped and removed as the server ends.\n');
   assert.equal(await serve.exited, 0);
   await serve.reaperDone();
   assert.match(serve.readLog(), new RegExp(`Removed the server files of instance ${id}, `));
@@ -947,8 +1007,8 @@ test('stop on a declared remote exits 0, saying the server ended and the remote 
 
   const stopped = await serve.run(['stop', id]);
   assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr);
-  assert.match(stopped.stdout, /"message": "Nothing was stopped: /);
-  assert.match(stopped.stdout, /\nThe game\.js server has ended, leaving the remote game it pointed at running\. Its own instance, if it has one, is stopped and removed as the server ends\.\n$/);
+  assert.match(JSON.parse(stopped.stdout).message, /^Nothing was stopped: /);
+  assert.equal(stopped.stderr, 'The game.js server has ended, leaving the remote game it pointed at running. Its own instance, if it has one, is stopped and removed as the server ends.\n');
   assert.equal(await serve.exited, 0);
   assert.deepEqual(remoteGame.lines.slice(sentBefore), [], 'the stop sent the remote game a command');
   assert.ok(remoteGame.lines.every((line) => !/stop|quit|exit/i.test(line.method)), JSON.stringify(remoteGame.lines));
@@ -970,7 +1030,7 @@ test('stop exits 1 when the launcher\'s stop of the instance fails, and serve st
   const stopped = await serve.run(['stop', id]);
   assert.equal(stopped.code, 1, stopped.stdout + stopped.stderr);
   assert.equal(JSON.parse(stopped.stdout).success, false, stopped.stdout);
-  assert.doesNotMatch(stopped.stdout, /The game\.js server has ended/);
+  assert.doesNotMatch(stopped.stderr, /The game\.js server has ended/);
   assert.equal(await serve.exited, 0);
   await serve.reaperDone();
 });
@@ -985,8 +1045,8 @@ test('stop exits 1 while the server\'s target waits on the launcher\'s --help, a
   const stopped = await serve.run(['stop', id]);
   assert.equal(stopped.code, 1, stopped.stdout + stopped.stderr);
   assert.match(stopped.stdout, new RegExp(`^Error: This server has no target yet: this session has instance ${id} of its own, and the configured launcher did not answer \`--help\` \\(it exited with status 3\\)`));
-  assert.doesNotMatch(stopped.stdout, /stopped and removed as the server ends/);
-  assert.doesNotMatch(stopped.stdout, /The game\.js server has ended/);
+  assert.doesNotMatch(stopped.stdout + stopped.stderr, /stopped and removed as the server ends/);
+  assert.doesNotMatch(stopped.stderr, /The game\.js server has ended/);
   assert.equal(await serve.exited, 0);
   await serve.reaperDone();
   assert.deepEqual(await instanceCalls(id), [], 'the reaper handed the launcher an instance verb');

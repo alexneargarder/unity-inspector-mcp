@@ -1,7 +1,7 @@
 import './support/session.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { WRAPPER_CODE_FILES, changedSince, serverCodeFiles } from '../lib/stale-code.js';
 import { startWrapper } from './support/wrapper-harness.js';
 import { fakeInspector } from './support/stub-launcher.js';
+import { copyServerTree, makeStale as touchServerCode } from './support/server-copy.js';
 import { commandTimeout } from '../lib/unity-client.js';
 
 const { handleToolCall, unityClient } = await import('../index.js');
@@ -74,11 +75,7 @@ test('a call whose runCall rejects keeps rejecting', async (t) => {
 
 async function copiedServer(t, env = {}) {
   const copy = tempDir(t, 'stale-server-');
-  for (const entry of ['index.js', 'wrapper.js', 'lib', 'package.json']) {
-    cpSync(path.join(repo, entry), path.join(copy, entry), { recursive: true });
-  }
-  const sdk = fileURLToPath(import.meta.resolve('@modelcontextprotocol/sdk/server/index.js'));
-  symlinkSync(sdk.slice(0, sdk.lastIndexOf(`${path.sep}@modelcontextprotocol`)), path.join(copy, 'node_modules'));
+  copyServerTree(copy);
 
   const w = startWrapper({ UNITY_INSPECTOR_MCP_CHILD: path.join(copy, 'index.js'), UNITY_INSPECTOR_LOG: path.join(copy, 'Player.log'), ...env });
   t.after(() => w.stop());
@@ -90,10 +87,7 @@ async function copiedServer(t, env = {}) {
     w.send({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
     return (await w.waitFor((m) => m.id === id, 15000)).result;
   };
-  const makeStale = () => {
-    const now = new Date();
-    utimesSync(path.join(copy, 'lib/log-delta.js'), now, now);
-  };
+  const makeStale = () => touchServerCode(copy);
   return { copy, call, makeStale };
 }
 
