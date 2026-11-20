@@ -59,6 +59,12 @@ mark_lost() {
   "${process.execPath}" -e 'const fs = require("fs"); const [file, reason] = process.argv.slice(1); const record = JSON.parse(fs.readFileSync(file, "utf8")); fs.writeFileSync(file + ".tmp", JSON.stringify({ ...record, state: "lost", reason }) + "\\n"); fs.renameSync(file + ".tmp", file);' "$dir/endpoint" "$1"
 }
 
+# A record for a modded game the launcher can no longer confirm, written whether or not one was there
+write_lost() {
+  printf '{"host":"127.0.0.1","port":%s,"tokenFile":"%s","watch":"999999999 1","state":"lost","reason":"%s"}\\n' "$(cat "$root/endpoint-port" 2>/dev/null || printf 9850)" "$root/tokens/$id.token" "$1" > "$dir/endpoint.tmp"
+  mv "$dir/endpoint.tmp" "$dir/endpoint"
+}
+
 while [ "\${1#-}" != "\${1:-}" ] && [ "$1" != --help ] && [ "$1" != --args-help ]; do shift; done
 
 case "$1" in
@@ -189,6 +195,16 @@ case "$action" in
       printf 'Error: launch: ended by a stop of instance %s\n' "$id" >&2
       exit 1
     fi
+    # A launch cut off by a stop's TERM before its game was admitted on the other machine leaves a lost record
+    if [ -s "$root/launch-lost-on-term" ]; then
+      trap 'write_lost "$(cat "$root/launch-lost-on-term")"; stamp "launch: terminated by SIGTERM"; printf "Error: launch: terminated by SIGTERM\\n" >&2; rm -f "$root/launch-pid"; exit 1' TERM
+      printf '%s\\n' "$$" > "$root/launch-pid"
+      stamp "launch: connecting to the other machine"
+      waited=0
+      while [ "$waited" -lt 1200 ]; do sleep 0.1; waited=$((waited + 1)); done
+      rm -f "$root/launch-pid"
+      exit 1
+    fi
     # A launch that copies a stage before it starts anything, held for that many seconds
     if [ -s "$root/held-launch" ]; then
       stamp "launch: copying the stage"
@@ -247,6 +263,20 @@ case "$action" in
     ;;
   stop)
     [ -f "$root/held-until-stop" ] && : > "$root/held-stopped"
+    # A stop ends a launch still in flight, and waits for it
+    if [ -s "$root/launch-pid" ]; then
+      kill -TERM "$(cat "$root/launch-pid")" 2>/dev/null
+      waited=0
+      while [ -f "$root/launch-pid" ] && [ "$waited" -lt 100 ]; do sleep 0.1; waited=$((waited + 1)); done
+    fi
+    if [ ! -f "$dir/endpoint" ] && [ -s "$root/stop-leaves-lost" ]; then
+      write_lost "$(cat "$root/stop-leaves-lost")"
+      if [ ! -f "$root/endpoint-stop-leaves" ]; then
+        stamp "stop: $(cat "$root/stop-leaves-lost")"
+        printf 'stop: %s\\n' "$(cat "$root/stop-leaves-lost")" >&2
+        exit 1
+      fi
+    fi
     if [ -f "$root/stop-held" ] && [ ! -f "$root/stop-released" ]; then
       : > "$root/stop-holding"
       waited=0

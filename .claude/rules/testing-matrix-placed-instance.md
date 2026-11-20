@@ -41,6 +41,7 @@ paths:
 | N | a record the launch wrote, its token refused until copied; one older than the spawn; a local instance's port file | PL `a launch that writes an endpoint record answers on the record's address, with its token`, `launch_game's readiness poll waits out a token refusal`, `an endpoint record older than the launch is an earlier run's and is not taken`, `a port file written since the spawn is still taken for a local instance` |
 | N | a `restart_server` in the middle of a launch | PL `a launch outlives a restart_server in its middle: never signaled, its stderr drained, the launcher's lock quoted, its record adopted` |
 | C | `restart` on an instance with a record: the stop stopping or not | PL `restart on an instance with a record stops it through the launcher first, and launches nothing when that stop did not stop` |
+| C | `restart` on an instance with no record whose stop leaves a `lost` one | PL `a restart of an instance with no record whose stop leaves a lost one launches nothing, saying the stop could not be confirmed` |
 | N | a `lost` record, settled or refused by the launcher; one whose inspector does not answer | PL `a plain launch on a lost record goes to the launcher, which settles it or refuses in its own words`, `wait_for_game and a plain launch on a record whose inspector does not answer name the launcher and quote the record` |
 | C | `vanilla` on another machine: a record written since the spawn, an older one, one reading `lost` | PL `a vanilla launch takes only an endpoint record written since its spawn to confirm its game started`, `a vanilla launch whose record reads lost confirms no start, quoting the record rather than process detection` |
 | C | a launch word in `launchArgs`, then a restart without it | PL `a launch word in launchArgs reaches the launcher and is recorded, so a restart without it is refused, never as a declared remote` |
@@ -50,6 +51,7 @@ paths:
 | | class | covered by |
 |---|---|---|
 | C | an endpoint record: stopped, the other machine unreachable, an exit 0 leaving it; `remove` after each; a vanilla game's | PL `stop_game stops an instance on another machine through the launcher: an exit 0 with the record gone is a stop`, `a stop that cannot reach the other machine is unknown, quoting the launcher, with no signal and the record left lost`, `a stop that exits 0 but leaves the record is unknown, naming the record`, `stop_game { remove: true } skips the remove after a stop that failed, and removes after one that stopped`, `stop_game and stop_game { remove: true } stop and remove a vanilla game on another machine through the launcher` |
+| C | no record at the stop's start, the launcher's stop leaving a `lost` one: exiting non-zero, `remove` after it, exiting 0; a launch still running that the stop cut off | PL `a stop of an instance with no record whose launcher stop leaves a lost one is unknown, keeps the claim and removes nothing`, `a stop of an instance with no record that exits 0 but leaves a lost one is unknown, not a tidy-up`, `a stop_game during a launch_game, whose cut-off launch leaves a lost record, is unknown and keeps the claim` |
 
 ## wait_for_game
 
@@ -68,7 +70,8 @@ paths:
 
 | | class | covered by |
 |---|---|---|
-| N | an endpoint record: the mirror at its address, a new one, the copied logs once it goes; a vanilla or broken one | PL `read_log reads the mirror keyed by the record's address, starts again at a new address, and reads the copied logs once the record is gone`, `read_log on a vanilla game's record, or one that cannot be used, says its logs arrive here when it ends` |
+| N | an endpoint record: the mirror at its address, a new one, the copied logs once it goes; a vanilla or broken one | PL `read_log reads the mirror keyed by the record's address, starts again at a new address, and reads the copied logs once the record is gone`, `read_log on a vanilla game's record, or one that cannot be used, says its logs arrive here within about a minute after it ends` |
+| N | an endpoint record gone and the copied logs not there yet | PL `read_log once the record is gone and the logs are not copied yet says they arrive within about a minute after the game ends` |
 
 ## restart_server
 

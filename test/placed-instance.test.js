@@ -9,7 +9,7 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-import { instanceListJsonl, removeEndpointRecord, useStubLauncher, writeEndpointRecord } from './support/stub-launcher.js';
+import { instanceListJsonl, removeEndpointRecord, seedInstanceDir, useStubLauncher, writeEndpointRecord } from './support/stub-launcher.js';
 import { fakeProcReader, recordingKill, recordingProcReader } from './support/fake-proc.js';
 import { alive, startWrapper } from './support/wrapper-harness.js';
 import { reply, startStubServer } from './support/stub-server.js';
@@ -85,7 +85,7 @@ beforeEach(async () => {
   configureLaunchTiming({ portWaitMs: 600, instanceBudgetMs: 6000, startConfirmMs: 600, startStableMs: 150, startPollMs: 50 });
 });
 
-const CONTROLS = ['allocated-port', 'endpoint-watch', 'endpoint-host', 'endpoint-port', 'endpoint-token', 'endpoint-state', 'endpoint-reason', 'endpoint-malformed', 'endpoint-stale', 'endpoint-unreachable', 'endpoint-stop-leaves', 'endpoint-token-late', 'endpoint-token-copy', 'endpoint-token-copied', 'held-launch', 'cap-refusals', 'cap-refusal-times', 'cap-refusal-pids', 'outlive-launch', 'outlive-server-gone', 'outlive-wrote', 'outlive-release', 'outlive-finished'];
+const CONTROLS = ['allocated-port', 'endpoint-watch', 'endpoint-host', 'endpoint-port', 'endpoint-token', 'endpoint-state', 'endpoint-reason', 'endpoint-malformed', 'endpoint-stale', 'endpoint-unreachable', 'endpoint-stop-leaves', 'endpoint-token-late', 'endpoint-token-copy', 'endpoint-token-copied', 'held-launch', 'cap-refusals', 'cap-refusal-times', 'cap-refusal-pids', 'outlive-launch', 'outlive-server-gone', 'outlive-wrote', 'outlive-release', 'outlive-finished', 'stop-leaves-lost', 'launch-lost-on-term', 'launch-pid'];
 const control = (name, contents) => fs.writeFile(path.join(root, name), contents);
 const call = (name, args = {}) => handleToolCall({ params: { name, arguments: args } });
 
@@ -718,6 +718,75 @@ test('stop_game { remove: true } skips the remove after a stop that failed, and 
   await assert.rejects(fs.stat(instanceDir), { code: 'ENOENT' });
 });
 
+const LOST = 'the connection to the other machine dropped before the game was placed';
+const recordPattern = () => endpointFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const unconfirmedFromNoRecord = (state) => `Could not confirm that instance ${SESSION}'s game, which the configured launcher now holds on another machine, ` +
+  `stopped: the endpoint record at ${recordPattern()} \\(state ${state}\\) appeared during the stop\\. `;
+const ownerClaim = () => fs.readFile(path.join(instanceDir, 'owner.pid'), 'utf8');
+
+test('a stop of an instance with no record whose launcher stop leaves a lost one is unknown, keeps the claim and removes nothing', { timeout: 30000, skip: !isLinux }, async () => {
+  await seedInstanceDir(instanceDir);
+  await resolveTarget();
+  assert.match(await ownerClaim(), /^\d+ \d+\n$/);
+  await control('stop-leaves-lost', LOST);
+  const kill = recordingKill();
+  setKillSignaler(kill);
+
+  const result = payload(await call('stop_game'));
+  assert.equal(result.success, false);
+  assert.equal(result.unknown, true);
+  assert.match(result.message, new RegExp(`^${unconfirmedFromNoRecord(`lost: ${LOST}`)}No Broforce process is running for instance ${SESSION} ` +
+    `\\(\`.* instance ${SESSION} stop\` exited 1 \\(stop: ${LOST}\\)\\)\\.$`));
+  assert.match(await ownerClaim(), /^\d+ \d+\n$/, 'a stop that left a lost record gave the instance up');
+  assert.deepEqual(kill.calls, []);
+
+  await removeEndpointRecord(instanceDir);
+  invalidateGameProcessScan();
+  const removal = payload(await call('stop_game', { remove: true }));
+  assert.equal(removal.success, false);
+  assert.equal(removal.unknown, true);
+  assert.equal(removal.removed, false);
+  assert.match(removal.message, new RegExp(`Instance ${SESSION} was not removed, since the stop did not succeed\\.$`));
+  assert.deepEqual(await verbs(), [`${SESSION} stop`, `${SESSION} stop`]);
+  assert.equal((await readRecord()).state, 'lost');
+  assert.match(await ownerClaim(), /^\d+ \d+\n$/);
+});
+
+test('a stop of an instance with no record that exits 0 but leaves a lost one is unknown, not a tidy-up', { timeout: 30000, skip: !isLinux }, async () => {
+  await seedInstanceDir(instanceDir);
+  await resolveTarget();
+  await control('stop-leaves-lost', LOST);
+  await control('endpoint-stop-leaves', '');
+  setKillSignaler(recordingKill());
+
+  const result = payload(await call('stop_game'));
+  assert.equal(result.success, false);
+  assert.equal(result.unknown, true);
+  assert.match(result.message, new RegExp(`^${unconfirmedFromNoRecord(`lost: ${LOST}`)}No Broforce process is running for instance ${SESSION}; ` +
+    `\`.* instance ${SESSION} stop\` tidied the instance up\\.$`));
+  assert.match(await ownerClaim(), /^\d+ \d+\n$/);
+});
+
+test('a stop_game during a launch_game, whose cut-off launch leaves a lost record, is unknown and keeps the claim', { timeout: 30000, skip: !isLinux }, async () => {
+  setKillSignaler(recordingKill());
+  await control('launch-lost-on-term', LOST);
+  await control('endpoint-unreachable', UNREACHABLE);
+  const launching = call('launch_game');
+  await until(async () => Boolean(await fs.stat(path.join(root, 'launch-pid')).catch(() => null)) &&
+    Boolean(await ownerClaim().catch(() => null)));
+
+  const result = payload(await call('stop_game'));
+  const launched = payload(await launching);
+  assert.equal(launched.state, 'stopped');
+  assert.equal(result.success, false);
+  assert.equal(result.unknown, true);
+  assert.match(result.message, new RegExp(`^${unconfirmedFromNoRecord(`lost: ${UNREACHABLE}`)}No Broforce process is running for instance ${SESSION} ` +
+    `\\(\`.* instance ${SESSION} stop\` exited 1 \\(stop: ${UNREACHABLE}\\)\\)\\.$`));
+  assert.match(await ownerClaim(), /^\d+ \d+\n$/, 'a stop that left a lost record gave the instance up');
+  assert.deepEqual(await verbs(), [`${SESSION} launch`, `${SESSION} stop`]);
+  assert.equal((await readRecord()).state, 'lost');
+});
+
 test('restart on an instance with a record stops it through the launcher first, and launches nothing when that stop did not stop', { timeout: 60000, skip: !isLinux }, async (t) => {
   setKillSignaler(recordingKill());
   await launcherPlacesGame(t);
@@ -734,6 +803,18 @@ test('restart on an instance with a record stops it through the launcher first, 
   assert.equal(refused.state, 'stop-failed');
   assert.match(refused.message, new RegExp(`could not be stopped, so nothing was launched: Could not confirm that instance ${SESSION}'s game.*exited 1 \\(stop: ${UNREACHABLE}\\)`));
   assert.deepEqual(await verbs(), [`${SESSION} launch`, `${SESSION} stop`, `${SESSION} launch`, `${SESSION} stop`]);
+});
+
+test('a restart of an instance with no record whose stop leaves a lost one launches nothing, saying the stop could not be confirmed', { timeout: 30000, skip: !isLinux }, async () => {
+  setKillSignaler(recordingKill());
+  await seedInstanceDir(instanceDir);
+  await control('stop-leaves-lost', LOST);
+
+  const refused = payload(await call('launch_game', { restart: true }));
+  assert.equal(refused.success, false);
+  assert.equal(refused.state, 'stop-failed');
+  assert.match(refused.message, new RegExp(`could not be stopped, so nothing was launched: ${unconfirmedFromNoRecord(`lost: ${LOST}`)}`));
+  assert.deepEqual(await verbs(), [`${SESSION} stop`]);
 });
 
 test('a plain launch on a lost record goes to the launcher, which settles it or refuses in its own words', { timeout: 60000, skip: !isLinux }, async (t) => {
@@ -1279,7 +1360,7 @@ test('read_log reads the mirror keyed by the record\'s address, starts again at 
   assert.deepEqual([again.path, again.isBaseline, again.content], [logMirrorPaths(`127.0.0.1:${moved.port}`).player, true, 'moved']);
   onlyWatcherStats(calls);
 
-  // Once the game ended the launcher copied its logs here and removed the record
+  // The launcher removed the record, and its copies of the logs fill in within a minute after
   await fs.mkdir(path.dirname(copiedPlayerLog), { recursive: true });
   await fs.writeFile(copiedPlayerLog, 'copied at the end\n');
   await removeEndpointRecord(instanceDir);
@@ -1289,7 +1370,7 @@ test('read_log reads the mirror keyed by the record\'s address, starts again at 
   assert.equal(second.callsOf('logSync').length, 1, 'a game whose record is gone was synced');
 });
 
-test('read_log on a vanilla game\'s record, or one that cannot be used, says its logs arrive here when it ends', { timeout: 30000, skip: !isLinux }, async () => {
+test('read_log on a vanilla game\'s record, or one that cannot be used, says its logs arrive here within about a minute after it ends', { timeout: 30000, skip: !isLinux }, async () => {
   const { reader, calls } = watcherReader();
   setProcReader(reader);
   await writeEndpointRecord(instanceDir, { watch: WATCH, state: 'up' });
@@ -1298,14 +1379,31 @@ test('read_log on a vanilla game\'s record, or one that cannot be used, says its
   const config = sessionInstance();
 
   assert.equal(errorText(await call('read_log')), `Error: The game of instance ${SESSION} runs on another machine without mods, ` +
-    `so no inspector there can send its logs. Its logs arrive here when it ends, at ${config.playerLog} and ${config.ummLog}.`);
+    `so no inspector there can send its logs. Its logs arrive here within about a minute after it ends, at ${config.playerLog} and ${config.ummLog}.`);
 
   await writeEndpointRecord(instanceDir, '{"watch":');
   invalidateGameProcessScan();
   assert.equal(errorText(await call('read_log')), `Error: The game of instance ${SESSION} runs on another machine, and its endpoint ` +
-    `record at ${endpointFile} cannot be used (it is not JSON), so its logs cannot be read there. Its logs arrive here when it ends, ` +
+    `record at ${endpointFile} cannot be used (it is not JSON), so its logs cannot be read there. Its logs arrive here within about a minute after it ends, ` +
     `at ${config.playerLog} and ${config.ummLog}.`);
   onlyWatcherStats(calls);
+});
+
+test('read_log once the record is gone and the logs are not copied yet says they arrive within about a minute after the game ends', { timeout: 30000, skip: !isLinux }, async () => {
+  const { reader } = watcherReader();
+  setProcReader(reader);
+  await writeEndpointRecord(instanceDir, { watch: WATCH, state: 'up' });
+  invalidateGameProcessScan();
+  await resolveTarget();
+  const config = sessionInstance();
+  await removeEndpointRecord(instanceDir);
+  invalidateGameProcessScan();
+
+  const text = errorText(await call('read_log'));
+  assert.match(text, new RegExp(`No log file for instance ${SESSION} yet`));
+  assert.ok(text.includes(config.playerLog) && text.includes(config.ummLog), text);
+  assert.ok(text.endsWith("The player log appears once the instance's game has started, and Unity Mod Manager's log only in a game with mods; " +
+    'for a game on another machine both arrive within about a minute after it ends.'), text);
 });
 
 test('a run_test_script whose record goes mid-run carries the mirror\'s delta as of its last good sync and the crash log from launch.log', { timeout: 60000, skip: !isLinux }, async (t) => {

@@ -377,7 +377,7 @@ function placedLogsRefusal(config) {
     ? `, and its endpoint record at ${config.placed.file} cannot be used (${config.placed.problem}), so its logs cannot be read there`
     : ' without mods, so no inspector there can send its logs';
   return new Error(
-    `${capitalized(targetDescription())} runs on another machine${why}. Its logs arrive here when it ends, ` +
+    `${capitalized(targetDescription())} runs on another machine${why}. Its logs arrive here within about a minute after it ends, ` +
     `at ${config.playerLog} and ${config.ummLog}.`
   );
 }
@@ -797,7 +797,8 @@ async function logNotFoundError() {
     return new Error(
       `No log file for instance ${config.id} yet. These two are the only ones this server reads ` +
       `for it:\n  ${displays.join('\n  ')}\n` +
-      `They appear once the instance's game has started.`
+      `The player log appears once the instance's game has started, and Unity Mod Manager's log only in a game with mods; ` +
+      `for a game on another machine both arrive within about a minute after it ends.`
     );
   }
   if (override) {

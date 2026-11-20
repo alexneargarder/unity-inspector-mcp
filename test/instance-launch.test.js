@@ -394,7 +394,7 @@ test('the log messages on an instance name its own two logs and no environment v
   assert.match(text, new RegExp(`No log file for instance ${SESSION} yet`));
   assert.match(text, /profile\/UMM\/Core\/Log\.txt/);
   assert.match(text, /Player\.log/);
-  assert.match(text, /once the instance's game has started/);
+  assert.match(text, /The player log appears once the instance's game has started, and Unity Mod Manager's log only in a game with mods;/);
   assert.doesNotMatch(text, /UNITY_INSPECTOR_LOG/, 'a variable the instance target ignores was advised');
 
   // A log older than the running game is stale, and says so in the instance's own terms

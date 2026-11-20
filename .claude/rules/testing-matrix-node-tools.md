@@ -107,7 +107,7 @@ paths:
 | N | the user's game's data folders while a configured launcher's instances root is unknown: none derived or remembered; its own once the root is known | IL `the user's game derives no data folders while the instances root is unknown, and its own once it is` |
 | N | the game gone after a run in moved folders; a fresher log elsewhere; a reader that throws | GD `once the game exits its moved folders are still read, and a fresher log elsewhere outranks them` |
 | N | a profile in the Flatpak r2modman's folder; an absolute, a relative or no `XDG_CONFIG_HOME`; the roots and their order, shared with the launch | RL `the log search reaches the Flatpak r2modman's profiles, and an absolute XDG_CONFIG_HOME in place of ~/.config`; STL `the Linux profiles root follows an absolute XDG_CONFIG_HOME, and the log search takes the launch's roots in its order` |
-| N | an instance's logs | IL `the log messages on an instance name its own two logs and no environment variable`; IT `UNITY_INSPECTOR_PORT and UNITY_INSPECTOR_LOG belong to the user's game alone` |
+| N | an instance's logs; neither yet | IL `the log messages on an instance name its own two logs and no environment variable`; IT `UNITY_INSPECTOR_PORT and UNITY_INSPECTOR_LOG belong to the user's game alone` |
 | N | the first read after a start on Proton or WSL | RL `the player log paths wait for the Proton detection, so the first read after a start finds the prefix log` |
 | N | a `filter` that is not a string | RL `read_log refuses a filter that is not a string, and reads a null one as no filter` |
 | N | the file vanishes, with and without `onlyNew` | RL `read_log looks the log up again when it vanishes under it, with and without onlyNew` |

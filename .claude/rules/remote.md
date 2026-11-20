@@ -87,7 +87,7 @@ An instance whose configured launcher runs its game on another machine is reache
 
 - `refreshLogs` (passed when the target has a mirror) syncs before the snapshot, after the run, and again after the UMM flush wait; a failed refresh makes `logs` `{error: "log refresh failed: …"}`.
 - Game-gone on a remote target rests on step failures matching `REMOTE_GONE_MESSAGE`, never the process table; a gone remote game's `logs` is an error saying its log was not fetched, since no sync can reach it.
-- On an instance with an endpoint record, game-gone comes from the record's liveness, and a gone game's `logs` is the mirror's delta as of its last good sync (`mirrorOutlivesGame`), with `crashLog` from the game's output in the local `launch.log`; no delta spans the mirror and the logs the launcher copies home.
+- On an instance with an endpoint record, game-gone comes from the record's liveness, and a gone game's `logs` is the mirror's delta as of its last good sync (`mirrorOutlivesGame`), with `crashLog` from the game's output in the local `launch.log`, absent when the launcher appends that output only after removing the record; no delta spans the mirror and the logs the launcher copies home.
 
 ## capture_animations
 
