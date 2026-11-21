@@ -1,0 +1,55 @@
+{
+  "states": [
+    {
+      "name": "special_new",
+      "requires": {
+        "useNewThrowingFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": true,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "attackUpwards": false,
+        "attackDownwards": false,
+        "attackForwards": false,
+        "chimneyFlip": false
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 7,
+        "cols": [
+          25,
+          31
+        ]
+      },
+      "note": "TheBrode.AnimateSpecial draws 25 + Mathf.Clamp(frame, 0, 6) on row 7, and frame 7 redraws column 31 before it cancels, so the walk stops at frame 6. It replaces the BrocSnipes class layer's dash, which TheBrode never does."
+    }
+  ]
+}

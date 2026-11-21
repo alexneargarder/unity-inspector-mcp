@@ -37,7 +37,7 @@ import {
   joinGamePath,
   knownMismatchHolds,
   levelIsReady,
-  loadStates,
+  loadStateLayers,
   mergeStates,
   parseLevel,
   partitionExcluded,
@@ -65,6 +65,7 @@ import { UnityInspectorClient, commandTimeout } from '../lib/unity-client.js';
 import { CSHARP_SCRIPTS_DIR, SCRIPTS_DIR, listCSharpScripts } from '../lib/script-library.js';
 import { startStubServer, reply } from './support/stub-server.js';
 import { fakeProcReader } from './support/fake-proc.js';
+import { answerProbe } from './support/capture-probe.js';
 import { LINUX_GAME_COMM, setKillSignaler, setProcReader } from '../lib/game-process.js';
 
 const UNPLAYED_STATES_PATH = path.join(path.dirname(DEFAULT_STATES_PATH), 'unplayed-states.json');
@@ -128,9 +129,10 @@ const slotState = (broName, { player = 0, isAlive = true, className = 'TestVanDa
     : [{ playerIndex: player, broName, className, isAlive, state: isAlive ? 'alive' : 'dead', piloting: null }],
 });
 
-function startGameStub(handler, options) {
+function startGameStub(handler, { probe = {}, ...options } = {}) {
   let swappedTo = null;
   return startStubServer((request, socket) => {
+    if (answerProbe(request, socket, probe)) return;
     if (request.method === 'swap_bro') swappedTo = request.params.broName;
     if (request.method === 'list_bros') {
       reply(socket, request.id, { success: true, currentBro: swappedTo });
@@ -862,13 +864,13 @@ test('an expired claim is taken over', { timeout: 20000 }, async (t) => {
 test('the lease covers every wait and command of its setup', () => {
   const poll = commandTimeout('game_state');
   const press = commandTimeout('simulate_input', { action: 'start', duration: 200 });
-  const script = commandTimeout('execute_script');
+  const script = commandTimeout('execute_code') + commandTimeout('execute_script');
   const swap = poll + 2 * commandTimeout('swap_bro') + commandTimeout('list_bros') + 15000;
   const readinessPress = poll + 2 * press;
   const dismissal = 60000 + 2 * poll + press;
 
   assert.equal(claimLeaseMs({ timeoutMs: 60000 }) - CLAIM_SLACK_MS, 60000 + poll + script + readinessPress + DEFAULT_SETTLE_MS,
-    'the readiness wait with a press and its settle, then the script');
+    'the readiness wait with a press and its settle, the class probe, then the script');
   assert.equal(
     claimLeaseMs({ timeoutMs: 60000, level: { campaignIndex: 0, levelIndex: 1 }, settleMs: 1700, bro: 'Rambro', swapTimeoutMs: 15000 }) - CLAIM_SLACK_MS,
     60000 + poll + script + commandTimeout('go_to_level') + dismissal + 60000 + poll + 1700 + dismissal + 1700 + swap,
@@ -1976,7 +1978,7 @@ test('mergeStates lets a later layer replace an entry of the same name in place'
   assert.equal(merged[1].knownMismatch, undefined, 'it replaces rather than merges keys');
 });
 
-test('loadStates layers the files it is given, base first', async (t) => {
+test('loadStateLayers and mergeStates layer the files they are given, base first', async (t) => {
   const dir = await tempDir(t);
   const basePath = path.join(dir, 'base.json');
   const customPath = path.join(dir, 'custom.json');
@@ -1987,13 +1989,13 @@ test('loadStates layers the files it is given, base first', async (t) => {
     { name: 'special_new', unsupported: 'this bro has no special' },
   ]));
 
-  const states = await loadStates([basePath, customPath]);
+  const states = mergeStates(await loadStateLayers([basePath, customPath]));
 
   assert.deepEqual(states.map((state) => state.name), ['idle', 'special_new']);
   assert.equal(states[1].unsupported, 'this bro has no special');
 });
 
-test('loadStates rejects a bad layer by name', async (t) => {
+test('loadStateLayers rejects a bad layer by name', async (t) => {
   const dir = await tempDir(t);
   const basePath = path.join(dir, 'base.json');
   const customPath = path.join(dir, 'custom.json');
@@ -2001,7 +2003,7 @@ test('loadStates rejects a bad layer by name', async (t) => {
   await fs.writeFile(customPath, JSON.stringify([{ name: 'broken' }]));
 
   await assert.rejects(
-    loadStates([basePath, customPath]),
+    loadStateLayers([basePath, customPath]),
     (err) => err instanceof UsageError && err.message.includes(customPath),
   );
 });
@@ -2141,7 +2143,7 @@ test('the states the game never plays for a player are a layer of their own, not
   assert.deepEqual(errors, []);
   assert.deepEqual(states.map((state) => state.name), unplayed);
 
-  const merged = await loadStates([DEFAULT_STATES_PATH, UNPLAYED_STATES_PATH]);
+  const merged = mergeStates(await loadStateLayers([DEFAULT_STATES_PATH, UNPLAYED_STATES_PATH]));
   assert.deepEqual(merged.slice(-unplayed.length).map((state) => state.name), unplayed, 'layered, they append');
 });
 
@@ -2927,7 +2929,7 @@ test('the Drunken Broster layer reaches the held-item gun sheet through before/a
 
 test('the Drunken Broster layer sweeps the held-item state before the bro picks a bottle up', async () => {
   const layerPath = path.join(path.dirname(DEFAULT_STATES_PATH), 'drunken-broster.json');
-  const merged = await loadStates([DEFAULT_STATES_PATH, layerPath]);
+  const merged = mergeStates(await loadStateLayers([DEFAULT_STATES_PATH, layerPath]));
   const names = merged.map((state) => state.name);
 
   assert.ok(
@@ -2938,7 +2940,7 @@ test('the Drunken Broster layer sweeps the held-item state before the bro picks 
 
 test('the Drunken Broster layer replaces the base special_new when layered after it', async () => {
   const layerPath = path.join(path.dirname(DEFAULT_STATES_PATH), 'drunken-broster.json');
-  const merged = await loadStates([DEFAULT_STATES_PATH, layerPath]);
+  const merged = mergeStates(await loadStateLayers([DEFAULT_STATES_PATH, layerPath]));
 
   const restated = merged.filter((state) => state.name === 'special_new');
   assert.equal(restated.length, 1, 'the name appears once');
@@ -2962,7 +2964,7 @@ test('validateStates rejects a step count that disagrees with the expected span'
   assert.match(errors[2], /^backwards: 1 step value\(s\) for expect columns 7-0 \(8 cells\)/);
 });
 
-test('loadStates refuses a malformed layer before the game is touched', async (t) => {
+test('loadStateLayers refuses a malformed layer before the game is touched', async (t) => {
   const dir = await tempDir(t);
   const layerPath = path.join(dir, 'layer.json');
   await fs.writeFile(layerPath, JSON.stringify([
@@ -2970,7 +2972,7 @@ test('loadStates refuses a malformed layer before the game is touched', async (t
   ]));
 
   await assert.rejects(
-    loadStates([DEFAULT_STATES_PATH, layerPath]),
+    loadStateLayers([DEFAULT_STATES_PATH, layerPath]),
     (err) => err instanceof UsageError
       && err.message.includes(layerPath)
       && /special_new: 2 step value\(s\) for expect columns 0-7/.test(err.message),
@@ -3019,13 +3021,13 @@ test('buildReport still reports no verdict for a state with no expectation at al
 
 // Stands a stub game up and hands the server's own client to it. The handler answers with success
 // for anything the test does not answer itself.
-async function toolStub(t, answer) {
+async function toolStub(t, answer, { probe = {} } = {}) {
   const seen = [];
   const stub = await startGameStub((request, socket) => {
     seen.push(request);
     if (answer && answer(request, socket) === true) return;
     reply(socket, request.id, { success: true });
-  });
+  }, { probe });
   t.after(async () => {
     await stub.close();
     process.env.UNITY_INSPECTOR_PORT = NO_LISTENER_PORT;
@@ -3145,7 +3147,7 @@ test('capture_animations resolves a relative states name under the state-list di
   assert.ok(!response.isError, textOf(response));
 
   // The bundled list is what a bare name reaches, and the sweep copies the merged result out
-  const bundled = partitionExcluded(await loadStates([DEFAULT_STATES_PATH])).states;
+  const bundled = partitionExcluded(mergeStates(await loadStateLayers([DEFAULT_STATES_PATH]))).states;
   const copied = JSON.parse(await fs.readFile(path.join(outDir, STATES_COPY_NAME), 'utf-8'));
   assert.deepEqual(copied.states.map((state) => state.name), bundled.map((state) => state.name));
   assert.ok(bundled.length > 0);
@@ -3471,6 +3473,8 @@ const liveSlots = {
 
 async function finishingStub(t, outDir, { capture = fixtureCapture, answer = null } = {}) {
   const stamps = [];
+  const swept = capture && capture.bro && typeof capture.bro.type === 'string' ? capture.bro.type : null;
+  const probe = swept && swept !== 'Rambro' ? { classes: [swept, 'BroBase', 'TestVanDammeAnim'] } : {};
   const stub = await toolStub(t, (request, socket) => {
     stamps.push({ method: request.method, at: Date.now() });
     if (answer && answer(request, socket) === true) return true;
@@ -3483,7 +3487,7 @@ async function finishingStub(t, outDir, { capture = fixtureCapture, answer = nul
       writeNow(path.join(outDir, 'done'), '');
     }
     return false;
-  });
+  }, { probe });
   const scriptArgs = () => {
     const sent = stub.seen.filter((request) => request.method === 'execute_script');
     assert.ok(sent.length > 0, 'no execute_script reached the game');
@@ -3509,13 +3513,16 @@ test('capture_animations sweeps the bundled base list alone when states is absen
   const outDir = path.join(await tempDir(t), 'out');
   await finishingStub(t, outDir);
 
-  const bundled = partitionExcluded(await loadStates([DEFAULT_STATES_PATH])).states.map((state) => state.name);
+  const bundled = partitionExcluded(mergeStates(await loadStateLayers([DEFAULT_STATES_PATH]))).states.map((state) => state.name);
   assert.ok(bundled.length > 0);
 
   for (const states of [undefined, 'base-states.json', ['base-states.json'], 'base-states']) {
     const payload = await sweepPayload({ out: outDir, ...(states === undefined ? {} : { states }), timeout: 5 });
     assert.equal(payload.status, 'done', JSON.stringify(states));
     assert.deepEqual(await copiedStateNames(outDir), bundled, `states ${JSON.stringify(states)} is the base list`);
+    assert.equal(payload.broClass, 'Rambro', 'the reply names the class the probe read');
+    assert.deepEqual(payload.classLayers, [], 'no class layer is bundled for it');
+    assert.deepEqual(payload.offsets, { gunSpriteHangingFrame: 6 }, 'and the offsets the bundled states read off it');
   }
 });
 
@@ -3530,7 +3537,7 @@ test('capture_animations layers an absolute custom list over the bundled base, l
 
   await sweepPayload({ out: outDir, states: ['base-states.json', layerPath], timeout: 5 });
 
-  const base = partitionExcluded(await loadStates([DEFAULT_STATES_PATH])).states.map((state) => state.name);
+  const base = partitionExcluded(mergeStates(await loadStateLayers([DEFAULT_STATES_PATH]))).states.map((state) => state.name);
   const copied = JSON.parse(await fs.readFile(path.join(outDir, STATES_COPY_NAME), 'utf-8')).states;
   assert.deepEqual(copied.map((state) => state.name), [...base, 'custom_only'], 'base order kept, a new state appended');
   assert.deepEqual(copied.find((state) => state.name === 'running').expect, restated.expect, 'the later layer replaces the base entry');
@@ -4673,6 +4680,7 @@ test('the sweep parameters travel with the state list into capture.json, and the
   const copied = JSON.parse(await fs.readFile(path.join(outDir, STATES_COPY_NAME), 'utf-8'));
   assert.deepEqual(copied.params, {
     allowSideEffects: true, includeLethal: false, only: null, states: [statesPath], level: '1:0', bro: null, box: 20, backdrop: null,
+    class: 'Rambro', classLayers: [], offsets: {},
   });
   assert.match(payload.report, /- Side effects: allowed/);
 
@@ -4788,21 +4796,26 @@ test('a frame on an empty body cell is counted even when the gun drew something'
 });
 
 test('the base list draws the gun the way the game does, recoil included, and gives the ladder and zipline states what they need', async () => {
-  const states = await loadStates([DEFAULT_STATES_PATH]);
+  const states = mergeStates(await loadStateLayers([DEFAULT_STATES_PATH]));
   const named = (name) => states.find((state) => state.name === name);
 
   const hanging = named('hanging_one_armed');
   assert.deepEqual(hanging.step.call, ['StartHanging']);
-  assert.deepEqual(hanging.expectGun, { sheet: 'gun', row: 2, col: 6 });
+  const hangingColumn = { col: 'gunSpriteHangingFrame' };
+  assert.deepEqual(hanging.expectGun, { sheet: 'gun', row: 2, col: 0, offset: hangingColumn });
+  for (const name of ['hanging_firing', 'zipline_firing', 'ladder_one_armed_hang', 'zipline_hanging']) {
+    assert.deepEqual(named(name).expectGun.offset, hangingColumn, `${name} draws past the bro's own hanging column`);
+  }
 
   for (const [name, cols] of [['idle_firing', [3, 0]], ['idle_ducking_firing', [3, 0]], ['running_firing', [3, 0]],
-    ['jumping_firing', [3, 0]], ['hanging_firing', [9, 6]], ['zipline_firing', [9, 6]]]) {
+    ['jumping_firing', [3, 0]], ['hanging_firing', [3, 0]], ['zipline_firing', [3, 0]]]) {
     const state = named(name);
     assert.ok(state, name);
     assert.equal(state.setup.fire, true, name);
-    assert.deepEqual(state.step, { field: 'gunFrame', values: [4, 3, 2, 1], before: { gunCounter: 0.04 }, call: ['RunGun'], after: { gunCounter: 0 } }, name);
+    assert.deepEqual(state.step, { field: 'gunFrame', values: [4, 3, 2, 1], before: { gunCounter: 0.06 }, call: ['RunGun'], after: { gunCounter: 0 } }, name);
     assert.deepEqual(state.expectGun.cols, cols, name);
   }
+  assert.deepEqual(named('zipline_firing').exceptClasses, ['Nebro'], 'fire on a zipline detaches Nebro before any punch');
 
   for (const name of ['idle', 'running', 'pushing', 'jumping_rising_slow']) assert.equal(named(name).setup.gunFrame, 0, name);
   for (const name of ['ladder_climb_up', 'ladder_climb_down', 'ladder_one_armed_hang', 'ladder_climb_legacy']) {

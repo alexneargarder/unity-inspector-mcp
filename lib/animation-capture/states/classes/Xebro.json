@@ -1,0 +1,243 @@
+{
+  "states": [
+    {
+      "name": "hanging_one_armed",
+      "requires": {
+        "canCeilingHang": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Hanging",
+        "chimneyFlip": false,
+        "right": false,
+        "left": false,
+        "wasHangingMoving": false,
+        "gunFrame": 0,
+        "ducking": false
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "call": [
+          "StartHanging"
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "cols": [
+          23,
+          28
+        ]
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 2,
+        "col": 0
+      },
+      "note": "Xebro.SetGunSprite has no Hanging branch, so StartHanging's SetGunSprite(0, 1) draws row 2 column 0 without gunSpriteHangingFrame."
+    },
+    {
+      "name": "hanging_firing",
+      "requires": {
+        "canCeilingHang": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Hanging",
+        "chimneyFlip": false,
+        "right": false,
+        "left": false,
+        "wasHangingMoving": false,
+        "ducking": false,
+        "fire": true,
+        "frame": 0
+      },
+      "step": {
+        "field": "gunFrame",
+        "values": [
+          4,
+          3,
+          2,
+          1
+        ],
+        "before": {
+          "gunCounter": 0.06
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "gunCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "col": 23
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          3,
+          0
+        ]
+      },
+      "note": "Xebro.SetGunSprite has no Hanging branch, so the walk is row 1 columns 3 to 0 with no offset."
+    },
+    {
+      "name": "zipline_hanging",
+      "provide": "zipline",
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 0,
+        "fire": false,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "ducking": false,
+        "slidingOnZipline": false,
+        "gunFrame": 0
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "call": [
+          "AttachToZipline"
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "cols": [
+          23,
+          28
+        ]
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "col": 9
+      },
+      "note": "Xebro.SetGunSprite's zipline branch adds a fixed 9, not gunSpriteHangingFrame, so AttachToZipline's SetGunSprite(0, 0) draws row 1 column 9."
+    },
+    {
+      "name": "zipline_firing",
+      "provide": "zipline",
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 0,
+        "fire": true,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "ducking": false,
+        "slidingOnZipline": false,
+        "frame": 0
+      },
+      "step": {
+        "field": "gunFrame",
+        "values": [
+          4,
+          3,
+          2,
+          1
+        ],
+        "before": {
+          "gunCounter": 0.06
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "gunCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "col": 23
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          12,
+          9
+        ]
+      },
+      "note": "Xebro.SetGunSprite's zipline branch adds a fixed 9, so the walk is row 1 columns 12 to 9."
+    }
+  ]
+}

@@ -75,7 +75,7 @@
           1
         ],
         "before": {
-          "gunCounter": 0.04
+          "gunCounter": 0.06
         },
         "call": [
           "RunGun"
@@ -97,7 +97,7 @@
           0
         ]
       },
-      "note": "The idle body of idle (AnimateActualIdleFrames) with the recoil walk on the gun, row 1 columns 3 to 0. Each step pins gunFrame one above the cell and gunCounter over RunGun's 0.0334 threshold, then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects."
+      "note": "The idle body of idle (AnimateActualIdleFrames) with the recoil walk on the gun, row 1 columns 3 to 0. Each step pins gunFrame one above the cell and gunCounter at 0.06, over the largest RunGun threshold any firing state's frame reaches (BroveHeart.RunGun's strict > 0.05; every hero RunGun steps through a single if, so one call steps each class once), then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects."
     },
     {
       "name": "idle_ducking",
@@ -178,7 +178,7 @@
           1
         ],
         "before": {
-          "gunCounter": 0.04
+          "gunCounter": 0.06
         },
         "call": [
           "RunGun"
@@ -200,7 +200,7 @@
           0
         ]
       },
-      "note": "The ducking body of idle_ducking (AnimateActualIdleDuckingFrames) with the recoil walk on the gun, row 1 columns 3 to 0. Each step pins gunFrame one above the cell and gunCounter over RunGun's 0.0334 threshold, then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects."
+      "note": "The ducking body of idle_ducking (AnimateActualIdleDuckingFrames) with the recoil walk on the gun, row 1 columns 3 to 0. Each step pins gunFrame one above the cell and gunCounter at 0.06, over the largest RunGun threshold any firing state's frame reaches (BroveHeart.RunGun's strict > 0.05; every hero RunGun steps through a single if, so one call steps each class once), then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects."
     },
     {
       "name": "running",
@@ -288,7 +288,7 @@
           1
         ],
         "before": {
-          "gunCounter": 0.04
+          "gunCounter": 0.06
         },
         "call": [
           "RunGun"
@@ -310,7 +310,7 @@
           0
         ]
       },
-      "note": "running's body held at frame 0 (AnimateActualNewRunningFrames) with the recoil walk on the gun, row 1 columns 3 to 0. Each step pins gunFrame one above the cell and gunCounter over RunGun's 0.0334 threshold, then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects."
+      "note": "running's body held at frame 0 (AnimateActualNewRunningFrames) with the recoil walk on the gun, row 1 columns 3 to 0. Each step pins gunFrame one above the cell and gunCounter at 0.06, over the largest RunGun threshold any firing state's frame reaches (BroveHeart.RunGun's strict > 0.05; every hero RunGun steps through a single if, so one call steps each class once), then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects."
     },
     {
       "name": "running_dashing",
@@ -714,7 +714,7 @@
           1
         ],
         "before": {
-          "gunCounter": 0.04
+          "gunCounter": 0.06
         },
         "call": [
           "RunGun"
@@ -736,7 +736,7 @@
           0
         ]
       },
-      "note": "jumping_rising_slow's body held at frame 0 (AnimateActualJumpingFrames) with the recoil walk on the gun, row 1 columns 3 to 0. Each step pins gunFrame one above the cell and gunCounter over RunGun's 0.0334 threshold, then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects."
+      "note": "jumping_rising_slow's body held at frame 0 (AnimateActualJumpingFrames) with the recoil walk on the gun, row 1 columns 3 to 0. Each step pins gunFrame one above the cell and gunCounter at 0.06, over the largest RunGun threshold any firing state's frame reaches (BroveHeart.RunGun's strict > 0.05; every hero RunGun steps through a single if, so one call steps each class once), then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects."
     },
     {
       "name": "jumping_falling_momentum",
@@ -1834,11 +1834,14 @@
           28
         ]
       },
-      "note": "AnimateHanging, the no-input arm: 23 + Mathf.Clamp(frame, 0, 5) on row 4, hangingOneArmed set there (ChangeFrame clears it before dispatch). wasHangingMoving must be false or the arm zeroes frame after the harness has set it. The arm draws no gun cell, so each step calls StartHanging after ChangeFrame, as the game does on grabbing the ceiling: with ducking false and gunFrame 0 it sets Hanging and SetGunSprite(0, 1), the hanging column gunSpriteHangingFrame (6) on row 2.",
+      "note": "AnimateHanging, the no-input arm: 23 + Mathf.Clamp(frame, 0, 5) on row 4, hangingOneArmed set there (ChangeFrame clears it before dispatch). wasHangingMoving must be false or the arm zeroes frame after the harness has set it. The arm draws no gun cell, so each step calls StartHanging after ChangeFrame, as the game does on grabbing the ceiling: with ducking false and gunFrame 0 it sets Hanging and SetGunSprite(0, 1), the hanging column on row 2: the bro's own gunSpriteHangingFrame, the offset.",
       "expectGun": {
         "sheet": "gun",
         "row": 2,
-        "col": 6
+        "col": 0,
+        "offset": {
+          "col": "gunSpriteHangingFrame"
+        }
       }
     },
     {
@@ -1874,7 +1877,7 @@
           1
         ],
         "before": {
-          "gunCounter": 0.04
+          "gunCounter": 0.06
         },
         "call": [
           "RunGun"
@@ -1892,11 +1895,14 @@
         "sheet": "gun",
         "row": 1,
         "cols": [
-          9,
-          6
-        ]
+          3,
+          0
+        ],
+        "offset": {
+          "col": "gunSpriteHangingFrame"
+        }
       },
-      "note": "hanging_one_armed's body held at frame 0 (AnimateHanging) with the recoil walk on the gun: SetGunSprite's Hanging branch adds gunSpriteHangingFrame (6), so row 1 columns 9 to 6. Each step pins gunFrame one above the cell and gunCounter over RunGun's 0.0334 threshold, then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects."
+      "note": "hanging_one_armed's body held at frame 0 (AnimateHanging) with the recoil walk on the gun: SetGunSprite's Hanging branch adds gunSpriteHangingFrame, so row 1 columns 3 to 0 past the bro's own gunSpriteHangingFrame, the offset. Each step pins gunFrame one above the cell and gunCounter at 0.06, over the largest RunGun threshold any firing state's frame reaches (BroveHeart.RunGun's strict > 0.05; every hero RunGun steps through a single if, so one call steps each class once), then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects."
     },
     {
       "name": "highfive_hold",
@@ -2212,7 +2218,9 @@
         "CherryBroling",
         "McBrover",
         "TheBrocketeer",
-        "SuicideBro"
+        "SuicideBro",
+        "IndianaBrones",
+        "BroshipTrooper"
       ],
       "setup": {
         "frozenTime": 0.0,
@@ -2256,7 +2264,7 @@
         ]
       },
       "knownMismatch": "frame 7 writes column 24 and then clears usingSpecial and re-enters ChangeFrame (AnimateSpecial's frame >= 7 branch), so the captured cell for the last step is the post-cancel pose rather than column 24",
-      "note": "AnimateIdle's usingSpecial arm -> AnimateSpecial; the useNewThrowingFrames arm is 17 + Mathf.Clamp(frame, 0, 7) at y = spritePixelHeight * 5. Frame 4 would fire the bro's real special via UseSpecial; the harness patches UseSpecial out for the sweep. Known limitation: frame 7 clears usingSpecial and re-enters ChangeFrame in that arm, so that step's captured cell is the post-cancel pose. The excepted bros override PressSpecial without calling the base and never set usingSpecial; SuicideBro.PressSpecial does nothing."
+      "note": "AnimateIdle's usingSpecial arm -> AnimateSpecial; the useNewThrowingFrames arm is 17 + Mathf.Clamp(frame, 0, 7) at y = spritePixelHeight * 5. Frame 4 would fire the bro's real special via UseSpecial; the harness patches UseSpecial out for the sweep. Known limitation: frame 7 clears usingSpecial and re-enters ChangeFrame in that arm, so that step's captured cell is the post-cancel pose. The excepted bros override PressSpecial without calling the base, so their special press never sets usingSpecial (IndianaBrones sets it only for his mid-air whip grapple, outside the special); SuicideBro.PressSpecial does nothing."
     },
     {
       "name": "special_legacy",
@@ -2269,7 +2277,9 @@
         "CherryBroling",
         "McBrover",
         "TheBrocketeer",
-        "SuicideBro"
+        "SuicideBro",
+        "IndianaBrones",
+        "BroshipTrooper"
       ],
       "setup": {
         "frozenTime": 0.0,
@@ -2309,7 +2319,7 @@
           20
         ]
       },
-      "note": "AnimateSpecial, the legacy arm: 16 + Mathf.Clamp(frame, 0, 4) on row 1. Frame 2 would fire UseSpecial; the harness patches it out for the sweep. Frame 4 clears usingSpecial in that arm but does not re-enter ChangeFrame, so every column is captured. The excepted bros override PressSpecial without calling the base and never set usingSpecial; SuicideBro.PressSpecial does nothing."
+      "note": "AnimateSpecial, the legacy arm: 16 + Mathf.Clamp(frame, 0, 4) on row 1. Frame 2 would fire UseSpecial; the harness patches it out for the sweep. Frame 4 clears usingSpecial in that arm but does not re-enter ChangeFrame, so every column is captured. The excepted bros override PressSpecial without calling the base, so their special press never sets usingSpecial (IndianaBrones sets it only for his mid-air whip grapple, outside the special); SuicideBro.PressSpecial does nothing."
     },
     {
       "name": "pocketed_special",
@@ -3431,9 +3441,12 @@
       "expectGun": {
         "sheet": "gun",
         "row": 1,
-        "col": 6
+        "col": 0,
+        "offset": {
+          "col": "gunSpriteHangingFrame"
+        }
       },
-      "note": "ChangeFrame's ClimbingLadder arm -> AnimateClimbingLadder, which needs IsNearbyLadder, a 4-unit Physics.OverlapSphere on the Ladders layer at (X + Transform.localScale.x * 6, Y + 22). provide: ladder puts a ladder collider there for the state's length. With no input the one-armed arm sets hangingOneArmed and draws 11 + frame % 3 on row 6, and the gun through SetGunSprite(0, 0), whose ClimbingLadder && hangingOneArmed branch adds gunSpriteHangingFrame (6): row 1 column 6. ladderClimbingTransitionFrames is pinned at 0 so the transition arm does not take the frame."
+      "note": "ChangeFrame's ClimbingLadder arm -> AnimateClimbingLadder, which needs IsNearbyLadder, a 4-unit Physics.OverlapSphere on the Ladders layer at (X + Transform.localScale.x * 6, Y + 22). provide: ladder puts a ladder collider there for the state's length. With no input the one-armed arm sets hangingOneArmed and draws 11 + frame % 3 on row 6, and the gun through SetGunSprite(0, 0), whose ClimbingLadder && hangingOneArmed branch adds gunSpriteHangingFrame: row 1 at the bro's own gunSpriteHangingFrame, the offset. ladderClimbingTransitionFrames is pinned at 0 so the transition arm does not take the frame."
     },
     {
       "name": "ladder_climb_legacy",
@@ -3605,13 +3618,19 @@
       "expectGun": {
         "sheet": "gun",
         "row": 1,
-        "col": 6
+        "col": 0,
+        "offset": {
+          "col": "gunSpriteHangingFrame"
+        }
       },
-      "note": "ChangeFrame's Jumping arm -> AnimateJumping, which dispatches on attachedToZipline != null to AnimateZipline. provide: zipline gives the state an inactive, horizontal ZipLine 128 units wide centered over the bro, pinned as attachedToZipline on every step; inactive, it never runs ZipLine.Start or ZipLine.Update. With no input the hanging arm draws 23 + Mathf.Clamp(frame, 0, 5) on row 4 and writes no gun cell, so each step calls AttachToZipline with the provided line, as the game does on grabbing one: SetGunSprite(gunFrame, 0) with Jumping and a zipline adds gunSpriteHangingFrame (6), row 1 column 6. It also zeroes frame after the cell is drawn, which the next step's pin undoes."
+      "note": "ChangeFrame's Jumping arm -> AnimateJumping, which dispatches on attachedToZipline != null to AnimateZipline. provide: zipline gives the state an inactive, horizontal ZipLine 128 units wide centered over the bro, pinned as attachedToZipline on every step; inactive, it never runs ZipLine.Start or ZipLine.Update. With no input the hanging arm draws 23 + Mathf.Clamp(frame, 0, 5) on row 4 and writes no gun cell, so each step calls AttachToZipline with the provided line, as the game does on grabbing one: SetGunSprite(gunFrame, 0) with Jumping and a zipline adds gunSpriteHangingFrame, row 1 at the bro's own gunSpriteHangingFrame, the offset. It also zeroes frame after the cell is drawn, which the next step's pin undoes."
     },
     {
       "name": "zipline_firing",
       "provide": "zipline",
+      "exceptClasses": [
+        "Nebro"
+      ],
       "setup": {
         "frozenTime": 0.0,
         "health": 3,
@@ -3652,7 +3671,7 @@
           1
         ],
         "before": {
-          "gunCounter": 0.04
+          "gunCounter": 0.06
         },
         "call": [
           "RunGun"
@@ -3670,11 +3689,14 @@
         "sheet": "gun",
         "row": 1,
         "cols": [
-          9,
-          6
-        ]
+          3,
+          0
+        ],
+        "offset": {
+          "col": "gunSpriteHangingFrame"
+        }
       },
-      "note": "ChangeFrame's Jumping arm -> AnimateJumping, which dispatches on attachedToZipline != null to AnimateZipline. provide: zipline gives the state an inactive, horizontal ZipLine 128 units wide centered over the bro, pinned as attachedToZipline on every step; inactive, it never runs ZipLine.Start or ZipLine.Update. Firing takes the hanging arm (!fire fails the moving test), 23 on row 4 at frame 0; ZipLine.isGuts is false and slidingOnZipline is pinned false, so no particles are spawned. Each step pins gunFrame one above the cell and gunCounter over RunGun's 0.0334 threshold, then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects. SetGunSprite's zipline branch adds 6: row 1 columns 9 to 6."
+      "note": "ChangeFrame's Jumping arm -> AnimateJumping, which dispatches on attachedToZipline != null to AnimateZipline. provide: zipline gives the state an inactive, horizontal ZipLine 128 units wide centered over the bro, pinned as attachedToZipline on every step; inactive, it never runs ZipLine.Start or ZipLine.Update. Firing takes the hanging arm (!fire fails the moving test), 23 on row 4 at frame 0; ZipLine.isGuts is false and slidingOnZipline is pinned false, so no particles are spawned. Each step pins gunFrame one above the cell and gunCounter at 0.06, over the largest RunGun threshold any firing state's frame reaches (BroveHeart.RunGun's strict > 0.05; every hero RunGun steps through a single if, so one call steps each class once), then calls RunGun after ChangeFrame, the order the game's Update runs them in; RunGun steps gunFrame down and draws SetGunSprite(gunFrame, 0). gunCounter is put back to 0 after the call, so the bro's own Update does not step the gun again before the frame is read. ChangeFrame's own gun write is gated on gunFrame <= 0, so it leaves the recoil cell alone. fire is pinned as the firing animation has it; FireWeapon is suppressed unless allowSideEffects. SetGunSprite's zipline branch adds gunSpriteHangingFrame: row 1 columns 3 to 0 past the bro's own gunSpriteHangingFrame, the offset."
     },
     {
       "name": "impaled",

@@ -1,0 +1,174 @@
+{
+  "states": [
+    {
+      "name": "melee_knife_standing",
+      "requires": {
+        "canDoIndependentMeleeAnimation": false
+      },
+      "exceptClasses": [
+        "SuicideBro"
+      ],
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": true,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "canDoIndependentMeleeAnimation": false,
+        "meleeFollowUp": false,
+        "meleeHasHit": true,
+        "highFive": false,
+        "standingMelee": true,
+        "jumpingMelee": false,
+        "dashingMelee": false,
+        "rollingFrames": 0,
+        "actionState": "Idle",
+        "ducking": false,
+        "currentMeleeType": "TeleportStab",
+        "teleporting": false
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 1,
+        "cols": [
+          21,
+          31
+        ]
+      },
+      "knownMismatch": "frame 10 writes column 31 and then CancelMelee clears doingMelee and re-enters ChangeFrame (TheBrofessional.AnimateKnifeMelee's frame >= 10 branch), so the captured cell for the last step is the post-cancel pose rather than column 31",
+      "note": "TheBrofessional.AnimateKnifeMelee replaces BroBase's: 21 + Mathf.Clamp(frame, 0, 10) on row 1 for every stab, ending at frame >= 10. His TeleportStab melee reaches it through TheBrofessional.AnimateCustomMelee whenever teleporting is false."
+    },
+    {
+      "name": "melee_knife_jumping",
+      "requires": {
+        "useNewKnifingFrames": true,
+        "canDoIndependentMeleeAnimation": false
+      },
+      "exceptClasses": [
+        "SuicideBro"
+      ],
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": true,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "canDoIndependentMeleeAnimation": false,
+        "meleeFollowUp": false,
+        "meleeHasHit": true,
+        "highFive": false,
+        "standingMelee": false,
+        "jumpingMelee": true,
+        "dashingMelee": false,
+        "rollingFrames": 0,
+        "actionState": "Jumping",
+        "ducking": false,
+        "currentMeleeType": "TeleportStab",
+        "teleporting": false
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "call": [
+          "DeactivateGun"
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 1,
+        "cols": [
+          21,
+          31
+        ]
+      },
+      "knownMismatch": "frame 10 writes column 31 and then CancelMelee clears doingMelee and re-enters ChangeFrame (TheBrofessional.AnimateKnifeMelee's frame >= 10 branch), so the captured cell for the last step is the post-cancel pose rather than column 31",
+      "note": "TheBrofessional.AnimateKnifeMelee ignores jumpingMelee: a stab in the air draws the same 21 + Mathf.Clamp(frame, 0, 10) on row 1 as one on the ground, attacking at frame 1. step.call runs DeactivateGun as in the base entry, since nothing in the stab touches the gun."
+    },
+    {
+      "name": "special_new",
+      "requires": {
+        "useNewThrowingFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": true,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "usedSpecial": false,
+        "meleeFollowUp": false
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 5,
+        "cols": [
+          25,
+          31
+        ]
+      },
+      "knownMismatch": "frame 6 writes column 31 and then clears usingSpecial and re-enters ChangeFrame (TheBrofessional.AnimateSpecial's frame >= 6 branch), so the captured cell for the last step is the post-cancel pose rather than column 31",
+      "note": "TheBrofessional.AnimateSpecial draws 25 + Mathf.Clamp(frame, 0, 6) on row 5 and ends at frame 6; usedSpecial and meleeFollowUp are pinned as TheBrofessional.PressSpecial leaves them, so frame 6 re-enters ChangeFrame rather than starting a high-five melee."
+    }
+  ]
+}

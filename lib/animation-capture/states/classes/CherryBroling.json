@@ -1,0 +1,398 @@
+{
+  "states": [
+    {
+      "name": "idle_ducking",
+      "requires": {
+        "useDuckingFrames": true,
+        "canDuck": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": true,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "gunFrame": 0
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "cols": [
+          8,
+          8
+        ]
+      },
+      "note": "CherryBroling.AnimateActualIdleDuckingFrames replaces the base (and BroBase's) one: 8 + frame % 1 on row 4, with the gun through CherryBroling.SetGunSprite at column 12 + gunFrame on gun row 1 while ducking on the ground. gunFrame is pinned at 0."
+    },
+    {
+      "name": "idle_ducking_firing",
+      "requires": {
+        "useDuckingFrames": true,
+        "canDuck": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": true,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "fire": true
+      },
+      "step": {
+        "field": "gunFrame",
+        "values": [
+          4,
+          3,
+          2,
+          1
+        ],
+        "before": {
+          "gunCounter": 0.06
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "gunCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "col": 8
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          15,
+          12
+        ]
+      },
+      "note": "CherryBroling.AnimateActualIdleDuckingFrames draws the body at row 4 column 8, and CherryBroling.SetGunSprite's ducking-on-ground branch adds 12, so the recoil walk is row 1 columns 15 to 12."
+    },
+    {
+      "name": "hanging_one_armed",
+      "requires": {
+        "canCeilingHang": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Hanging",
+        "chimneyFlip": false,
+        "right": false,
+        "left": false,
+        "wasHangingMoving": false,
+        "gunFrame": 0,
+        "ducking": false,
+        "groundHeight": -99999
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "call": [
+          "StartHanging"
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "cols": [
+          23,
+          28
+        ]
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "col": 0
+      },
+      "note": "CherryBroling.SetGunSprite turns a row above 0 into gunFrame on row 0 and has no Hanging branch, so StartHanging draws row 1 column 0. CherryBroling.ActivateGun shows the gun only off the ground, so groundHeight is pinned below any world position, as a ceiling hang has it."
+    },
+    {
+      "name": "hanging_firing",
+      "requires": {
+        "canCeilingHang": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Hanging",
+        "chimneyFlip": false,
+        "right": false,
+        "left": false,
+        "wasHangingMoving": false,
+        "ducking": false,
+        "fire": true,
+        "frame": 0
+      },
+      "step": {
+        "field": "gunFrame",
+        "values": [
+          4,
+          3,
+          2,
+          1
+        ],
+        "before": {
+          "gunCounter": 0.06
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "gunCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "col": 23
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          3,
+          0
+        ]
+      },
+      "note": "CherryBroling.SetGunSprite has no Hanging branch, so the recoil walk is row 1 columns 3 to 0 with no offset."
+    },
+    {
+      "name": "ladder_climb_legacy",
+      "requires": {
+        "useNewLadderClimbingFrames": false
+      },
+      "provide": "ladder",
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "ClimbingLadder",
+        "up": true,
+        "down": false,
+        "left": false,
+        "right": false,
+        "fire": false,
+        "gunFrame": 0,
+        "hangingOneArmed": false,
+        "ladderClimbingTransitionFrames": 0,
+        "yI": 50
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 1,
+        "cols": [
+          0,
+          3
+        ]
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "col": 0
+      },
+      "note": "CherryBroling.ActivateGun hides the gun on the ground unless yI > 0, and climbing up holds yI at speed * 0.45 or more (RunClimbingLadder), so yI is pinned positive to keep the gun play shows."
+    },
+    {
+      "name": "zipline_hanging",
+      "provide": "zipline",
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 0,
+        "fire": false,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "ducking": false,
+        "slidingOnZipline": false,
+        "gunFrame": 0
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "call": [
+          "AttachToZipline"
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "cols": [
+          23,
+          28
+        ]
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "col": 0
+      },
+      "note": "CherryBroling.SetGunSprite has no zipline branch, so AttachToZipline's SetGunSprite(0, 0) draws row 1 column 0."
+    },
+    {
+      "name": "zipline_firing",
+      "provide": "zipline",
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 0,
+        "fire": true,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "ducking": false,
+        "slidingOnZipline": false,
+        "frame": 0
+      },
+      "step": {
+        "field": "gunFrame",
+        "values": [
+          4,
+          3,
+          2,
+          1
+        ],
+        "before": {
+          "gunCounter": 0.06
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "gunCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "col": 23
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          3,
+          0
+        ]
+      },
+      "note": "CherryBroling.SetGunSprite has no zipline branch, so the recoil walk is row 1 columns 3 to 0 with no offset."
+    }
+  ]
+}

@@ -1,0 +1,421 @@
+{
+  "states": [
+    {
+      "name": "idle_firing",
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "fire": true,
+        "punchingIndex": 0
+      },
+      "step": {
+        "field": "gunFrame",
+        "values": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "before": {
+          "gunCounter": 0.06
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "gunCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 1,
+        "col": 0
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          2,
+          5
+        ]
+      },
+      "note": "Nebro.FireWeapon starts a punch at gunFrame 1 and Nebro.RunGun counts it up to 5, drawing through Nebro.SetGunFrame, not SetGunSprite: row 1 column gunFrame for an even punchingIndex (5 + gunFrame for an odd one), pinned even."
+    },
+    {
+      "name": "idle_ducking_firing",
+      "requires": {
+        "useDuckingFrames": true,
+        "canDuck": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": true,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "fire": true,
+        "punchingIndex": 0
+      },
+      "step": {
+        "field": "gunFrame",
+        "values": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "before": {
+          "gunCounter": 0.06
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "gunCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 1,
+        "col": 6
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          12,
+          15
+        ]
+      },
+      "note": "Nebro.FireWeapon starts a punch at gunFrame 1 and Nebro.RunGun counts it up to 5, drawing through Nebro.SetGunFrame, not SetGunSprite: ducking, row 1 column 10 + gunFrame for an even punchingIndex (15 + gunFrame for an odd one), pinned even."
+    },
+    {
+      "name": "running_firing",
+      "requires": {
+        "useNewFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Running",
+        "releasingHighFive": false,
+        "pushingTime": 0,
+        "rollingTime": 0,
+        "rollingFrames": 0,
+        "ledgeGrapple": false,
+        "isInQuicksand": false,
+        "fire": true,
+        "ducking": false,
+        "dashing": false,
+        "frame": 0,
+        "punchingIndex": 0
+      },
+      "step": {
+        "field": "gunFrame",
+        "values": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "before": {
+          "gunCounter": 0.06
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "gunCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 2,
+        "col": 0
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          2,
+          5
+        ]
+      },
+      "note": "Nebro.FireWeapon starts a punch at gunFrame 1 and Nebro.RunGun counts it up to 5, drawing through Nebro.SetGunFrame, not SetGunSprite: row 1 column gunFrame for an even punchingIndex (5 + gunFrame for an odd one), pinned even."
+    },
+    {
+      "name": "jumping_firing",
+      "requires": {
+        "useNewFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 0,
+        "fire": true,
+        "ducking": false,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "yI": 100,
+        "xI": 0,
+        "frame": 0,
+        "punchingIndex": 0
+      },
+      "step": {
+        "field": "gunFrame",
+        "values": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "before": {
+          "gunCounter": 0.06
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "gunCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 3,
+        "col": 6
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          2,
+          5
+        ]
+      },
+      "note": "Nebro.FireWeapon starts a punch at gunFrame 1 and Nebro.RunGun counts it up to 5, drawing through Nebro.SetGunFrame, not SetGunSprite: row 1 column gunFrame for an even punchingIndex (5 + gunFrame for an odd one), pinned even."
+    },
+    {
+      "name": "hanging_firing",
+      "requires": {
+        "canCeilingHang": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Hanging",
+        "chimneyFlip": false,
+        "right": false,
+        "left": false,
+        "wasHangingMoving": false,
+        "ducking": false,
+        "fire": true,
+        "frame": 0,
+        "punchingIndex": 0
+      },
+      "step": {
+        "field": "gunFrame",
+        "values": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "before": {
+          "gunCounter": 0.06
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "gunCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "col": 23
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          2,
+          5
+        ]
+      },
+      "note": "Nebro.FireWeapon starts a punch at gunFrame 1 and Nebro.RunGun counts it up to 5, drawing through Nebro.SetGunFrame, not SetGunSprite: it ignores Hanging, so row 1 column gunFrame for the pinned even punchingIndex, with no hanging offset."
+    },
+    {
+      "name": "zipline_hanging",
+      "provide": "zipline",
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 0,
+        "fire": false,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "ducking": false,
+        "slidingOnZipline": false,
+        "gunFrame": 0
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "call": [
+          "AttachToZipline"
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "cols": [
+          23,
+          28
+        ]
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 2,
+        "col": 11
+      },
+      "note": "Nebro.SetGunSprite's zipline branch draws a fixed row 2 column 11 whatever the frame, so AttachToZipline lands there."
+    },
+    {
+      "name": "special_new",
+      "requires": {
+        "useNewThrowingFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": true,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "stampDelay": 0
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 1,
+        "cols": [
+          16,
+          20
+        ]
+      },
+      "note": "Nebro.AnimateSpecial draws 16 + Mathf.Clamp(frame, 0, 4) on row 1 and ends at frame 4, its ActivateGun leaving that step's gun carried as in play; stampDelay is pinned so Nebro.AnimateIdle reaches the usingSpecial arm. It replaces the Blade class layer's dash, which Nebro never does."
+    }
+  ]
+}

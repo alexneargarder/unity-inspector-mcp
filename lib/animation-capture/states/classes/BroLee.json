@@ -1,0 +1,267 @@
+{
+  "states": [
+    {
+      "name": "airdash_side",
+      "requires": {
+        "canAirdash": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 1,
+        "fire": false,
+        "ducking": false,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "canAirdash": true,
+        "airDashDelay": 0,
+        "airdashDirection": "Right"
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 6,
+        "col": 0
+      },
+      "note": "BroLee.AnimateAirdash replaces the base: its Left/Right case with airDashDelay <= 0 holds column 0 on row 6 and hides the gun. BroLee dashes sideways from BroLee.PressHighFiveMelee and the base CalculateMovement dash."
+    },
+    {
+      "name": "airdash_side_delayed",
+      "requires": {
+        "canAirdash": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 1,
+        "fire": false,
+        "ducking": false,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "canAirdash": true,
+        "airDashDelay": 1,
+        "airdashDirection": "Right"
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 6,
+        "col": 18
+      },
+      "note": "BroLee.AnimateAirdash replaces the base: its Left/Right case while airDashDelay > 0 (the dash's charge-up, BroLee.Awake's defaultAirdashDelay 0.075) holds column 18 on row 6 and hides the gun."
+    },
+    {
+      "name": "airdash_up",
+      "requires": {
+        "canAirdash": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 1,
+        "fire": false,
+        "ducking": false,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "canAirdash": true,
+        "airDashDelay": 0,
+        "airdashDirection": "Up"
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 6,
+        "col": 1
+      },
+      "note": "BroLee.AnimateAirdash replaces the base: its Up case holds column 1 on row 6 and hides the gun. BroLee.PressHighFiveMelee dashes up (BroLee.AirDashUp)."
+    },
+    {
+      "name": "airdash_down",
+      "requires": {
+        "canAirdash": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 1,
+        "fire": false,
+        "ducking": false,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "canAirdash": true,
+        "airDashDelay": 0,
+        "airdashDirection": "Down",
+        "yI": -100
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 6,
+        "col": 2
+      },
+      "note": "BroLee.AnimateAirdash replaces the base: its Down case holds column 2 on row 6 and hides the gun once yI <= -50, and calls AnimateJumping before that, so yI is pinned at -100. BroLee.PressHighFiveMelee dashes down (BroLee.AirDashDown)."
+    },
+    {
+      "name": "special_new",
+      "requires": {
+        "useNewThrowingFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": true,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "attackForwards": true,
+        "attackUpwards": false,
+        "attackDownwards": false,
+        "chimneyFlip": false,
+        "attackSpriteRow": 0,
+        "xIAttackExtra": 0
+      },
+      "step": {
+        "field": "attackFrames",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 8,
+        "cols": [
+          0,
+          7
+        ]
+      },
+      "note": "BroLee.UseSpecial starts a forward attack, drawn by BroLee.AnimateAttackForwards as Mathf.Clamp(attackFrames, 0, 7) on row 8 + attackSpriteRow while usingSpecial holds, attackSpriteRow 0 picking row 8 (alternate presses take row 9); it replaces the BrocSnipes class layer's dash, which BroLee never does. xIAttackExtra is pinned to 0 so BroLee.Update does not divide by the held clock's zero timeScale."
+    }
+  ]
+}

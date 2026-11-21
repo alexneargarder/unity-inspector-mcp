@@ -9,6 +9,7 @@ import path from 'path';
 import { recordingKill, recordingProcReader } from './support/fake-proc.js';
 import { fakeRemoteFs, remoteFsHandler } from './support/remote-fs.js';
 import { reply, startStubServer } from './support/stub-server.js';
+import { answerProbe } from './support/capture-probe.js';
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'remote-capture-'));
 
@@ -155,7 +156,8 @@ async function remoteCaptureGame(t, { remote = fakeRemoteFs({ temporaryCachePath
   const seen = [];
   const game = { remote, slot, seen, script: null };
   const handler = remoteFsHandler(remote, {
-    execute_code: (request, socket) => reply(socket, request.id, { success: true, resultSet: true, result: slot.answer(request.params.code) }),
+    execute_code: (request, socket) => answerProbe(request, socket)
+      || reply(socket, request.id, { success: true, resultSet: true, result: slot.answer(request.params.code) }),
     game_state: LIVE,
     execute_script: async (request, socket) => {
       const { args } = request.params;

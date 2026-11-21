@@ -1,0 +1,63 @@
+{
+  "states": [
+    {
+      "name": "special_new",
+      "requires": {
+        "useNewThrowingFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "chimneyFlip": false,
+        "attackUpwards": false,
+        "attackDownwards": false,
+        "attackForwards": false,
+        "specialAttackDashTime": 0.5,
+        "gunFrame": 0
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1
+        ],
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "specialAttackDashTime": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 1,
+        "cols": [
+          23,
+          24
+        ]
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "col": 11
+      },
+      "note": "BrocSnipes.AnimateSpecial only calls BrocSnipes.UseSpecial, which clears usingSpecial and starts the dash: BrocSnipes.ChangeFrame draws 23 + frame % 2 on row 1 and BrocSnipes.RunGun holds gun column 11. step.after zeroes specialAttackDashTime so BrocSnipes.RunMovement neither holds Y at the dash height nor impales units."
+    }
+  ]
+}

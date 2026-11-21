@@ -1,0 +1,60 @@
+{
+  "states": [
+    {
+      "name": "special_new",
+      "requires": {
+        "useNewThrowingFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "specialAttackDashTime": 0.5,
+        "gunFrame": 0
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "specialAttackDashTime": 0
+        }
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          11,
+          18
+        ]
+      },
+      "note": "Blade.AnimateSpecial only calls Blade.UseSpecial, which clears usingSpecial and starts the sword dash: Blade.RunGun draws gun 11 + frame % 8 on row 1, while Blade.ChangeFrame alternates body columns 23 and 24, which a cols walk cannot state. step.after zeroes specialAttackDashTime so Blade.RunMovement does not hold Y at the dash height."
+    }
+  ]
+}

@@ -1,0 +1,134 @@
+{
+  "states": [
+    {
+      "name": "zipline_hanging",
+      "provide": "zipline",
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 0,
+        "fire": false,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "ducking": false,
+        "slidingOnZipline": false,
+        "gunFrame": 0
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "call": [
+          "AttachToZipline"
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "cols": [
+          23,
+          28
+        ]
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "col": 7
+      },
+      "note": "Broden.SetGunSprite adds a fixed 7, not gunSpriteHangingFrame, whenever Broden hangs, hangs one-armed or rides a zipline, so AttachToZipline's SetGunSprite(0, 0) draws row 1 column 7."
+    },
+    {
+      "name": "zipline_firing",
+      "provide": "zipline",
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 0,
+        "fire": true,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "ducking": false,
+        "slidingOnZipline": false,
+        "frame": 0
+      },
+      "step": {
+        "field": "gunFrame",
+        "values": [
+          4,
+          3,
+          2,
+          1
+        ],
+        "before": {
+          "gunCounter": 0.06
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "gunCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "col": 23
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          10,
+          7
+        ]
+      },
+      "note": "Broden.SetGunSprite adds a fixed 7 on a zipline, so the recoil walk RunGun draws down from Broden.UseFire's gunFrame 6 is row 1 columns 10 to 7."
+    }
+  ]
+}

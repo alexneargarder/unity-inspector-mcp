@@ -1,0 +1,55 @@
+{
+  "states": [
+    {
+      "name": "special_new",
+      "requires": {
+        "useNewThrowingFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": true,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "readyForBlast": false,
+        "setupBlastReadiness": false
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 8,
+        "cols": [
+          0,
+          8
+        ]
+      },
+      "note": "BronanTheBrobarian.AnimateSpecial draws Mathf.Clamp(frame, 0, 8) on row 8 and ends at frame 10, so frames 0-8 walk every cell, with readyForBlast and setupBlastReadiness pinned as BronanTheBrobarian.PressSpecial leaves them. It replaces the Blade class layer's dash, which Bronan never does."
+    }
+  ]
+}

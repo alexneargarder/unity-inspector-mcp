@@ -3715,6 +3715,9 @@ function captureReply(run, options) {
       ? { stateErrorsOmitted: run.stateErrors.length - CAPTURE_REPLY_STATE_ERRORS }
       : {}),
     swap: run.swap,
+    broClass: run.broClass,
+    classLayers: run.classLayers,
+    offsets: run.offsets,
     logTail: outcome.logTail ? formatLogTail(outcome.logTail) : null,
   };
 }

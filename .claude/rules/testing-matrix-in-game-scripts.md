@@ -10,6 +10,8 @@ paths:
 | | class | covered by |
 |---|---|---|
 | S | a character swapped mid-sweep to a different bro | not produced by any step: only a live sweep reaches it |
+| S | the class probe on a vanilla bro, a BroMaker bro and one whose prefab sets its own `gunSpriteHangingFrame` or `dancingFramesSheetPosition`; a bro whose class or a base class has a class layer | not produced by any step: live sweeps check them |
+| S | the swept bro's class differing from the class probe's, a swap landing between the probe and the script's start | not produced by any step: live sweeps check them |
 | S | a smashed `ClonePod` in `levelChanges`; a companion turned with the bro and put back | not produced by any step: only a live sweep reaches it |
 | S | a paused game, a cutscene, a piloting bro, one still on the level-start transport, another sweep or claim holding the game (refused by the tool's `execute_code` claim first), a slot holding another bro than `bro`: `Main()` refuses | not produced by any step: only a live sweep reaches it |
 | S | the clock set by the game mid-sweep; a level load or restart mid-sweep | not produced by any step: only a live sweep reaches it |

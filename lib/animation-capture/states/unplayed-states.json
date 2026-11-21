@@ -333,13 +333,17 @@
       },
       "expect": {
         "sheet": "main",
-        "row": 14,
+        "row": 0,
         "cols": [
-          15,
-          26
-        ]
+          0,
+          11
+        ],
+        "offset": {
+          "row": "dancingFramesSheetPosition.y",
+          "col": "dancingFramesSheetPosition.x"
+        }
       },
-      "note": "AnimateIdle's dancing arm needs health > 0 && stunTime > 0 && dancingTime > 0 (and currentGesture None) -> AnimateDancingFrames: dancingFramesSheetPosition.x + frame % dancingFrames on row dancingFramesSheetPosition.y. The base defaults are (15, 14) and 12 frames (the dancingFrames and dancingFramesSheetPosition field initializers), so a bro that overrides them will address a different block than the expect below."
+      "note": "AnimateIdle's dancing arm needs health > 0 && stunTime > 0 && dancingTime > 0 (and currentGesture None) -> AnimateDancingFrames: dancingFramesSheetPosition.x + frame % dancingFrames on row dancingFramesSheetPosition.y. The expect is relative to the bro's own dancingFramesSheetPosition, the offset; its 12 columns are the base dancingFrames, so a bro that changes dancingFrames walks a different span than the expect below."
     },
     {
       "name": "panicking",

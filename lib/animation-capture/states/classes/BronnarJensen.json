@@ -1,0 +1,105 @@
+{
+  "states": [
+    {
+      "name": "rolling",
+      "requires": {
+        "doRollOnLand": true,
+        "useNewFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "bypassNewVoicesOnThisBro": true
+      },
+      "step": {
+        "field": "rollingFrames",
+        "values": [
+          13,
+          12,
+          11,
+          10,
+          9,
+          8,
+          7,
+          6,
+          5,
+          4,
+          3,
+          2
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 2,
+        "cols": [
+          20,
+          31
+        ]
+      },
+      "note": "BroBase.PlayRollLandSound dereferences this bro's null SoundHolderVoice from AnimateRolling's rollingFrames == 7 call, throwing after that step's cell write, in play as in a sweep. bypassNewVoicesOnThisBro true skips the dereference and changes no cell."
+    },
+    {
+      "name": "special_new",
+      "requires": {
+        "useNewThrowingFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": true,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "gunFrame": 0
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          5,
+          0
+        ]
+      },
+      "note": "BronnarJensen.AnimateSpecial writes only the gun, SetGunSprite(5 - frame, 0), and ends at frame 5 without re-entering ChangeFrame, gun columns 5 and 4 being blank on his sheet as in play; gunFrame 0 keeps RunGun's countdown, which BronnarJensen.PressSpecial starts at 4, from also writing the gun."
+    }
+  ]
+}

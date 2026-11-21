@@ -1,0 +1,173 @@
+{
+  "states": [
+    {
+      "name": "melee_knife_standing",
+      "requires": {
+        "canDoIndependentMeleeAnimation": false
+      },
+      "exceptClasses": [
+        "SuicideBro"
+      ],
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": true,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "canDoIndependentMeleeAnimation": false,
+        "meleeFollowUp": false,
+        "meleeHasHit": true,
+        "highFive": false,
+        "standingMelee": true,
+        "jumpingMelee": false,
+        "dashingMelee": false,
+        "rollingFrames": 0,
+        "actionState": "Idle",
+        "ducking": false,
+        "currentMeleeType": "Knife",
+        "disarmed": true
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 1,
+        "cols": [
+          25,
+          31
+        ]
+      },
+      "knownMismatch": "frame 6 writes column 31 and then CancelMelee clears doingMelee and re-enters ChangeFrame (TestVanDammeAnim.CancelMelee, from BroBase.AnimateKnifeMelee's frame >= 6 branch), so the captured cell for the last step is the post-cancel pose rather than column 31",
+      "note": "BroveHeart.StartMelee hands the press to BroBase.StartMelee only while disarmed, where standing on an animal picks the knife, and BroveHeart.AnimateMelee's disarmed arm runs BroBase.AnimateKnifeMelee; armed, it draws the sword throw and spawns the sword at frame 4, so the setup pins disarmed true. Otherwise as the base entry."
+    },
+    {
+      "name": "melee_knife_jumping",
+      "requires": {
+        "useNewKnifingFrames": true,
+        "canDoIndependentMeleeAnimation": false
+      },
+      "exceptClasses": [
+        "SuicideBro"
+      ],
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": true,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "canDoIndependentMeleeAnimation": false,
+        "meleeFollowUp": false,
+        "meleeHasHit": true,
+        "highFive": false,
+        "standingMelee": false,
+        "jumpingMelee": true,
+        "dashingMelee": false,
+        "rollingFrames": 0,
+        "actionState": "Jumping",
+        "ducking": false,
+        "currentMeleeType": "Knife",
+        "disarmed": true
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "call": [
+          "DeactivateGun"
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 6,
+        "cols": [
+          17,
+          23
+        ]
+      },
+      "knownMismatch": "frame 6 writes column 23 and then CancelMelee clears doingMelee and re-enters ChangeFrame (TestVanDammeAnim.CancelMelee, from BroBase.AnimateKnifeMelee's frame >= 6 branch), so the captured cell for the last step is the post-cancel pose rather than column 23",
+      "note": "BroveHeart.StartMelee hands the press to BroBase.StartMelee only while disarmed, where standing on an animal picks the knife, and BroveHeart.AnimateMelee's disarmed arm runs BroBase.AnimateKnifeMelee; armed, it draws the sword throw and spawns the sword at frame 4, so the setup pins disarmed true. Otherwise as the base entry."
+    },
+    {
+      "name": "melee_punch",
+      "requires": {
+        "meleeType": [
+          "Punch",
+          "JetpackPunch"
+        ],
+        "canDoIndependentMeleeAnimation": false
+      },
+      "alwaysClasses": [
+        "Xebro"
+      ],
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": true,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "canDoIndependentMeleeAnimation": false,
+        "meleeFollowUp": false,
+        "meleeHasHit": true,
+        "highFive": false,
+        "standingMelee": false,
+        "jumpingMelee": false,
+        "dashingMelee": false,
+        "rollingFrames": 0,
+        "actionState": "Idle",
+        "ducking": false,
+        "currentMeleeType": "Punch",
+        "disarmed": true
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 9,
+        "cols": [
+          25,
+          31
+        ]
+      },
+      "note": "BroveHeart.StartMelee and BroveHeart.AnimateMelee throw the sword while he holds it, writing no body cell on the ground; BroBase.AnimatePunch runs only through BroveHeart.AnimateMelee's disarmed arm, so the setup pins disarmed true. Otherwise as the base entry."
+    }
+  ]
+}

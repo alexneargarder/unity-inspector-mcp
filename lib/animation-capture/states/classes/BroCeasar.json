@@ -1,0 +1,495 @@
+{
+  "states": [
+    {
+      "name": "idle_firing",
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "fire": true,
+        "fireDelay": 0,
+        "gunFrame": 3
+      },
+      "step": {
+        "field": "windFrame",
+        "values": [
+          3,
+          4,
+          5,
+          6
+        ],
+        "before": {
+          "windCounter": 0.04
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "windCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 1,
+        "col": 0
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          3,
+          6
+        ]
+      },
+      "note": "With fire held and the wind-up over (fireDelay 0), BroCeasar.RunGun ignores gunFrame and steps windFrame on windCounter, drawing SetGunSprite(3 + windFrame % 4, 0); FireWeapon only sets gunFrame 3, pinned as play has it."
+    },
+    {
+      "name": "idle_ducking_firing",
+      "requires": {
+        "useDuckingFrames": true,
+        "canDuck": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": true,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "fire": true,
+        "fireDelay": 0,
+        "gunFrame": 3
+      },
+      "step": {
+        "field": "windFrame",
+        "values": [
+          3,
+          4,
+          5,
+          6
+        ],
+        "before": {
+          "windCounter": 0.04
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "windCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 1,
+        "col": 6
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          3,
+          6
+        ]
+      },
+      "note": "With fire held and the wind-up over (fireDelay 0), BroCeasar.RunGun ignores gunFrame and steps windFrame on windCounter, drawing SetGunSprite(3 + windFrame % 4, 0); FireWeapon only sets gunFrame 3, pinned as play has it."
+    },
+    {
+      "name": "running_firing",
+      "requires": {
+        "useNewFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Running",
+        "releasingHighFive": false,
+        "pushingTime": 0,
+        "rollingTime": 0,
+        "rollingFrames": 0,
+        "ledgeGrapple": false,
+        "isInQuicksand": false,
+        "fire": true,
+        "ducking": false,
+        "dashing": false,
+        "frame": 0,
+        "fireDelay": 0,
+        "gunFrame": 3
+      },
+      "step": {
+        "field": "windFrame",
+        "values": [
+          3,
+          4,
+          5,
+          6
+        ],
+        "before": {
+          "windCounter": 0.04
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "windCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 2,
+        "col": 0
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          3,
+          6
+        ]
+      },
+      "note": "With fire held and the wind-up over (fireDelay 0), BroCeasar.RunGun ignores gunFrame and steps windFrame on windCounter, drawing SetGunSprite(3 + windFrame % 4, 0); FireWeapon only sets gunFrame 3, pinned as play has it."
+    },
+    {
+      "name": "jumping_firing",
+      "requires": {
+        "useNewFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 0,
+        "fire": true,
+        "ducking": false,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "yI": 100,
+        "xI": 0,
+        "frame": 0,
+        "fireDelay": 0,
+        "gunFrame": 3
+      },
+      "step": {
+        "field": "windFrame",
+        "values": [
+          3,
+          4,
+          5,
+          6
+        ],
+        "before": {
+          "windCounter": 0.04
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "windCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 3,
+        "col": 6
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          3,
+          6
+        ]
+      },
+      "note": "With fire held and the wind-up over (fireDelay 0), BroCeasar.RunGun ignores gunFrame and steps windFrame on windCounter, drawing SetGunSprite(3 + windFrame % 4, 0); FireWeapon only sets gunFrame 3, pinned as play has it."
+    },
+    {
+      "name": "rolling",
+      "requires": {
+        "doRollOnLand": true,
+        "useNewFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "bypassNewVoicesOnThisBro": true
+      },
+      "step": {
+        "field": "rollingFrames",
+        "values": [
+          13,
+          12,
+          11,
+          10,
+          9,
+          8,
+          7,
+          6,
+          5,
+          4,
+          3,
+          2
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 2,
+        "cols": [
+          20,
+          31
+        ]
+      },
+      "note": "BroBase.PlayRollLandSound dereferences this bro's null SoundHolderVoice from AnimateRolling's rollingFrames == 7 call, throwing after that step's cell write, in play as in a sweep. bypassNewVoicesOnThisBro true skips the dereference and changes no cell."
+    },
+    {
+      "name": "zipline_hanging",
+      "provide": "zipline",
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 0,
+        "fire": false,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "ducking": false,
+        "slidingOnZipline": false,
+        "gunFrame": 0
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "call": [
+          "AttachToZipline"
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "cols": [
+          23,
+          28
+        ]
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "col": 11
+      },
+      "note": "BroCeasar.SetGunSprite's zipline branch adds a fixed 11, not gunSpriteHangingFrame, so AttachToZipline's SetGunSprite(0, 0) draws row 1 column 11."
+    },
+    {
+      "name": "zipline_firing",
+      "provide": "zipline",
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Jumping",
+        "ledgeGrapple": false,
+        "chimneyFlip": false,
+        "wallClimbing": false,
+        "wallDrag": false,
+        "isInQuicksand": false,
+        "left": false,
+        "right": false,
+        "rollingTime": 0,
+        "airdashTime": 0,
+        "fire": true,
+        "releasingHighFive": false,
+        "holdingHighFive": false,
+        "isAirFlexing": false,
+        "isElbowSlamming": false,
+        "gettingUpFromElbowSlam": false,
+        "frontSomersaulting": false,
+        "ducking": false,
+        "slidingOnZipline": false,
+        "frame": 0,
+        "fireDelay": 0,
+        "gunFrame": 3
+      },
+      "step": {
+        "field": "windFrame",
+        "values": [
+          3,
+          4,
+          5,
+          6
+        ],
+        "before": {
+          "windCounter": 0.04
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "windCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 4,
+        "col": 23
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          14,
+          17
+        ]
+      },
+      "note": "With fire held and the wind-up over (fireDelay 0), BroCeasar.RunGun ignores gunFrame and steps windFrame on windCounter, drawing SetGunSprite(3 + windFrame % 4, 0), which BroCeasar.SetGunSprite's zipline branch moves by a fixed 11; FireWeapon only sets gunFrame 3, pinned as play has it."
+    },
+    {
+      "name": "special_new",
+      "requires": {
+        "useNewThrowingFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": true,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "readyForBlast": false,
+        "setupBlastReadiness": false
+      },
+      "step": {
+        "field": "frame",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 8,
+        "cols": [
+          0,
+          8
+        ]
+      },
+      "note": "BroCeasar.AnimateSpecial draws Mathf.Clamp(frame, 0, 8) on row 8 and ends at frame 10, so frames 0-8 walk every cell, with readyForBlast and setupBlastReadiness pinned as BroCeasar.PressSpecial leaves them."
+    }
+  ]
+}

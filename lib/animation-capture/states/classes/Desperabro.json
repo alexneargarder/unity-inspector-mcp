@@ -1,0 +1,114 @@
+{
+  "states": [
+    {
+      "name": "idle_firing",
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false,
+        "fire": true,
+        "idleFramesBeforePlayingGuitar": 0
+      },
+      "step": {
+        "field": "gunFrame",
+        "values": [
+          4,
+          3,
+          2,
+          1
+        ],
+        "before": {
+          "gunCounter": 0.06
+        },
+        "call": [
+          "RunGun"
+        ],
+        "after": {
+          "gunCounter": 0
+        }
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 1,
+        "col": 0
+      },
+      "expectGun": {
+        "sheet": "gun",
+        "row": 1,
+        "cols": [
+          3,
+          0
+        ]
+      },
+      "note": "Desperabro.AnimateActualIdleFrames swaps the gun for the guitar once idleFramesBeforePlayingGuitar passes 5 and 1.6 s have gone since the last fire press; firing presses fire every frame, so the counter is pinned at 0 to keep the gun out. The recoil walk is the base's, row 1 columns 3 to 0."
+    },
+    {
+      "name": "rolling",
+      "requires": {
+        "doRollOnLand": true,
+        "useNewFrames": true
+      },
+      "setup": {
+        "frozenTime": 0,
+        "health": 3,
+        "throwingHeldObject": false,
+        "doingMelee": false,
+        "usingSpecial": false,
+        "usingPockettedSpecial": false,
+        "usingSpecial2": false,
+        "usingSpecial3": false,
+        "usingSpecial4": false,
+        "actionState": "Idle",
+        "ducking": false,
+        "holdingHighFive": false,
+        "releasingHighFive": false,
+        "rollingFrames": 0,
+        "currentGesture": "None",
+        "stunTime": 0,
+        "isAirFlexing": false,
+        "gettingUpFromElbowSlam": false
+      },
+      "step": {
+        "field": "rollingFrames",
+        "values": [
+          13,
+          12,
+          11,
+          10,
+          9,
+          8,
+          7,
+          6,
+          5,
+          4,
+          3,
+          2
+        ]
+      },
+      "expect": {
+        "sheet": "main",
+        "row": 11,
+        "cols": [
+          1,
+          12
+        ]
+      },
+      "note": "Desperabro.AnimateRolling replaces the base: 13 - rollingFrames on row 11, so the stepped values 13..2 (12..1 at dispatch) address columns 1..12, with the gun hidden."
+    }
+  ]
+}

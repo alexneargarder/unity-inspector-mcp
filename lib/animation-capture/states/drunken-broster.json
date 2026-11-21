@@ -500,9 +500,12 @@
       "expectGun": {
         "sheet": "gun",
         "row": 1,
-        "col": 6
+        "col": 0,
+        "offset": {
+          "col": "gunSpriteHangingFrame"
+        }
       },
-      "note": "Restates the base hanging_firing: DrunkenBroster.RunGun steps gunFrame but draws DrunkenBroster.SetGunSprite(0, 0) on every tick, so his gun holds row 1 column 6 through the recoil instead of walking it. DrunkenBroster.SetGunSprite adds gunSpriteHangingFrame (6) in this pose (DrunkenBroster.SetGunSprite's Hanging, ladder and zipline arms)."
+      "note": "Restates the base hanging_firing: DrunkenBroster.RunGun steps gunFrame but draws DrunkenBroster.SetGunSprite(0, 0) on every tick, so his gun holds row 1 at its hanging column through the recoil instead of walking it. DrunkenBroster.SetGunSprite adds gunSpriteHangingFrame in this pose (DrunkenBroster.SetGunSprite's Hanging, ladder and zipline arms), so the held column is the bro's own gunSpriteHangingFrame, the offset."
     },
     {
       "name": "zipline_firing",
@@ -568,9 +571,12 @@
       "expectGun": {
         "sheet": "gun",
         "row": 1,
-        "col": 6
+        "col": 0,
+        "offset": {
+          "col": "gunSpriteHangingFrame"
+        }
       },
-      "note": "Restates the base zipline_firing: DrunkenBroster.RunGun steps gunFrame but draws DrunkenBroster.SetGunSprite(0, 0) on every tick, so his gun holds row 1 column 6 through the recoil instead of walking it. DrunkenBroster.SetGunSprite adds gunSpriteHangingFrame (6) in this pose (DrunkenBroster.SetGunSprite's Hanging, ladder and zipline arms)."
+      "note": "Restates the base zipline_firing: DrunkenBroster.RunGun steps gunFrame but draws DrunkenBroster.SetGunSprite(0, 0) on every tick, so his gun holds row 1 at its hanging column through the recoil instead of walking it. DrunkenBroster.SetGunSprite adds gunSpriteHangingFrame in this pose (DrunkenBroster.SetGunSprite's Hanging, ladder and zipline arms), so the held column is the bro's own gunSpriteHangingFrame, the offset."
     }
   ]
 }

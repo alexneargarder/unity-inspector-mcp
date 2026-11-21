@@ -14,6 +14,7 @@ import { fakeProcReader, recordingKill, recordingProcReader } from './support/fa
 import { alive, startWrapper } from './support/wrapper-harness.js';
 import { reply, startStubServer } from './support/stub-server.js';
 import { fakeRemoteFs, remoteFsHandler } from './support/remote-fs.js';
+import { answerProbe } from './support/capture-probe.js';
 
 const isLinux = process.platform === 'linux';
 const SESSION = 'placed-session-5c2e';
@@ -1489,7 +1490,7 @@ test('capture_animations on a game on another machine takes no gameOut, sweeps i
   let removedAt = null;
   const { stub } = await placedGame(t, remoteFsHandler(remote, {
     // The claim, the lease and the release: the slot is free, and each hold is this run's
-    execute_code: (request, socket) => reply(socket, request.id, {
+    execute_code: (request, socket) => answerProbe(request, socket) || reply(socket, request.id, {
       success: true, resultSet: true, result: request.params.code.includes('if (held == null)') ? null : true,
     }),
     game_state: LIVE_LEVEL,
