@@ -76,6 +76,7 @@ All of these are optional and go in the `env` block. `~/.local/state` below mean
 | `UNITY_INSPECTOR_PORT` | `9999` | TCP port the mod listens on. |
 | `BROFORCE_LAUNCH_CMD` | [the Steam launch](#launching-your-game-through-steam) | Command line `launch_game` runs to start your own game ([docs/launcher-contract.md](docs/launcher-contract.md#your-own-games-launch-command)). |
 | `BROFORCE_PROFILE` | `Default` | The r2modman profile the Steam launch loads mods from: a name, or the profile folder's absolute path. |
+| `BROFORCE_PROFILE_FLATPAK` | unset | `true` if that profile is the Flatpak r2modman's, wherever its data folder is, or `false` if it's the regular r2modman's. Linux only. |
 | `BROFORCE_LAUNCH_TYPE` | `auto` | `native` or `proton`: how the Steam launch runs the game on Linux. |
 | `BROFORCE_STOP_CMD` | unset | Command line `stop_game` runs to stop your own game. Unset, the server signals the game's process. |
 | `BROFORCE_INSTANCE_CMD` | unset | The launcher for [separate game instances](#separate-game-instances). |

@@ -187,7 +187,7 @@ test('the log search reaches the Flatpak r2modman\'s profiles, and an absolute X
     return file;
   };
   const fromXdg = await write(xdg, 'Test-Xdg-a41f', 'xdg profile\n', new Date('2023-01-01T00:00:00Z'));
-  const flatpak = await write(path.join(fakeHome, '.var/app/com.github.ebkr.r2modman/config'), 'Test-Flatpak-a41f', 'flatpak profile\n', new Date('2024-01-01T00:00:00Z'));
+  const flatpak = await write(path.join(fakeHome, '.var/app/io.github.ebkr.r2modman/config'), 'Test-Flatpak-a41f', 'flatpak profile\n', new Date('2024-01-01T00:00:00Z'));
   const dotConfig = await write(path.join(fakeHome, '.config'), 'Test-Dotconfig-a41f', 'dot config profile\n', new Date('2025-01-01T00:00:00Z'));
 
   const saved = Object.fromEntries(['HOME', 'XDG_CONFIG_HOME', 'APPDATA', 'USERPROFILE', 'UNITY_INSPECTOR_LOG'].map((key) => [key, process.env[key]]));
@@ -213,6 +213,27 @@ test('the log search reaches the Flatpak r2modman\'s profiles, and an absolute X
     resetPlatformDetection();
     await fs.rm(fakeHome, { recursive: true, force: true });
   }
+});
+
+test('the log search takes the UMM log of the profile an absolute BROFORCE_PROFILE names outside r2modman\'s folders', fakeHomeWorks, async () => {
+  await withFakeHome(async ({ profileLog }) => {
+    const older = await profileLog('Test-Default-a41f', 'default folder profile\n', new Date('2023-01-01T00:00:00Z'));
+    const moved = path.join(process.env.HOME, 'moved-a41f/Broforce/profiles/Mine');
+    const movedLog = path.join(moved, 'UMM/Core/Log.txt');
+    await fs.mkdir(path.dirname(movedLog), { recursive: true });
+    await fs.writeFile(movedLog, 'moved profile\n');
+    await fs.utimes(movedLog, new Date('2024-01-01T00:00:00Z'), new Date('2024-01-01T00:00:00Z'));
+
+    assert.equal(await findLogPath(async () => null, noGameStart), older);
+    try {
+      process.env.BROFORCE_PROFILE = 'Test-Default-a41f';
+      assert.equal(await findLogPath(async () => null, noGameStart), older, 'a name is already under the globbed folders');
+      process.env.BROFORCE_PROFILE = ` ${moved} `;
+      assert.equal(await findLogPath(async () => null, noGameStart), movedLog);
+    } finally {
+      delete process.env.BROFORCE_PROFILE;
+    }
+  });
 });
 
 test('the log search globs r2modman profiles and prefers the newest', fakeHomeWorks, async () => {
@@ -840,6 +861,36 @@ test('the player log paths wait for the Proton detection, so the first read afte
     } finally {
       unityClient.detectPlatform = original;
       await fs.rm(prefix, { recursive: true, force: true });
+    }
+  });
+});
+
+test('the game folder\'s logs are found in the Windows build\'s Broforce_beta_Data as in the Linux build\'s Broforce_Data', fakeHomeWorks, async () => {
+  const { unityClient } = await import('../index.js');
+  await withFakeHome(async () => {
+    for (const folder of ['Broforce_Data', 'Broforce_beta_Data']) {
+      const gamePath = await fs.mkdtemp(path.join(os.tmpdir(), 'game-folder-'));
+      const ummLog = path.join(gamePath, folder, 'Managed/UnityModManager/Log.txt');
+      const outputLog = path.join(gamePath, folder, 'output_log.txt');
+      const original = unityClient.detectPlatform;
+      unityClient.detectPlatform = async function detectGame() {
+        this.platform = 'linux';
+        this.gamePath = gamePath;
+        this.protonPrefix = null;
+      };
+      try {
+        await fs.mkdir(path.dirname(ummLog), { recursive: true });
+        await fs.writeFile(ummLog, 'umm installed into the game\n');
+        assert.equal(await findLogPath(async () => null, noGameStart), ummLog, folder);
+
+        await fs.writeFile(outputLog, 'unity 2017 output log\n');
+        const later = new Date(Date.now() + 5000);
+        await fs.utimes(outputLog, later, later);
+        assert.equal(await findLogPath(async () => null, noGameStart), outputLog, folder);
+      } finally {
+        unityClient.detectPlatform = original;
+        await fs.rm(gamePath, { recursive: true, force: true });
+      }
     }
   });
 });

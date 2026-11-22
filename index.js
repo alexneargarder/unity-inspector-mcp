@@ -17,7 +17,7 @@ import { fileURLToPath } from 'url';
 import { COMMAND_CANCELED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, canceledError, defaultPort, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
 import { captureCommandHelp, configuredGameHost, isLoopbackHost, parseStatStartTicks, remoteEndpoint, activeUmmLog, composeExtraLaunchArgs, forgetCommandHelp, gameBuild, gameDataLocations, setUnplaceableInstancesCheck, gameStartTime, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, isGameRunning, isWsl, killGame, listInstances, ownedGameProcesses, parseRemoteAddress, probeInstanceMode, readEndpointRecord, readValidatedPidfile, removeInstance, resolveLaunchCommand, runCommandCapture, spawnDetached, userGameOutOfReach } from './lib/game-process.js';
 import { INSTANCE_ID_ENV, NO_INSTANCE_REASONS, instanceConfig, launcherConfig, ownInstanceMode, steamConfig, withRoot } from './lib/instance.js';
-import { LAUNCH_REFUSED, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, withdrawWrapperArgs } from './lib/steam-launch.js';
+import { LAUNCH_REFUSED, PROFILE_ENV, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, withdrawWrapperArgs } from './lib/steam-launch.js';
 import { tokenizeCommand } from './lib/command-line.js';
 import { backdropColor, screenshotReply } from './lib/backdrop.js';
 import { CAPTURE_FILE, CAPTURE_STATES_DIR, DEFAULT_SETTLE_MS, DEFAULT_STATES_PATH, DEFAULT_SWAP_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, REPORT_FILE, STATES_COPY_NAME, claimLeaseMs, fetchLeaseMs, formatLogTail, isAbsoluteGamePath, outDirProblem, parseLevel, releaseClaim, runCapture, teardownGame } from './lib/animation-capture.js';
@@ -315,8 +315,10 @@ export function configureLaunchTiming(overrides = {}) {
 }
 
 const UMM_LOG_IN_PROFILE = 'UMM/Core/Log.txt';
+// Broforce_beta_Data is the Windows build's, which Windows and Proton run
+const GAME_DATA_FOLDERS = ['Broforce_Data', 'Broforce_beta_Data'];
 // UMM writes its log beside its own assembly
-const DIRECT_INSTALL_LOGS = ['Broforce_Data/Managed/UnityModManager/Log.txt'];
+const DIRECT_INSTALL_LOGS = GAME_DATA_FOLDERS.map(folder => `${folder}/Managed/UnityModManager/Log.txt`);
 // Unity only settled on Player.log in 2018.3; this game is 2017.4 and writes output_log.txt on Windows
 const WINDOWS_PLAYER_LOGS = ['Player.log', 'output_log.txt'];
 const STALE_TOLERANCE_MS = START_TIME_TOLERANCE_MS;
@@ -349,7 +351,7 @@ async function playerLogPaths(gameData = null) {
   paths.push(path.join(home, 'Library/Logs', UNITY_PRODUCT_DIR, 'Player.log'));
 
   if (unityClient.gamePath) {
-    paths.push(path.join(unityClient.gamePath, 'Broforce_Data/output_log.txt'));
+    for (const folder of GAME_DATA_FOLDERS) paths.push(path.join(unityClient.gamePath, folder, 'output_log.txt'));
   }
 
   return [...new Set(paths)];
@@ -406,6 +408,13 @@ async function ummLogSearch() {
   const gameData = await gameDataLocations(config);
   const ummPaths = [...gameData.ummLogs];
   const displays = [...gameData.ummLogs];
+
+  const namedProfile = (process.env[PROFILE_ENV] || '').trim();
+  if (path.isAbsolute(namedProfile)) {
+    const candidate = path.join(namedProfile, UMM_LOG_IN_PROFILE);
+    ummPaths.push(candidate);
+    displays.push(candidate);
+  }
 
   for (const root of r2modmanProfileRoots()) {
     let profiles = [];

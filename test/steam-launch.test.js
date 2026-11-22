@@ -12,7 +12,7 @@ import { reply, startStubServer } from './support/stub-server.js';
 const { configureLaunchTiming, handleToolCall, setLaunchResolver, unityClient } = await import('../index.js');
 const { LINUX_GAME_COMM, composeExtraLaunchArgs, lastSpawnOptions, resolveLaunchCommand, setProcReader, wineserverHoldsPrefix } = await import('../lib/game-process.js');
 const { LAUNCH_REFUSED, parseRegQuery, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, realFlatpakDataRoot, realOnPath, realProfilesRoot, resolveSteamLaunch, withWinhttpOverride, withdrawWrapperArgs } = await import('../lib/steam-launch.js');
-const { COMMAND_CANCELED, FLATPAK_STEAM_ROOT } = await import('../lib/unity-client.js');
+const { COMMAND_CANCELED, FLATPAK_STEAM_ROOT, SNAP_STEAM_ROOT } = await import('../lib/unity-client.js');
 
 const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'steam-launch-')));
 test.after(() => fs.rm(scratch, { recursive: true, force: true }));
@@ -224,7 +224,7 @@ test('BROFORCE_LAUNCH_TYPE decides over auto, which follows .forceproton and a .
   await assert.rejects(refused, (err) => err.code === LAUNCH_REFUSED && /BROFORCE_LAUNCH_TYPE must be auto, native or proton/.test(err.message));
 });
 
-test('the Steam executable is steam on PATH, else the first root holding steam.sh, Flatpak\'s through flatpak', async () => {
+test('the Steam executable is steam on PATH, else the first root holding steam.sh, Flatpak\'s through flatpak, never the snap\'s', async () => {
   const f = await fixture();
   const plain = path.join(scratch, `roots-${++counter}/plain`);
   const second = path.join(scratch, `roots-${counter}/second`);
@@ -248,6 +248,13 @@ test('the Steam executable is steam on PATH, else the first root holding steam.s
   assert.equal(noFlatpak.command, 'xdg-open');
 
   assert.equal((await resolve({}, { lookups: withRoots([], []) })).source, 'steam-protocol');
+
+  const snapRoot = path.join(scratch, `roots-${counter}/home`, SNAP_STEAM_ROOT);
+  await write(path.join(snapRoot, 'steam.sh'));
+  assert.equal((await resolve({}, { lookups: withRoots([snapRoot], ['steam']) })).command, 'steam', 'the snap\'s steam is the one on PATH');
+  const noSnapCommand = await resolve({}, { lookups: withRoots([snapRoot, second], []) });
+  assert.equal(noSnapCommand.command, path.join(second, 'steam.sh'), 'the snap\'s steam.sh cannot run outside its confinement');
+  assert.equal((await resolve({}, { lookups: withRoots([snapRoot], ['flatpak']) })).source, 'steam-protocol');
 });
 
 test('BROFORCE_PROFILE names a profile by name or by its folder, and one with no Unity Mod Manager refuses the launch', async () => {
@@ -360,14 +367,16 @@ test('resolveSteamLaunch answers null on macOS, leaving the protocol launch', as
 
 const FLATPAK = 'steam-flatpak-r2modman';
 
-test('a profile name is looked up in r2modman\'s folder, then the Flatpak r2modman\'s, unset meaning Default, and an absent one names both', async () => {
-  assert.equal(realFlatpakDataRoot('linux'), path.join(os.homedir(), '.var/app/com.github.ebkr.r2modman/config/r2modmanPlus-local/Broforce'));
+test('a profile name is looked up in r2modman\'s folder and the Flatpak r2modman\'s, unset meaning Default, and an absent one names both', async () => {
+  assert.equal(realFlatpakDataRoot('linux'), path.join(os.homedir(), '.var/app/io.github.ebkr.r2modman/config/r2modmanPlus-local/Broforce'));
   assert.equal(realFlatpakDataRoot('win32'), null);
 
-  const both = await fixture({ profile: 'Shared', flatpakProfile: 'Shared' });
-  const first = await resolve({}, { env: { BROFORCE_PROFILE: 'Shared' }, lookups: both.lookups });
-  assert.equal(first.source, 'steam-applaunch');
-  assert.ok(first.args.includes(both.preloader));
+  const regularOnly = await fixture({ profile: 'Mine' });
+  const regular = await resolve({}, { env: { BROFORCE_PROFILE: 'Mine' }, lookups: regularOnly.lookups });
+  assert.equal(regular.source, 'steam-applaunch');
+  assert.ok(regular.args.includes(regularOnly.preloader));
+  const regularDefault = await fixture({ flatpakProfile: 'Other' });
+  assert.equal((await resolve({}, { lookups: regularDefault.lookups })).source, 'steam-applaunch');
 
   const flatpakOnly = await fixture({ profile: null, flatpakProfile: 'Mine' });
   const named = await resolve({}, { env: { BROFORCE_PROFILE: 'Mine' }, lookups: flatpakOnly.lookups });
@@ -377,8 +386,6 @@ test('a profile name is looked up in r2modman\'s folder, then the Flatpak r2modm
 
   const defaults = await fixture({ profile: null, flatpakProfile: 'Default' });
   assert.equal((await resolve({}, { lookups: defaults.lookups })).source, FLATPAK);
-  const defaultInBoth = await fixture({ flatpakProfile: 'Default' });
-  assert.equal((await resolve({}, { lookups: defaultInBoth.lookups })).source, 'steam-applaunch');
 
   await assert.rejects(
     resolve({}, { env: { BROFORCE_PROFILE: 'Absent' }, lookups: flatpakOnly.lookups }),
@@ -393,6 +400,28 @@ test('a profile name is looked up in r2modman\'s folder, then the Flatpak r2modm
   );
 });
 
+test('a profile name in both r2modman folders refuses the launch, naming both preloaders, unset meaning Default', async () => {
+  const cases = [
+    [await fixture({ flatpakProfile: 'Default' }), {}],
+    [await fixture({ profile: 'Shared', flatpakProfile: 'Shared' }), { BROFORCE_PROFILE: 'Shared' }],
+  ];
+  for (const [f, env] of cases) {
+    for (const vanilla of [false, true]) {
+      await assert.rejects(
+        resolve({ vanilla }, { env, lookups: f.lookups }),
+        (err) => err.code === LAUNCH_REFUSED && err.message.startsWith('Nothing was launched:') &&
+          err.message.includes(f.preloader) && err.message.includes(f.flatpakPreloader) &&
+          /Set BROFORCE_PROFILE to the full path of the profile/.test(err.message) &&
+          /BROFORCE_PROFILE_FLATPAK to true for the Flatpak r2modman or false for the regular one\.$/.test(err.message),
+        JSON.stringify(env),
+      );
+    }
+    assert.equal((await resolve({}, { env: { BROFORCE_PROFILE: f.profileDir }, lookups: f.lookups })).source, 'steam-applaunch');
+    assert.equal((await resolve({}, { env: { BROFORCE_PROFILE: f.flatpakProfileDir }, lookups: f.lookups })).source, FLATPAK);
+    assert.ok((await resolve({}, { env, platform: 'win32', lookups: f.lookups })).args.includes(f.preloader), 'Windows has no Flatpak r2modman');
+  }
+});
+
 test('an absolute BROFORCE_PROFILE is a Flatpak profile when it lies under the Flatpak r2modman\'s profiles folder', async () => {
   const f = await fixture({ flatpakProfile: 'Mine' });
   for (const given of [f.flatpakProfileDir, `${f.flatpakProfileDir}/`]) {
@@ -405,6 +434,86 @@ test('an absolute BROFORCE_PROFILE is a Flatpak profile when it lies under the F
   const beside = path.join(f.flatpakRoot, 'profiles-old/Mine');
   await write(path.join(beside, 'UMM/Core/UnityModManager.dll'));
   assert.equal((await resolve({}, { env: { BROFORCE_PROFILE: beside }, lookups: f.lookups })).source, 'steam-applaunch');
+});
+
+test('BROFORCE_PROFILE_FLATPAK true makes an absolute BROFORCE_PROFILE a Flatpak profile wherever it is, its data folder two levels up', async () => {
+  const f = await fixture();
+  const data = path.join(scratch, `moved-flatpak-${++counter}/Broforce`);
+  const moved = path.join(data, 'profiles/Mine');
+  const movedPreloader = path.join(moved, 'UMM/Core/UnityModManager.dll');
+  await write(movedPreloader);
+  await write(path.join(moved, '.doorstop_version'), '4.4.1\n');
+
+  assert.equal((await resolve({}, { env: { BROFORCE_PROFILE: moved }, lookups: f.lookups })).source, 'steam-applaunch');
+  for (const [given, setting] of [[moved, 'true'], [`${moved}/`, ' TRUE ']]) {
+    const launch = await resolve({}, { env: { BROFORCE_PROFILE: given, BROFORCE_PROFILE_FLATPAK: setting }, lookups: f.lookups });
+    assert.equal(launch.source, FLATPAK, setting);
+    assert.equal(launch.prepare.wrapperArgs.file, path.join(data, 'wrapper_args.txt'));
+    assert.equal(launch.prepare.wrapperArgs.text, [
+      path.join(data, 'linux_wrapper.sh'), '--doorstop-enabled', 'true', '--doorstop-target-assembly', movedPreloader, '--r2profile', 'Mine',
+    ].join('\n'));
+    assert.ok(launch.startCauses.launchOptions.includes(`"${path.join(data, 'web_start_wrapper.sh')}" before %command%`), launch.startCauses.launchOptions);
+  }
+  const windows = await resolve({}, { env: { BROFORCE_PROFILE: moved, BROFORCE_PROFILE_FLATPAK: 'true' }, platform: 'win32', lookups: f.lookups });
+  assert.equal(windows.source, 'steam-applaunch', 'Windows has no Flatpak r2modman');
+});
+
+test('BROFORCE_PROFILE_FLATPAK true looks a profile name up in the Flatpak r2modman\'s folder alone, unset meaning Default', async () => {
+  const both = await fixture({ profile: 'Shared', flatpakProfile: 'Shared' });
+  const named = await resolve({}, { env: { BROFORCE_PROFILE: 'Shared', BROFORCE_PROFILE_FLATPAK: 'true' }, lookups: both.lookups });
+  assert.equal(named.source, FLATPAK);
+  assert.ok(named.prepare.wrapperArgs.text.includes(both.flatpakPreloader));
+  const defaults = await fixture({ flatpakProfile: 'Default' });
+  assert.equal((await resolve({}, { env: { BROFORCE_PROFILE_FLATPAK: 'true' }, lookups: defaults.lookups })).source, FLATPAK);
+
+  const regularOnly = await fixture({ profile: 'Mine' });
+  await assert.rejects(
+    resolve({}, { env: { BROFORCE_PROFILE: 'Mine', BROFORCE_PROFILE_FLATPAK: 'true' }, lookups: regularOnly.lookups }),
+    (err) => err.code === LAUNCH_REFUSED && err.message.includes(path.join(regularOnly.flatpakRoot, 'profiles/Mine/UMM/Core/UnityModManager.dll')) &&
+      !err.message.includes(regularOnly.preloader),
+  );
+  const regularDefault = await fixture();
+  const unset = await resolve({}, { env: { BROFORCE_PROFILE_FLATPAK: 'true' }, lookups: regularDefault.lookups });
+  assert.equal(unset.source, 'steam-applaunch');
+  assert.ok(!unset.args.includes(regularDefault.preloader), 'the regular Default is never consulted');
+  assert.equal(unset.prepare, null);
+});
+
+test('BROFORCE_PROFILE_FLATPAK false looks a name up in the regular r2modman\'s folder alone, and never makes an absolute path a Flatpak profile', async () => {
+  const both = await fixture({ profile: 'Shared', flatpakProfile: 'Shared' });
+  const named = await resolve({}, { env: { BROFORCE_PROFILE: 'Shared', BROFORCE_PROFILE_FLATPAK: 'false' }, lookups: both.lookups });
+  assert.equal(named.source, 'steam-applaunch');
+  assert.ok(named.args.includes(both.preloader));
+  const defaults = await fixture({ flatpakProfile: 'Default' });
+  assert.ok((await resolve({}, { env: { BROFORCE_PROFILE_FLATPAK: 'False' }, lookups: defaults.lookups })).args.includes(defaults.preloader));
+
+  const underFlatpak = await resolve({}, { env: { BROFORCE_PROFILE: both.flatpakProfileDir, BROFORCE_PROFILE_FLATPAK: 'false' }, lookups: both.lookups });
+  assert.equal(underFlatpak.source, 'steam-applaunch');
+  assert.ok(underFlatpak.args.includes(both.flatpakPreloader));
+
+  const flatpakOnly = await fixture({ profile: null, flatpakProfile: 'Mine' });
+  await assert.rejects(
+    resolve({}, { env: { BROFORCE_PROFILE: 'Mine', BROFORCE_PROFILE_FLATPAK: 'false' }, lookups: flatpakOnly.lookups }),
+    (err) => err.code === LAUNCH_REFUSED && err.message.includes(path.join(flatpakOnly.profiles, 'Mine/UMM/Core/UnityModManager.dll')) &&
+      !err.message.includes(flatpakOnly.flatpakRoot),
+  );
+});
+
+test('BROFORCE_PROFILE_FLATPAK other than true or false refuses a Linux launch, and empty is unset', async () => {
+  const f = await fixture({ flatpakProfile: 'Default' });
+  for (const setting of ['yes', '1', 'flatpak']) {
+    for (const vanilla of [false, true]) {
+      await assert.rejects(
+        resolve({ vanilla }, { env: { BROFORCE_PROFILE_FLATPAK: setting }, lookups: f.lookups }),
+        (err) => err.code === LAUNCH_REFUSED &&
+          err.message === `Nothing was launched: BROFORCE_PROFILE_FLATPAK must be true or false, not "${setting}".`,
+      );
+    }
+  }
+  for (const setting of ['', '  ']) {
+    await assert.rejects(resolve({}, { env: { BROFORCE_PROFILE_FLATPAK: setting }, lookups: f.lookups }), /in both the regular and the Flatpak r2modman/);
+  }
+  assert.ok((await resolve({}, { env: { BROFORCE_PROFILE_FLATPAK: 'yes' }, platform: 'win32', lookups: f.lookups })).args.includes(f.preloader), 'read on Linux only');
 });
 
 test('a modded Flatpak launch writes r2modman\'s lines to wrapper_args.txt: linux_wrapper.sh or -- first, then Doorstop and launchArgs, spaces kept', async () => {
@@ -911,6 +1020,23 @@ test('a refused launch names its own settings, once, and stops nothing', { timeo
   assert.match(textOf(response), /BROFORCE_PROFILE/);
   assert.doesNotMatch(textOf(response), /BROFORCE_LAUNCH_CMD should hold/);
   assert.equal(existsSync(marker), false);
+});
+
+test('a profile in both r2modman folders launches nothing through launch_game', { timeout: 30000, skip: !isLinux }, async (t) => {
+  for (const env of [{}, { BROFORCE_PROFILE: 'Default' }]) {
+    const marker = path.join(scratch, `both-${++counter}`);
+    const f = await stubSteam(t, `: > '${marker}'`, { flatpakProfile: 'Default' });
+    noGame();
+    const lookups = { ...f.lookups, onPath: async () => false, steamRoots: () => [path.dirname(f.steamSh)] };
+    setLaunchResolver((requested, _env, platform, config) => resolveLaunchCommand(requested, env, 'linux', config, lookups));
+
+    const response = await launch({ launchArgs: '' });
+
+    assert.equal(response.isError, true, textOf(response));
+    assert.ok(textOf(response).includes(f.preloader) && textOf(response).includes(f.flatpakPreloader), textOf(response));
+    assert.equal(existsSync(marker), false);
+    assert.equal(existsSync(path.join(f.flatpakRoot, 'wrapper_args.txt')), false);
+  }
 });
 
 test('a preparation that fails launches nothing and is a tool error', { timeout: 30000, skip: !isLinux }, async (t) => {

@@ -238,6 +238,7 @@ test('the user\'s game is searched for in every data folder, XDG_CONFIG_HOME fir
     path.join(home, '.config/unity3d/Free Lives/Broforce'),
     path.join(home, '.var/app/com.valvesoftware.Steam/config/unity3d/Free Lives/Broforce'),
     path.join(home, '.var/app/com.valvesoftware.Steam/.config/unity3d/Free Lives/Broforce'),
+    path.join(home, 'snap/steam/common/.config/unity3d/Free Lives/Broforce'),
     path.join(home, 'AppData/LocalLow/Free Lives/Broforce'),
     path.join(home, 'Library/Application Support/Free Lives/Broforce'),
   ]);
@@ -250,6 +251,7 @@ test('the user\'s game is searched for in every data folder, XDG_CONFIG_HOME fir
     path.join(home, '.config/unity3d/Free Lives/Broforce'),
     path.join(home, '.var/app/com.valvesoftware.Steam/config/unity3d/Free Lives/Broforce'),
     path.join(home, '.var/app/com.valvesoftware.Steam/.config/unity3d/Free Lives/Broforce'),
+    path.join(home, 'snap/steam/common/.config/unity3d/Free Lives/Broforce'),
     path.join('/c/Users/someone', 'AppData/LocalLow/Free Lives/Broforce'),
     path.join(home, 'AppData/LocalLow/Free Lives/Broforce'),
     path.join(home, 'Library/Application Support/Free Lives/Broforce'),
@@ -335,6 +337,26 @@ test('a game under Flatpak Steam is found, its own libraries included, and its d
   assert.ok(searched.includes(path.join(home, '.var/app/com.valvesoftware.Steam/.config/unity3d/Free Lives/Broforce')));
 });
 
+test('a game under snap Steam is found, its own libraries included, and its data folder is searched', async () => {
+  const home = await fakeHome();
+  const snapRoot = path.join(home, 'snap/steam/common/.local/share/Steam');
+  const prefix = await installGame(snapRoot, { proton: true });
+  assert.deepEqual(await findSteamGame({ home }), { gamePath: path.join(snapRoot, 'steamapps/common/Broforce'), protonPrefix: prefix, steamapps: path.join(snapRoot, 'steamapps') });
+
+  const other = await fakeHome();
+  const otherRoot = path.join(other, 'snap/steam/common/.local/share/Steam');
+  const card = path.join(scratch, `card-${++dirCounter}`);
+  await installGame(card);
+  await writeLibraryFolders(otherRoot, [otherRoot, card]);
+  assert.deepEqual(await findSteamGame({ home: other }), { gamePath: path.join(card, 'steamapps/common/Broforce'), protonPrefix: null, steamapps: path.join(card, 'steamapps') },
+    'a native game has no prefix');
+
+  const { searched } = await steamTokenSearch(9999, { env: {}, home });
+  assert.ok(searched.includes(path.join(home, 'snap/steam/common/.config/unity3d/Free Lives/Broforce')));
+  const { linux } = await unityDataDirs({ env: {}, home });
+  assert.ok(linux.includes(path.join(home, 'snap/steam/common/.config/unity3d/Free Lives/Broforce')), 'the player-log search reads the same folders');
+});
+
 test('a screenshot from a game under Flatpak Steam is translated to where the sandbox put it, only when it is there', async () => {
   const home = await fakeHome();
   const flatpakHome = path.join(home, '.var/app/com.valvesoftware.Steam');
@@ -370,6 +392,24 @@ test('a screenshot from a game under Flatpak Steam is translated to where the sa
   await installGame(path.join(plain, '.local/share/Steam'));
   await native.detectGamePaths({ home: plain });
   assert.equal(await native.translateScreenshotPath(path.join(plain, shot)), path.join(plain, shot), 'a game outside Flatpak keeps its path');
+});
+
+test('a screenshot from a game under snap Steam keeps its path, since the snap\'s home is a folder on the host', async () => {
+  const home = await fakeHome();
+  const snapHome = path.join(home, 'snap/steam/common');
+  await installGame(path.join(snapHome, '.local/share/Steam'), { proton: true });
+
+  const client = new UnityInspectorClient({ host: '127.0.0.1', port: 1 });
+  client.platform = 'linux';
+  await client.detectGamePaths({ home });
+
+  const shot = path.join(snapHome, 'r2/profiles/Default/Mods/Unity Inspector Mod/Screenshots/x.png');
+  await fs.mkdir(path.dirname(shot), { recursive: true });
+  await fs.writeFile(shot, 'png');
+  assert.equal(await client.translateScreenshotPath(shot), shot, 'a native path');
+  assert.equal(await client.translateScreenshotPath(`Z:${shot}`), shot, 'a Proton Z: path');
+  const granted = path.join(home, 'granted/y.png');
+  assert.equal(await client.translateScreenshotPath(granted), granted, 'a path outside the snap\'s home');
 });
 
 test('no Steam install finds no game', async () => {

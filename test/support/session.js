@@ -21,6 +21,7 @@ process.env.UNITY_INSPECTOR_TEST = '1';
 process.env.UNITY_INSPECTOR_PORT = NO_LISTENER_PORT;
 delete process.env.BROFORCE_STOP_CMD;
 delete process.env.BROFORCE_PROFILE;
+delete process.env.BROFORCE_PROFILE_FLATPAK;
 delete process.env.BROFORCE_LAUNCH_TYPE;
 delete process.env.STUB_STAGE_ROOT;
 // The wrapper hands its child this path to record the owner.pid it wrote; inherited, it would have

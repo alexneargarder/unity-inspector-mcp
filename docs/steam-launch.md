@@ -12,7 +12,7 @@ If none of those are found, or on macOS, the server does a protocol launch of `s
 
 ## Finding the profile
 
-A `BROFORCE_PROFILE` name, or `Default` when it isn't set, is looked up in r2modman's profiles folder, `r2modmanPlus-local/Broforce/profiles`. On Linux that folder is under `$XDG_CONFIG_HOME` (or `~/.config`), and the Flatpak r2modman's `profiles` folder is checked after it. On Windows it's under `%APPDATA%`. If you've moved r2modman's data folder somewhere else, set `BROFORCE_PROFILE` to the profile's full path. If the profile you name doesn't have Unity Mod Manager in it, the launch is refused before anything runs and the reply lists the paths it looked at.
+A `BROFORCE_PROFILE` name, or `Default` when it isn't set, is looked up in r2modman's profiles folder, `r2modmanPlus-local/Broforce/profiles`. On Linux that folder is under `$XDG_CONFIG_HOME` (or `~/.config`), and the Flatpak r2modman's `profiles` folder is checked too. On Windows it's under `%APPDATA%`. If both have the profile with Unity Mod Manager in it, the launch is refused before anything runs: set `BROFORCE_PROFILE` to the full path of the profile in the r2modman you launch Broforce with, or set `BROFORCE_PROFILE_FLATPAK` to `true` for the Flatpak r2modman or `false` for the regular one, and only that one's folder is checked. If you've moved r2modman's data folder somewhere else, set `BROFORCE_PROFILE` to the profile's full path. If it's the Flatpak r2modman's, also set `BROFORCE_PROFILE_FLATPAK` to `true`, so the game is launched the Flatpak way below, from that folder. If the profile you name doesn't have Unity Mod Manager in it, the launch is refused before anything runs and the reply lists the paths it looked at.
 
 ## Doorstop arguments
 
@@ -54,7 +54,7 @@ If there's no `user.reg` yet, because the game has never been run under Proton, 
 
 ## Flatpak r2modman
 
-A profile from the Flatpak r2modman's folder, `~/.var/app/com.github.ebkr.r2modman/config/r2modmanPlus-local/Broforce`, doesn't use `-applaunch`. The server writes `wrapper_args.txt` in that folder, next to `web_start_wrapper.sh`, with one argument per line, in this order:
+A profile from the Flatpak r2modman's folder, `~/.var/app/io.github.ebkr.r2modman/config/r2modmanPlus-local/Broforce`, or any profile when `BROFORCE_PROFILE_FLATPAK` is `true`, doesn't use `-applaunch`. The server writes `wrapper_args.txt` in that folder (two folders up from a profile you gave by path), next to `web_start_wrapper.sh`, with one argument per line, in this order:
 
 - `<that folder>/linux_wrapper.sh` for a native game, or `--` for Proton
 - the Doorstop arguments with `--r2profile <name>`, or the vanilla one
@@ -70,8 +70,8 @@ The Proton `user.reg` step above applies here too. Arguments that are empty, con
 
 On Linux, Broforce's Launch Options in Steam (in the game's properties) should hold the line r2modman's Linux setup screen gives you, and nothing else.
 
-- With the native game and the regular r2modman, it's `WINEDLLOVERRIDES="winhttp,version=n,b" "<r2modman folder>/linux_wrapper.sh" %command%`, where `<r2modman folder>` is `~/.config/r2modmanPlus-local/Broforce`.
-- With the Flatpak r2modman, native or Proton, it's `WINEDLLOVERRIDES="winhttp,version=n,b" "<Flatpak r2modman folder>/web_start_wrapper.sh" %command%`, where the folder is `~/.var/app/com.github.ebkr.r2modman/config/r2modmanPlus-local/Broforce`.
+- With the native game and the regular r2modman, it's `WINEDLLOVERRIDES="winhttp,version=n,b" "<r2modman folder>/linux_wrapper.sh" %command%`, where `<r2modman folder>` is `~/.config/r2modmanPlus-local/Broforce`, or the `Broforce` folder in the data folder you moved it to.
+- With the Flatpak r2modman, native or Proton, it's `WINEDLLOVERRIDES="winhttp,version=n,b" "<Flatpak r2modman folder>/web_start_wrapper.sh" %command%`, where the folder is `~/.var/app/io.github.ebkr.r2modman/config/r2modmanPlus-local/Broforce`, or the `Broforce` folder in the data folder you moved it to.
 - Proton with the regular r2modman needs none, so leave Launch Options empty.
 
 The `WINEDLLOVERRIDES` part is optional. When a launch from an r2modman profile on Linux ends with no game, or with a game that isn't listening, the reply names the Launch Options that launch needs. A vanilla launch of the native game with the regular r2modman needs none, so nothing is named for it.

@@ -865,6 +865,7 @@ async function restartThroughSteam(t, { env = {} } = {}) {
     steamRoots: () => [root],
     findSteamGame: async () => ({ gamePath, protonPrefix: null, steamapps }),
     profilesRoot: () => path.dirname(profile),
+    flatpakDataRoot: () => null,
   };
   setLaunchResolver((requested, _env, _platform, config) =>
     resolveLaunchCommand(requested, env, 'linux', config, lookups));
