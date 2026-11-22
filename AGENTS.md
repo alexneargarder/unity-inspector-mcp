@@ -33,6 +33,10 @@ MCP client --stdio/MCP--> wrapper.js --stdio--> index.js --TCP:9999--> Unity Ins
 - Comment only a genuinely complex algorithm or an engine or runtime gotcha the code can't show: at most two lines, at the point of use, never wrapped to a column width. No labels, rationale, ordering or coupling notes, contracts, restatements, deletions or history; keep existing label comments.
 - No doc blocks (JSDoc or XML `///`) on files, functions, classes or fields.
 
+## Commits
+
+- A commit is one subject line with no body: an imperative verb first, naming at most its two largest changes, with no trailing period and no version number except in a `Release vX.Y.Z` commit.
+
 ## C# scripts
 
 **Tools:** `execute_script` (`compileOnly` compiles without running), `list_scripts`, `unload_script`.
@@ -65,6 +69,7 @@ Write one-off scripts to the system temp directory. A reusable utility can go in
 - No local functions (use a delegate local) and no `@$"` strings (use `$@"`).
 - Every loaded assembly is referenced, and a type outside the auto-imported namespaces needs a `using` or its full name: the game's namespaced types (`Utility.SceneLoader`, `World.Generation.MapGenV4.ProcGenGameMode`, `TFBGames.Systems.GameSystems`), every mod's (`RocketLib`, `BroMakerLib`, `Utility_Mod`, …) and `UnityModManagerNet`'s.
 - Private and internal members, nested types and another assembly's top-level `internal` types are reachable by name, as public ones are; a bare `Main` is this mod's own, so another mod's `Main` takes its full name or an alias.
+- A public type wins over another assembly's internal type of the same name: `System.Tuple` is `mcs`'s, not `0Harmony`'s, and with `using Rewired;` a bare `Consts` is `Rewired.Consts`, not the internal global `Consts`.
 - The game's global `Math` class (`Sin`, `Cos`, `GetAngle`; no `Min`, `Max`, `Log` or `Abs`) shadows `System.Math`, so `Math.Min` fails with CS0117: use `System.Math` or `Mathf`.
 - Unity 2017.4: no `GameObject.TryGetComponent`, `Object.FindAnyObjectByType`/`FindObjectsByType` or `Random.onUnitCircle`; use `GetComponent` plus a null check, the `FindObjectOfType`/`FindObjectsOfType` family and `Random.insideUnitCircle`.
 - 3D physics: `Physics`, `Collider`, `RaycastHit`, `BoxCollider`. `Physics2D` and `Collider2D` appear nowhere in the game or the mods; `Rigidbody2D` only in a few vanilla joint rigs, never in mods.
@@ -74,6 +79,11 @@ Write one-off scripts to the system temp directory. A reusable utility can go in
 - Script-defined types are reachable from `execute_code` by reflection, and by name except enums; a script can name the types of other loaded scripts and `execute_code`'s latest declarations, enums again excepted. A replaced or unloaded script's types are gone.
 - `execute_code` input may open with `using` directives and type declarations, then continue with statements. Those declarations persist across calls, and are the only way `execute_code` input adds a `using` or a type that outlives the call.
 - On a member whose signature names an absent assembly or holds a function pointer, a `GetParameters`/`Invoke`-style read still ends the game when the reflection guards miss it: through a delegate, an `Expression` tree or a generic type parameter, or made by library code for the script, such as `Type.GetMethod` with a type list naming such a method.
+
+## Game runs
+
+- Before reporting a game run, a `run_test_script` run included, account for every crash, error, exception and BroMaker Issues entry its log holds: trace it to its cause in source, or show it in a vanilla or default-branch run of the same steps.
+- Never crash the game on purpose, or drive it with a load normal play doesn't produce.
 
 ## Animation capture
 
