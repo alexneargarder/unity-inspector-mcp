@@ -4,6 +4,8 @@
 
 This lets an MCP client inspect and change things in Broforce while the game is running. It's mainly for modding and debugging. It works with the Unity Inspector Mod, a C# mod loaded by Unity Mod Manager, and the two talk over TCP on localhost, port 9999 by default. The server runs on Linux, Windows and macOS.
 
+If you're new to Broforce modding, start with the [getting started guide](https://github.com/alexneargarder/Broforce-Templates/blob/master/ONBOARDING.md).
+
 ## Requirements
 
 - Node.js 18 or newer. I've tested on 22, and the MCP SDK is the only npm dependency.
