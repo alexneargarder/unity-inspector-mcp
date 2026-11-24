@@ -12,14 +12,14 @@ import { startStubServer, reply } from './support/stub-server.js';
 import { withNoRealGame } from './support/real-game.js';
 
 const { LAUNCH_OUTPUT_MARK, commandIsRunnable, configureLaunchTiming, handleToolCall, launcherExitWatcher, launchPending, pollUntilResponsive, setLaunchResolver, unityClient, userGame, vanillaTookEffect } = await import('../index.js');
-const { LINUX_GAME_COMM, composeExtraLaunchArgs, isGameRunning, lastSpawnOptions, resolveLaunchCommand, setCommandSpawner, setKillSignaler, setProcReader, setStderrDrainProgram, setWslProbe } = await import('../lib/game-process.js');
+const { LINUX_GAME_COMM, composeExtraLaunchArgs, lastSpawnOptions, nameBasedGameRunning, resolveLaunchCommand, setCommandSpawner, setKillSignaler, setProcReader, setStderrDrainProgram, setWslProbe } = await import('../lib/game-process.js');
 const { launchOutputFile } = await import('../lib/session-stores.js');
 const { tokenizeCommand } = await import('../lib/command-line.js');
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'vanilla-'));
 test.after(() => fs.rm(scratch, { recursive: true, force: true }));
 
-const realGameUp = async () => (await isGameRunning()) !== false;
+const realGameUp = async () => process.platform !== 'linux' && (await nameBasedGameRunning()) !== false;
 const USER_GAME_UP = 'a Broforce process is running, so launch_game would report it instead of launching';
 
 if (process.platform === 'linux') {

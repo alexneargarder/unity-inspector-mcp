@@ -32,7 +32,7 @@ paths:
 
 ## `logs`
 
-- `runTestScript()` snapshots `targetLogPaths()` and the game's start time after validation and attaches `collectLogDelta()`'s answer after cleanup on every path past it, failed steps and a dead game included.
+- `runTestScript()` snapshots the target's log paths (`targetLogPaths()`; on a mirror, `remote.md`) and the game's start time after validation and attaches `collectLogDelta()`'s answer after cleanup on every path past it, failed steps and a dead game included.
 - The player log is read, its console copies of UMM's lines included; the UMM log is read only when the player log gained nothing during the run or is missing, and only then, with the game not known to be gone, does the read wait `UMM_FLUSH_WAIT_MS` (600ms) for UMM's batch write. The reply carries `player`, and `umm` only when it was read.
 - A log whose `dev`+`ino` changed, that shrank, whose 256 bytes before the snapshot's end no longer match, or whose game's start time changed is read from 0 and flagged `rotated`; one missing at the start is read whole; past 4MB a delta keeps its tail from a whole line and reports `skippedBytes`. `overlappingRun: true` marks a run another run on the same server overlapped, whose lines may be in either's delta.
 - When the game is gone, `crashLog` carries the last 20 lines of the instance's `launch.log` that are not the launcher's own, the game's stdout, if it was written since the run started (`gameStdoutTail()` in `index.js`).

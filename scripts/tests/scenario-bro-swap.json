@@ -1,6 +1,6 @@
 {
   "name": "Scenario: bro swap mid-level",
-  "description": "While the level-run driver drives player 1, swaps to a vanilla bro and to an unlocked custom bro, then locks that custom bro in memory with BroMakerLib's saves blocked: a plain swap to it must be refused as unreachable and an ignoreUnlocks swap must land. After every swap the driver must steer the new bro before it dies. Every swap is made with rescues held off, from just before it until the next kit hold ends, so a rescue cannot replace the swapped bro, and the driver then holds that bro until fire was pressed for it and it ran its special and its melee, seen through its own UseSpecial and StartMelee, its BroMaker special ability's UseSpecial, a drop in its special ammo and the game's doingMelee: the report's customBroUsedKit and lockedCustomBroUsedKit checks. Needs Swap Bros Mod with BroMaker bros enabled, and BroMakerLib. Its last steps unlock the bro, restore the Swap Bros selection and reload the level it started in. Its cleanup does the same whatever ended the steps: it unloads the lock script, which unlocks the bro, restores the Swap Bros selection, unloads the driver and reloads the level it started in.",
+  "description": "While the level-run driver drives player 1, swaps to a vanilla bro and to an unlocked custom bro, then locks that custom bro in memory with BroMakerLib's saves blocked: a plain swap to it must be refused as unreachable and an ignoreUnlocks swap must land. After every swap the driver must steer the new bro before it dies. Rescues are held off from just before the first swap until the run ends, so a rescue cannot replace a swapped bro, and the driver then holds that bro until fire was pressed for it and it ran its special and its melee, seen through its own UseSpecial and StartMelee, its BroMaker special ability's UseSpecial, a drop in its special ammo and the game's doingMelee: the report's customBroUsedKit and lockedCustomBroUsedKit checks. The swap after the first kit hold waits for player 1 to be alive, so a run whose bro dies in that hold ends with its report instead of stopping at that swap. Needs Swap Bros Mod with BroMaker bros enabled, and BroMakerLib. Its last steps unlock the bro, restore the Swap Bros selection and reload the level it started in. Its cleanup does the same whatever ended the steps: it unloads the lock script, which unlocks the bro, restores the Swap Bros selection, unloads the driver and reloads the level it started in.",
   "args": {
     "campaign": { "default": 0, "description": "Campaign index, as go_to_level takes it" },
     "level": { "default": 0, "description": "Level index within the campaign" },
@@ -109,11 +109,7 @@
       "params": { "code": "return ScenarioBroLock.Status;" },
       "expect": { "contains": ["\"result\": \"locked\""] }
     },
-    {
-      "command": "execute_code",
-      "params": { "code": "return ScenarioLevelRun.HoldRescues(0);" },
-      "expect": { "contains": ["\"rescues held"] }
-    },
+    { "command": "game_state", "until": { "timeout": 60, "interval": 1 }, "expect": { "contains": ["\"state\": \"alive\""] } },
     { "command": "swap_bro", "params": { "broName": "{{vanillaBro}}" }, "expect": { "success": true } },
     {
       "command": "execute_code",

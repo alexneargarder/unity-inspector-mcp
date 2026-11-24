@@ -3365,7 +3365,7 @@ test('a sweep that throws releases the guard too', { timeout: 30000 }, async (t)
   assert.doesNotMatch(launch, /capture_animations sweep into/);
 });
 
-test('a game that stops mid-sweep ends the sweep instead of sitting out the timeout', { timeout: 20000 }, async (t) => {
+test('a game that stops mid-sweep ends the sweep instead of sitting out the timeout, its report naming the probed class', { timeout: 20000 }, async (t) => {
   const dir = await tempDir(t);
   const statesPath = path.join(dir, 'input-states.json');
   const outDir = path.join(dir, 'out');
@@ -3391,7 +3391,8 @@ test('a game that stops mid-sweep ends the sweep instead of sitting out the time
   assert.equal(result.outcome.status, 'game-gone');
   assert.match(result.outcome.message, /the game stopped while the sweep was running/);
   assert.deepEqual(seen, ['ping', 'execute_code', 'game_state', 'execute_script'], 'the teardown is not sent to a game that is gone');
-  assert.match(result.report, /# Animation capture/, 'and the report is still written');
+  assert.equal(typeof result.broClass, 'string');
+  assert.ok(result.report.startsWith(`# Animation capture — ${result.broClass}\n`), 'and the report is still written, naming the probed class');
 });
 
 test('a sweep is not declared gone against a game process detection never saw', { timeout: 20000 }, async (t) => {

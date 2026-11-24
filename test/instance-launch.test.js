@@ -79,7 +79,7 @@ beforeEach(async () => {
   process.env.CLAUDE_SESSION_ID = SESSION;
   await fs.rm(instanceDir, { recursive: true, force: true });
   await fs.rm(callsLog, { force: true });
-  for (const name of ['cap-refusals', 'launch-fails', 'skip-port', 'slow-launch', 'slow-fail', 'stderr-only', 'decoy-port', 'bad-port', 'list-fails-after', 'list.json', 'stop-leaves-survivor', 'user-game-stopped', 'owner-at-launch', 'slow-help', 'creates-nothing', 'stop-fails', 'help-fails', 'no-instance-mode', 'hang-help', 'create-late', 'launch-terminated', 'stop-refused', 'held-launch', 'cap-refusal-times', 'held-until-stop', 'held-stopped', 'stop-held', 'stop-holding', 'stop-released', 'cap-refusal-pids']) await clearControl(name);
+  for (const name of ['cap-refusals', 'launch-fails', 'skip-port', 'slow-launch', 'slow-fail', 'stderr-only', 'decoy-port', 'bad-port', 'list-fails-after', 'list.json', 'stop-leaves-survivor', 'user-game-stopped', 'owner-at-launch', 'slow-help', 'creates-nothing', 'stop-fails', 'help-fails', 'no-instance-mode', 'hang-help', 'create-late', 'launch-terminated', 'stop-refused', 'held-launch', 'cap-refusal-times', 'held-until-stop', 'held-stopped', 'stop-held', 'stop-holding', 'stop-released', 'cap-refusal-pids', 'empties-log', 'port-then-fail']) await clearControl(name);
   await control('allocated-port', String(inspector.port));
 });
 
@@ -1352,6 +1352,57 @@ test('a restart that could not stop the game launches nothing', { timeout: 40000
     [],
     'a second game was launched into an instance that still holds the first',
   );
+});
+
+test('a failed launch quotes only the launch.log lines it wrote', { timeout: 30000, skip: !isLinux }, async () => {
+  const launchLog = path.join(instanceDir, 'launch.log');
+  const own = '[2026-01-02 03:04:05] launch: refused, the display could not be created';
+  await seedInstanceDir(instanceDir);
+  await control('launch-fails', '1');
+
+  // Earlier launches refused before the launcher empties the log, so their lines are still above this one's
+  const earlier = Array.from({ length: 18 }, (_, i) => `[2026-01-02 03:03:${String(i).padStart(2, '0')}] Error: cap reached: 1 of 1 slots in use`);
+  await fs.writeFile(launchLog, `${earlier.join('\n')}\n`);
+  const kept = payload(await launch());
+  assert.equal(kept.state, 'launcher-failed', kept.message);
+  assert.ok(kept.message.endsWith(`\n\nLast lines of ${launchLog}:\n${own}`), kept.message);
+
+  // A launcher that empties the log after the spawn leaves only this launch's lines, whatever the log held before
+  await control('empties-log', '1');
+  for (const before of [earlier.join('\n'), earlier[0]]) {
+    await fs.writeFile(launchLog, `${before}\n`);
+    const emptied = payload(await launch({ launchArgs: '' }));
+    assert.equal(emptied.state, 'launcher-failed', emptied.message);
+    assert.ok(emptied.message.endsWith(`\n\nLast lines of ${launchLog}:\n${own}`), emptied.message);
+  }
+});
+
+test('a failed launcher\'s reply gives its run time, no poll\'s', { timeout: 30000, skip: !isLinux }, async (t) => {
+  await control('slow-fail', '1');
+  const before = payload(await launch());
+  assert.equal(before.state, 'launcher-failed', before.message);
+  assert.match(before.message, new RegExp(`^\`${escaped(launcher)} instance ${SESSION} launch\` failed: the launcher exited with status 3 after (1|2)\\.\\ds\\.`));
+  assert.doesNotMatch(before.message, /attempts/);
+  assert.equal(before.attempts, undefined);
+  assert.equal('lastError' in before, false, 'a poll that could not have succeeded gives no lastError');
+
+  // One still running when its port is read fails during the poll, which did run
+  await clearControl('slow-fail');
+  await control('port-then-fail', '1');
+  await control('allocated-port', '1');
+  setProcReader(conditionalProcReader({}, {
+    when: async () => (await launcherCalls()).filter(call => call.startsWith(`instance ${SESSION} launch`)).length >= 2,
+    extra: { 4242: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } },
+  }));
+  t.after(() => setProcReader(null));
+  // The launcher is waited 700ms and the poll then runs as long, so the launcher's exit at 1s lands inside it
+  configureLaunchTiming({ instanceBudgetMs: 700 });
+  const during = payload(await launch({ launchArgs: '' }));
+  assert.equal(during.state, 'launcher-failed', during.message);
+  assert.match(during.message, /failed: the launcher exited with status 3 after (1|2)\.\ds\./);
+  assert.doesNotMatch(during.message, /attempts/);
+  assert.equal(during.attempts, undefined);
+  assert.match(during.lastError, /ECONNREFUSED 127\.0\.0\.1:1/);
 });
 
 test('an earlier run\'s launch log is not this launch\'s account', { timeout: 30000, skip: !isLinux }, async () => {

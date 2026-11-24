@@ -589,6 +589,7 @@ public class ScenarioLevelRunner : MonoBehaviour
     private const int FireSlot = 0, SpecialSlot = 2, MeleeSlot = 3;
     private static readonly FieldInfo UsingSpecialField = AccessTools.Field(typeof(TestVanDammeAnim), "usingSpecial");
     private static readonly FieldInfo DoingMeleeField = AccessTools.Field(typeof(TestVanDammeAnim), "doingMelee");
+    private static readonly Dictionary<Type, PropertyInfo[]> AbilityOwnerProps = new Dictionary<Type, PropertyInfo[]>();
     private const int CallSignal = 1, StateSignal = 2;
     private static readonly int[] ActionIndex = { Fire, Jump, Special, Melee };
     private static readonly HashSet<string> DrivableKinds = new HashSet<string>
@@ -1745,15 +1746,21 @@ public class ScenarioLevelRunner : MonoBehaviour
         rec.Special.Signal(Time.frameCount, gameNow);
     }
 
+    private static PropertyInfo[] AbilityOwner(TestVanDammeAnim bro)
+    {
+        Type type = bro.GetType();
+        PropertyInfo[] props;
+        if (AbilityOwnerProps.TryGetValue(type, out props)) return props;
+        Type itf = type.GetInterfaces().FirstOrDefault(i => i.Name == "IAbilityOwner");
+        props = itf == null ? null : new[] { itf.GetProperty("SpecialAbility"), itf.GetProperty("UsingSpecial") };
+        AbilityOwnerProps[type] = props;
+        return props;
+    }
+
     private static object SpecialAbility(TestVanDammeAnim bro)
     {
-        foreach (var itf in bro.GetType().GetInterfaces())
-        {
-            if (itf.Name != "IAbilityOwner") continue;
-            PropertyInfo p = itf.GetProperty("SpecialAbility");
-            return p == null ? null : p.GetValue(bro, null);
-        }
-        return null;
+        PropertyInfo[] props = AbilityOwner(bro);
+        return props == null || props[0] == null ? null : props[0].GetValue(bro, null);
     }
 
     private void TrackKit(CharRecord rec, TestVanDammeAnim bro)
@@ -1765,7 +1772,10 @@ public class ScenarioLevelRunner : MonoBehaviour
             rec.Ability = ability;
             ScenarioLevelRun.PatchKit(bro, ability);
         }
-        rec.Special.Track(UsingSpecialField != null && (bool)UsingSpecialField.GetValue(bro), bro.special, frame, gameNow);
+        PropertyInfo[] owner = AbilityOwner(bro);
+        bool usingSpecial = UsingSpecialField != null && (bool)UsingSpecialField.GetValue(bro)
+            || owner != null && owner[1] != null && (bool)owner[1].GetValue(bro, null);
+        rec.Special.Track(usingSpecial, bro.special, frame, gameNow);
         bool melee = DoingMeleeField != null && (bool)DoingMeleeField.GetValue(bro);
         if (melee && !rec.Melee.On) rec.Melee.Signal(StateSignal, frame, gameNow);
         rec.Melee.Track(melee, frame, gameNow);
@@ -1810,7 +1820,7 @@ public class ScenarioLevelRunner : MonoBehaviour
         if (!driven.Any(x => x.N == player)) return "refused: player " + player + " is not driven by this run";
         rescuesHeld[player] = true;
         rescueBlocked[player] = false;
-        AddEvent("rescue-hold", "rescues held for player " + player + " until its next kit hold ends");
+        AddEvent("rescue-hold", "rescues held for player " + player + " until the run ends");
         return "rescues held for player " + player;
     }
 
@@ -1830,7 +1840,7 @@ public class ScenarioLevelRunner : MonoBehaviour
         if (!rescueBlocked[playerNum] && RescueDue(x, y, range))
         {
             rescueBlocked[playerNum] = true;
-            AddEvent("rescue-hold", "player " + playerNum + "'s rescue held off ahead of its kit hold");
+            AddEvent("rescue-hold", "player " + playerNum + "'s rescue held off");
         }
         return true;
     }
@@ -1898,7 +1908,6 @@ public class ScenarioLevelRunner : MonoBehaviour
         h.EndReal = realNow;
         h.Detail = detail ?? HoldDetail(h);
         if (hold == h) hold = null;
-        if (h.Player >= 0 && h.Player < rescuesHeld.Length) rescuesHeld[h.Player] = false;
         AddEvent("kit-hold", h.Check + ": " + result);
         return ScenarioLevelRun.HoldStatus = "ended: " + h.Check + (result == "ran" ? " passed: " : " failed: ") + h.Detail;
     }

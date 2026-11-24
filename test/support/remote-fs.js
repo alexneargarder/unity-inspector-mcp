@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import path from 'path';
 
 import { CODE_MARK, listCode, logChunkCode, logSyncCode, readCode, removeDirCode, sentinelCode, statCode, writeCode } from '../../lib/remote-files.js';
@@ -14,6 +15,7 @@ const BUILDERS = {
   logChunk: ({ segments }) => logChunkCode(segments),
 };
 const GUARD = 256;
+const newToken = () => randomBytes(32).toString('hex');
 
 // The game's filesystem as the stub mod sees it: each transfer's code is checked against its builder
 // and answered as the game would; `hooks[op]` runs before an answer and may change the files
@@ -27,6 +29,12 @@ export function fakeRemoteFs({
 } = {}) {
   const { files } = machine;
   const remote = {
+    token: newToken(),
+    hello: (params) => (params.token === remote.token ? 'accept' : 'refuse'),
+    relaunch() {
+      remote.token = newToken();
+      return remote.token;
+    },
     files,
     machine,
     calls: [],

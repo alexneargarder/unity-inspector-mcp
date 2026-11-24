@@ -157,6 +157,8 @@ case "$action" in
       printf 'Error: instance %s is already being launched by another process; nothing was started\\n' "$id" >&2
       exit 1
     fi
+    # Past its early refusals a launcher empties launch.log, so it holds this launch alone
+    [ -f "$root/empties-log" ] && : > "$dir/launch.log"
     # A launch that runs on after the server that started it is gone: held until outlive-server-gone,
     # it writes to its stderr, then holds the id's lock until outlive-release and places the game
     if [ -f "$root/outlive-launch" ]; then
@@ -230,6 +232,13 @@ case "$action" in
       stamp "launch: terminated by SIGTERM (a stop or remove of instance $id sends one)"
       printf 'Error: launch: terminated by SIGTERM (a stop or remove of instance %s sends one)\\n' "$id" >&2
       exit 1
+    fi
+    # A launch that records its port and fails a second later, while the server polls that port
+    if [ -f "$root/port-then-fail" ]; then
+      cat "$root/allocated-port" > "$dir/port"
+      sleep 1
+      stamp "launch: refused, the game exited during the post-launch steps"
+      exit 3
     fi
     if [ -f "$root/launch-fails" ]; then
       stamp "launch: refused, the display could not be created"

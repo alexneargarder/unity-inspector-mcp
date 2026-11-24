@@ -12,7 +12,7 @@ import { fileURLToPath } from 'url';
 import { instanceListJsonl, removeEndpointRecord, seedInstanceDir, useStubLauncher, writeEndpointRecord } from './support/stub-launcher.js';
 import { fakeProcReader, recordingKill, recordingProcReader } from './support/fake-proc.js';
 import { alive, startWrapper } from './support/wrapper-harness.js';
-import { reply, startStubServer } from './support/stub-server.js';
+import { reply, startStubBesideLoopback, startStubServer } from './support/stub-server.js';
 import { fakeRemoteFs, remoteFsHandler } from './support/remote-fs.js';
 import { answerProbe } from './support/capture-probe.js';
 
@@ -31,6 +31,7 @@ const {
   resetTargetResolution,
   resolveTarget,
   sessionInstance,
+  setTarget,
   unityClient,
 } = await import('../index.js');
 const {
@@ -593,7 +594,7 @@ test('a launch outlives a restart_server in its middle: never signaled, its stde
   assert.equal(second.success, false, second.message);
   assert.equal(second.state, 'launcher-failed', second.message);
   assert.ok(second.message.endsWith(
-    `\n\nLast lines of ${launchLog}:\n[2026-01-02 03:04:05] launch: copying the stage\n[2026-01-02 03:04:05] launch: instance ${SESSION} is already being launched` +
+    `\n\nLast lines of ${launchLog}:\n[2026-01-02 03:04:05] launch: instance ${SESSION} is already being launched` +
     `\n\nLast lines of the launcher's error output:\nError: instance ${SESSION} is already being launched by another process; nothing was started`,
   ), second.message);
 
@@ -1150,6 +1151,34 @@ test('a connect failing after the record went, between two steps of one run, is 
   assert.equal(run.cleanupSkipped, 'the game is gone (Game is not running. Use launch_game to start it.), so no cleanup step ran');
 });
 
+test('a reconnect after the record went, between two steps of one run, stays on the host the record last named', { timeout: 30000, skip: !isLinux }, async (t) => {
+  const { reader } = watcherReader();
+  setProcReader(reader);
+  const stub = await startStubBesideLoopback(async (request, socket) => {
+    reply(socket, request.id, {});
+    if (request.method !== 'list_bros') return;
+    await removeEndpointRecord(instanceDir);
+    stub.dropConnections();
+  });
+  t.after(() => stub.close());
+  await control('endpoint-watch', WATCH);
+  await control('endpoint-host', '127.0.0.2');
+  await control('endpoint-port', String(stub.port));
+  await control('endpoint-token', `${tokenOf(`beside-${Math.random()}`)}\n`);
+  assert.equal(payload(await call('launch_game')).success, true);
+  assert.equal(unityClient.pointedHost, '127.0.0.2');
+  const script = path.join(root, 'record-gone-between-steps.json');
+  await fs.writeFile(script, JSON.stringify({
+    name: 'record gone between steps',
+    steps: [{ command: 'list_bros', wait: 300 }, { command: 'list_campaigns' }],
+  }));
+
+  const run = payload(await call('run_test_script', { script }));
+  assert.equal(run.results[1].passed, true, JSON.stringify(run.results[1]));
+  assert.deepEqual(stub.lines.filter((line) => line.method !== 'execute_code').map((line) => line.method).slice(-2), ['list_bros', 'list_campaigns']);
+  assert.ok(stub.connectionCount >= 2, 'the second step reused the dropped connection');
+});
+
 test('a connect failing after the record turned lost, between two steps of one run, quotes lost and its reason', { timeout: 30000, skip: !isLinux }, async (t) => {
   let address = null;
   const { run, stub } = await recordChangedBetweenSteps(t, async () => {
@@ -1371,6 +1400,265 @@ test('read_log reads the mirror keyed by the record\'s address, starts again at 
   assert.equal(second.callsOf('logSync').length, 1, 'a game whose record is gone was synced');
 });
 
+const mirrorFiles = (mirror) => Promise.all([mirror.player, mirror.umm].map((file) => fs.access(file).then(() => true, () => false)));
+
+test('after a relaunch on the same address with a new token, the launch reply\'s and game_state\'s log paths hold none of the previous game\'s logs', { timeout: 60000, skip: !isLinux }, async (t) => {
+  setKillSignaler(recordingKill());
+  const remote = fakeRemoteFs();
+  remote.write(remote.playerLog, 'first game\n');
+  remote.write(remote.ummLog, '[UMM] first game\n');
+  const stub = await startStubServer(remoteFsHandler(remote), { hello: remote.hello });
+  t.after(() => stub.close());
+  await control('endpoint-watch', WATCH);
+  await control('endpoint-port', String(stub.port));
+  await control('endpoint-token', `${remote.token}\n`);
+  const mirror = logMirrorPaths(`127.0.0.1:${stub.port}`);
+  assert.equal(payload(await call('launch_game')).success, true);
+  assert.equal(payload(await call('read_log')).content, 'first game');
+
+  // The same game: its mirror stays at the paths every reply gives
+  const running = payload(await call('launch_game'));
+  assert.deepEqual([running.alreadyRunning, running.logs], [true, mirror]);
+  assert.deepEqual(payload(await call('game_state')).logs, mirror);
+  assert.deepEqual(await mirrorFiles(mirror), [true, true], 'the running game\'s mirror was removed');
+
+  await control('endpoint-token', `${remote.relaunch()}\n`);
+  stub.dropConnections();
+  await until(() => !unityClient.isConnected());
+  remote.write(remote.playerLog, 'second game\n');
+  remote.write(remote.ummLog, '[UMM] second game\n');
+  const restarted = payload(await call('launch_game', { restart: true }));
+  assert.equal(restarted.success, true, restarted.message);
+  assert.deepEqual(restarted.logs, mirror);
+  assert.deepEqual(await mirrorFiles(mirror), [false, false], 'the launch reply named the previous game\'s logs');
+  assert.deepEqual(payload(await call('game_state')).logs, mirror);
+  assert.deepEqual(await mirrorFiles(mirror), [false, false], 'game_state named the previous game\'s logs');
+  assert.equal(payload(await call('read_log')).content, 'second game');
+  assert.equal(await fs.readFile(mirror.umm, 'utf8'), '[UMM] second game\n');
+});
+
+test('an instance\'s changed endpoint removes its earlier endpoint\'s mirror and leaves a declared remote\'s', { timeout: 60000, skip: !isLinux }, async (t) => {
+  const { reader } = watcherReader();
+  setProcReader(reader);
+  const first = fakeRemoteFs();
+  first.write(first.playerLog, 'first\n');
+  const { stub, tokenFile } = await placedGame(t, remoteFsHandler(first));
+  await resolveTarget();
+  assert.equal(payload(await call('read_log')).content, 'first');
+  const firstMirror = logMirrorPaths(`127.0.0.1:${stub.port}`);
+
+  const declared = fakeRemoteFs();
+  declared.write(declared.playerLog, 'declared\n');
+  const declaredStub = await startStubServer(remoteFsHandler(declared));
+  t.after(() => declaredStub.close());
+  const declaredToken = path.join(root, 'tokens', 'declared.token');
+  await fs.writeFile(declaredToken, `${tokenOf('declared')}\n`);
+  assert.equal(payload(await call('launch_game', { remote: { host: '127.0.0.1', port: declaredStub.port, tokenFile: declaredToken } })).success, true);
+  assert.equal(payload(await call('read_log')).content, 'declared');
+  await setTarget('instance');
+
+  const second = fakeRemoteFs();
+  second.write(second.playerLog, 'moved\n');
+  const moved = await startStubServer(remoteFsHandler(second));
+  t.after(() => moved.close());
+  await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: moved.port, tokenFile, watch: WATCH, state: 'up' });
+  invalidateGameProcessScan();
+  assert.equal(payload(await call('read_log')).content, 'moved');
+  await until(async () => !(await fs.access(path.dirname(firstMirror.player)).then(() => true, () => false)));
+  assert.equal(await fs.readFile(logMirrorPaths(`127.0.0.1:${declaredStub.port}`).player, 'utf8'), 'declared\n');
+});
+
+test('a run_test_script whose record moves mid-run follows it for its steps, cleanup and log refresh, and names the moved address in a failure', { timeout: 60000, skip: !isLinux }, async (t) => {
+  const { reader } = watcherReader();
+  setProcReader(reader);
+  const remote = fakeRemoteFs();
+  remote.write(remote.playerLog, 'before the run\n');
+  let moveTo = null;
+  // The launcher reopens a dropped forward on another port and rewrites the record before the step's next command
+  const forward = (port) => remoteFsHandler(remote, {
+    list_bros: async (request, socket) => {
+      if (moveTo !== null) await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: moveTo, tokenFile, watch: WATCH, state: 'up' });
+      moveTo = null;
+      reply(socket, request.id, { on: port });
+      socket.end();
+    },
+    list_campaigns: (request, socket) => {
+      remote.append(remote.playerLog, '[Runner] Exception: logged after the move\n');
+      reply(socket, request.id, { on: port });
+    },
+  });
+  const second = await startStubServer((request, socket) => forward('second')(request, socket));
+  t.after(() => second.close());
+  const { stub: first, tokenFile } = await placedGame(t, (request, socket) => forward('first')(request, socket));
+  await resolveTarget();
+  const script = path.join(root, 'moved-mid-run.json');
+  await fs.writeFile(script, JSON.stringify({
+    name: 'moved mid-run',
+    steps: [{ command: 'list_bros', wait: 300 }, { command: 'list_campaigns' }],
+    cleanup: [{ command: 'list_campaigns' }],
+  }));
+
+  moveTo = second.port;
+  const run = payload(await call('run_test_script', { script }));
+  assert.equal(run.passed, true, JSON.stringify(run));
+  assert.deepEqual(first.lines.filter((line) => line.method !== 'execute_code').map((line) => line.method), ['list_bros'],
+    'a command after the move went to the address the record no longer names');
+  assert.deepEqual(second.lines.filter((line) => line.method !== 'execute_code').map((line) => line.method), ['list_campaigns', 'list_campaigns']);
+  assert.ok(second.lines.some((line) => line.method === 'execute_code'), 'the log refresh after the run went to the old address');
+  assert.equal(run.logs.error, undefined, JSON.stringify(run.logs));
+  assert.equal(run.logs.summary.lines, 2, JSON.stringify(run.logs));
+
+  // The next call keys the mirror on the moved address and removes the earlier one
+  assert.match(payload(await call('read_log', { lines: 1 })).content, /logged after the move/);
+  const firstMirror = path.dirname(logMirrorPaths(`127.0.0.1:${first.port}`).player);
+  await until(async () => !(await fs.access(firstMirror).then(() => true, () => false)));
+
+  const gone = await startStubServer(() => {});
+  const deadPort = gone.port;
+  await gone.close();
+  moveTo = deadPort;
+  const failed = payload(await call('run_test_script', { script }));
+  assert.equal(failed.passed, false);
+  assert.match(failed.results[1].preview, new RegExp(`^Could not connect to instance ${SESSION}'s game at 127\\.0\\.0\\.1:${deadPort} \\(ECONNREFUSED\\): ` +
+    `the configured launcher holds instance ${SESSION}'s connection to its game on another machine, and its endpoint record reads up\\.`));
+});
+
+test('read_log whose sync reaches a moved address reads the mirror of that address', { timeout: 30000, skip: !isLinux }, async (t) => {
+  const { reader } = watcherReader();
+  setProcReader(reader);
+  const before = fakeRemoteFs();
+  before.write(before.playerLog, 'at the first address\n');
+  const after = fakeRemoteFs();
+  after.write(after.playerLog, 'at the moved address\n');
+  const moved = await startStubServer(remoteFsHandler(after));
+  t.after(() => moved.close());
+  const { stub, tokenFile } = await placedGame(t, remoteFsHandler(before));
+  await resolveTarget();
+  assert.equal(payload(await call('read_log')).content, 'at the first address');
+
+  // The record moves while the call still holds the address it read at its start, so only its connect sees the move
+  stub.dropConnections();
+  await until(() => !unityClient.isConnected());
+  await readEndpointRecord(sessionInstance());
+  await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: moved.port, tokenFile, watch: WATCH, state: 'up' });
+  assert.equal(payload(await call('read_log')).content, 'at the moved address');
+});
+
+test('read_log whose sync finds the record gone reads the instance\'s own log paths', { timeout: 30000, skip: !isLinux }, async (t) => {
+  const { reader } = watcherReader();
+  setProcReader(reader);
+  const remote = fakeRemoteFs();
+  remote.write(remote.playerLog, 'on the other machine\n');
+  const { stub } = await placedGame(t, remoteFsHandler(remote));
+  await resolveTarget();
+  assert.equal(payload(await call('read_log')).content, 'on the other machine');
+
+  // The record goes while the call still holds the address it read at its start, so only its connect sees it gone
+  stub.dropConnections();
+  await until(() => !unityClient.isConnected());
+  await readEndpointRecord(sessionInstance());
+  await removeEndpointRecord(instanceDir);
+  assert.match(errorText(await call('read_log')), new RegExp(`^Error: No log file for instance ${SESSION} yet`));
+});
+
+test('game_state whose token read sees the record go names the instance\'s own log paths', { timeout: 30000, skip: !isLinux }, async (t) => {
+  const { reader } = watcherReader();
+  setProcReader(reader);
+  const { tokenFile } = await placedGame(t, (request, socket) => reply(socket, request.id, {}));
+  await resolveTarget();
+  let armed = true;
+  const realStat = fs.stat;
+  // Another call rereads the record while the log paths' token read is under way
+  t.mock.method(fs, 'stat', async (file, ...rest) => {
+    if (armed && file === tokenFile && new Error().stack.includes('unsyncedMirrorPaths')) {
+      armed = false;
+      await removeEndpointRecord(instanceDir);
+      invalidateGameProcessScan();
+      await readEndpointRecord(sessionInstance());
+    }
+    return realStat(file, ...rest);
+  });
+
+  const state = payload(await call('game_state'));
+  assert.equal(armed, false, 'the log paths never read the token file');
+  const config = sessionInstance();
+  assert.deepEqual(state.logs, { umm: config.ummLog, player: config.playerLog });
+});
+
+test('a run_test_script whose record moves mid-run keeps its mirror through a read_log of the moved address, which removes the earlier one after the run', { timeout: 60000, skip: !isLinux }, async (t) => {
+  const { reader } = watcherReader();
+  setProcReader(reader);
+  const remote = fakeRemoteFs();
+  remote.write(remote.playerLog, '[Runner] Exception: logged before the run\n');
+  let moveTo = null;
+  let released = false;
+  const forward = (port) => remoteFsHandler(remote, {
+    list_bros: async (request, socket) => {
+      if (moveTo !== null) await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: moveTo, tokenFile, watch: WATCH, state: 'up' });
+      moveTo = null;
+      reply(socket, request.id, { on: port });
+      socket.end();
+    },
+    list_campaigns: (request, socket) => reply(socket, request.id, { released }),
+    list_enemies: (request, socket) => {
+      remote.append(remote.playerLog, '[Runner] Exception: logged after the move\n');
+      reply(socket, request.id, { on: port });
+    },
+  });
+  const second = await startStubServer((request, socket) => forward('second')(request, socket));
+  t.after(() => second.close());
+  const { stub: first, tokenFile } = await placedGame(t, (request, socket) => forward('first')(request, socket));
+  await resolveTarget();
+  const script = path.join(root, 'moved-mid-run-read.json');
+  await fs.writeFile(script, JSON.stringify({
+    name: 'moved mid-run, read meanwhile',
+    steps: [
+      { command: 'list_bros', wait: 300 },
+      { command: 'game_state' },
+      { command: 'list_campaigns', expect: { contains: ['"released": true'] }, until: { timeout: 30, interval: 0.2 } },
+      { command: 'list_enemies' },
+    ],
+  }));
+
+  moveTo = second.port;
+  const running = call('run_test_script', { script });
+  await until(() => second.lines.some((line) => line.method === 'list_campaigns'));
+  // A read_log while the run waits syncs the moved address, the one every new call reads
+  assert.match(payload(await call('read_log', { lines: 1 })).content, /logged before the run/);
+  const firstMirror = path.dirname(logMirrorPaths(`127.0.0.1:${first.port}`).player);
+  released = true;
+  const run = payload(await running);
+  assert.equal(run.passed, true, JSON.stringify(run));
+  assert.equal(run.logs.error, undefined, JSON.stringify(run.logs));
+  assert.equal(run.logs.player.rotated, undefined, `the run's delta started its mirror over: ${JSON.stringify(run.logs)}`);
+  assert.equal(run.logs.summary.lines, 1, JSON.stringify(run.logs));
+  await until(async () => !(await fs.access(firstMirror).then(() => true, () => false)));
+});
+
+test('a run_test_script on an unmoved record keeps its mirror, so an onlyNew read from before the run reads on from its position', { timeout: 30000, skip: !isLinux }, async (t) => {
+  const { reader } = watcherReader();
+  setProcReader(reader);
+  const remote = fakeRemoteFs();
+  remote.write(remote.playerLog, 'before the run\n');
+  const { stub } = await placedGame(t, remoteFsHandler(remote, {
+    list_campaigns: (request, socket) => {
+      remote.append(remote.playerLog, '[Runner] logged by the run\n');
+      reply(socket, request.id, {});
+    },
+  }));
+  await resolveTarget();
+  const script = path.join(root, 'unmoved-run.json');
+  await fs.writeFile(script, JSON.stringify({ name: 'unmoved', steps: [{ command: 'list_campaigns' }] }));
+  const mirror = path.dirname(logMirrorPaths(`127.0.0.1:${stub.port}`).player);
+
+  assert.equal(payload(await call('read_log', { onlyNew: true })).isBaseline, true);
+  assert.equal(payload(await call('run_test_script', { script })).passed, true);
+  assert.equal(await fs.access(mirror).then(() => true, () => false), true, 'the run removed the mirror of the address it ran on');
+  const after = payload(await call('read_log', { onlyNew: true }));
+  assert.deepEqual([after.isBaseline, after.content], [false, '[Runner] logged by the run']);
+  assert.notEqual(remote.callsOf('logSync').at(-1).params.player.known, -1, 'the read after the run fetched the whole log again');
+});
+
 test('read_log on a vanilla game\'s record, or one that cannot be used, says its logs arrive here within about a minute after it ends', { timeout: 30000, skip: !isLinux }, async () => {
   const { reader, calls } = watcherReader();
   setProcReader(reader);
@@ -1407,7 +1695,7 @@ test('read_log once the record is gone and the logs are not copied yet says they
     'for a game on another machine both arrive within about a minute after it ends.'), text);
 });
 
-test('a run_test_script whose record goes mid-run carries the mirror\'s delta as of its last good sync and the crash log from launch.log', { timeout: 60000, skip: !isLinux }, async (t) => {
+test('a run_test_script whose record goes mid-run says its lines were not fetched, naming where its logs arrive, and carries the crash log from launch.log', { timeout: 60000, skip: !isLinux }, async (t) => {
   const { reader, calls } = watcherReader();
   setProcReader(reader);
   const remote = fakeRemoteFs();
@@ -1439,20 +1727,20 @@ test('a run_test_script whose record goes mid-run carries the mirror\'s delta as
 
   const running = call('run_test_script', { script });
   await until(() => stub.lines.some((line) => line.method === 'list_bros'));
-  // A read_log during the run is the mirror's last good sync; what the game writes after it never arrives
+  // A step's marker is synced by a read_log during the run, and the game writes more before it ends
   remote.append(remote.playerLog, '[Runner] Exception: synced during the run\n');
   assert.equal(payload(await call('read_log', { lines: 1 })).content, '[Runner] Exception: synced during the run');
   remote.append(remote.playerLog, '[Runner] Exception: written after the last sync\n');
   released = true;
   const run = payload(await running);
+  const config = sessionInstance();
 
   assert.equal(run.passed, false);
   assert.match(run.cleanupSkipped, /^the game is gone \(Connection closed — game likely crashed\)/);
-  assert.equal(run.logs.error, undefined, JSON.stringify(run.logs));
-  assert.equal(run.logs.player.path, logMirrorPaths(`127.0.0.1:${stub.port}`).player);
-  assert.equal(run.logs.summary.lines, 1, JSON.stringify(run.logs));
-  assert.deepEqual(run.logs.bySource.map((source) => [source.source, source.lines]), [['Runner', 1]]);
-  assert.doesNotMatch(JSON.stringify(run.logs), /written after the last sync|copied at the end/);
+  // No sync after the steps reached the game, so a delta from the mirror would read as a run that logged nothing
+  assert.equal(run.logs.error, `the game of instance ${SESSION} ended before its logs were synced after the run, so the run's lines ` +
+    `were not fetched: its logs arrive here within about a minute after it ends, at ${config.playerLog} and ${config.ummLog}`);
+  assert.equal(run.logs.summary, undefined, JSON.stringify(run.logs));
   assert.deepEqual(run.logs.crashLog, { path: launchLog, lines: ['Caught fatal signal - signo:11'] });
   onlyWatcherStats(calls.slice(0, removedAt));
 });
@@ -1521,4 +1809,78 @@ test('capture_animations on a game on another machine takes no gameOut, sweeps i
   assert.ok(script.outDir.startsWith(`${path.posix.join(root, 'game-cache')}/`), `the sweep wrote into ${script.outDir}, not the game's own folder`);
   assert.ok(remote.callsOf('logSync').length > 0, 'the sweep\'s log mark did not sync the mirror');
   onlyWatcherStats(calls.slice(0, removedAt));
+});
+
+test('a sweep whose record moves keeps the mirror it started with for its log mark and tail, through a game_state of the moved address', { timeout: 60000, skip: !isLinux }, async (t) => {
+  const { reader } = watcherReader();
+  setProcReader(reader);
+  const remote = fakeRemoteFs({ temporaryCachePath: path.join(root, 'game-cache') });
+  remote.write(remote.playerLog, '[Script:animation-capture] a line from an earlier sweep\n');
+  let move = null;
+  let sweep = null;
+  const moveRecord = async () => {
+    await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: move.to, tokenFile, watch: WATCH, state: 'up' });
+    move = null;
+  };
+  // The launcher reopens a dropped forward on another port and rewrites the record before the sweep's next command
+  const forward = remoteFsHandler(remote, {
+    execute_code: async (request, socket) => {
+      if (answerProbe(request, socket)) return;
+      const claim = request.params.code.includes('if (held == null)');
+      const moving = claim && move?.at === 'claim';
+      if (moving) await moveRecord();
+      reply(socket, request.id, { success: true, resultSet: true, result: claim ? null : true });
+      if (moving) socket.end();
+    },
+    game_state: LIVE_LEVEL,
+    execute_script: async (request, socket) => {
+      remote.append(remote.playerLog, `[Script:animation-capture] swept on the ${sweep.label} sweep\n`);
+      sweep.running = true;
+      const moving = move?.at === 'script';
+      if (moving) await moveRecord();
+      reply(socket, request.id, { success: true });
+      if (moving) socket.end();
+    },
+  });
+  const second = await startStubServer(forward);
+  t.after(() => second.close());
+  const { stub: first, tokenFile } = await placedGame(t, forward);
+  // A call of another client while the sweep polls, on the address the record now names
+  remote.hooks.sentinel = () => {
+    if (sweep.running && sweep.concurrent && !sweep.read) sweep.read = call('game_state');
+  };
+  await resolveTarget();
+  const out = path.join(root, 'capture-moved-out');
+  const states = path.join(root, 'capture-moved-states.json');
+  await fs.writeFile(states, JSON.stringify({ states: CAPTURE_STATES }));
+  const mirrorOf = (stub) => path.dirname(logMirrorPaths(`127.0.0.1:${stub.port}`).player);
+  const gone = (folder) => until(async () => !(await fs.access(folder).then(() => true, () => false)));
+
+  move = { at: 'claim', to: second.port };
+  sweep = { label: 'first', concurrent: false };
+  const moved = payload(await call('capture_animations', { out, states, timeout: 4 }));
+  assert.equal(moved.status, 'timeout', moved.message);
+  assert.match(moved.logTail, /swept on the first sweep/, moved.logTail);
+  assert.doesNotMatch(moved.logTail, /an earlier sweep/, moved.logTail);
+  assert.equal(payload(await call('read_log', { lines: 1 })).content, '[Script:animation-capture] swept on the first sweep');
+  await gone(mirrorOf(first));
+
+  remote.append(remote.playerLog, '[Script:animation-capture] a line from before the second sweep\n');
+  move = { at: 'script', to: first.port };
+  sweep = { label: 'second', concurrent: true };
+  const later = payload(await call('capture_animations', { out, states, timeout: 4 }));
+  assert.ok(sweep.read, 'no game_state ran during the sweep');
+  payload(await sweep.read);
+  assert.equal(later.status, 'timeout', later.message);
+  assert.match(later.logTail, /swept on the second sweep/, later.logTail);
+  assert.doesNotMatch(later.logTail, /before the second sweep|first sweep/, later.logTail);
+  await gone(mirrorOf(second));
+
+  assert.equal(payload(await call('read_log', { onlyNew: true })).isBaseline, true);
+  sweep = { label: 'third', concurrent: false };
+  assert.equal(payload(await call('capture_animations', { out, states, timeout: 4 })).status, 'timeout');
+  assert.equal(await fs.access(mirrorOf(first)).then(() => true, () => false), true, 'the sweep removed the mirror of the address it ran on');
+  const after = payload(await call('read_log', { onlyNew: true }));
+  assert.deepEqual([after.isBaseline, after.content], [false, '[Script:animation-capture] swept on the third sweep']);
+  assert.notEqual(remote.callsOf('logSync').at(-1).params.player.known, -1, 'the read after the sweep fetched the whole log again');
 });

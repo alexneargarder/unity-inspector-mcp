@@ -537,6 +537,107 @@ test('onlyNew keeps its position across a switch between targets', { timeout: 20
   assert.deepEqual([steam.isBaseline, steam.content], [false, 'local 2']);
 });
 
+// A stub mod checking the hello's token, declared with a token file holding it, and its relaunch: a new token copied into that file and the old game's connections gone
+async function tokenGame(t, remote) {
+  const stub = await startStubServer(remoteFsHandler(remote), { hello: remote.hello });
+  t.after(() => stub.close());
+  const tokenFile = path.join(scratch, `rotating-token-${stub.port}`);
+  await fs.writeFile(tokenFile, `${remote.token}\n`);
+  const declared = payload(await call('launch_game', { remote: { host: '127.0.0.1', port: stub.port, tokenFile } }));
+  assert.equal(declared.success, true, declared.message);
+  procCalls.length = 0;
+  const relaunch = async () => {
+    await fs.writeFile(tokenFile, `${remote.relaunch()}\n`);
+    stub.dropConnections();
+    while (unityClient.isConnected()) await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  return { stub, tokenFile, relaunch, mirror: logMirrorPaths(`127.0.0.1:${stub.port}`) };
+}
+
+// Unity Mod Manager's start-up output: the same bytes at every start but for its first line's timestamp
+const ummStart = (stamp) => `[${stamp}] [Manager] Version '0.32.4'. Initialize.\n` +
+  Array.from({ length: 40 }, (_, i) => `[Manager] Mod ${i} loaded with the same start-up line every run.\n`).join('');
+
+test('a relaunch whose new UMM log matches the mirror\'s guard bytes refills the mirror rather than appending to it', { timeout: 20000 }, async (t) => {
+  const remote = fakeRemoteFs();
+  remote.write(remote.ummLog, ummStart('run 3 12:00:01'));
+  const { relaunch, mirror } = await tokenGame(t, remote);
+  assert.match(payload(await call('read_log')).content, /run 3 12:00:01/);
+
+  await relaunch();
+  remote.write(remote.ummLog, `${ummStart('run 4 13:30:07')}[Main] run 4 is up\n`);
+  const read = payload(await call('read_log', { lines: 1000 }));
+  assert.doesNotMatch(read.content, /run 3/, 'the previous game\'s lines were spliced into the new game\'s');
+  assert.ok((await fs.readFile(mirror.umm)).equals(remote.bytesOf(remote.ummLog)), 'the mirror is not the new game\'s log');
+  assertFenced();
+});
+
+test('onlyNew after a relaunch whose new log matches its position\'s guard bytes starts a new baseline', { timeout: 20000 }, async (t) => {
+  const remote = fakeRemoteFs();
+  remote.write(remote.ummLog, ummStart('run 3 12:00:01'));
+  const { relaunch } = await tokenGame(t, remote);
+  assert.equal(payload(await call('read_log', { onlyNew: true })).isBaseline, true);
+
+  await relaunch();
+  remote.write(remote.ummLog, `${ummStart('run 4 13:30:07')}[Main] run 4 is up\n`);
+  const after = payload(await call('read_log', { onlyNew: true }));
+  assert.equal(after.isBaseline, true, `the new game's log read as the old game's: ${after.content}`);
+  assert.match(after.content, /\[Main\] run 4 is up$/);
+  assertFenced();
+});
+
+test('onlyNew stuck to the UMM mirror for want of a player log re-chooses the player log after a relaunch', { timeout: 20000 }, async (t) => {
+  const remote = fakeRemoteFs();
+  remote.write(remote.ummLog, '[UMM] old game\n');
+  const { relaunch, mirror } = await tokenGame(t, remote);
+  assert.equal(payload(await call('read_log', { onlyNew: true })).path, mirror.umm);
+
+  await relaunch();
+  remote.write(remote.ummLog, '[UMM] new game\n');
+  remote.write(remote.playerLog, 'new game player line\n');
+  const after = payload(await call('read_log', { onlyNew: true }));
+  assert.deepEqual([after.path, after.isBaseline, after.content], [mirror.player, true, 'new game player line']);
+  assertFenced();
+});
+
+test('game_state keeps a mirror whose token file is unchanged and removes one whose token changed or cannot be read, sending nothing', { timeout: 20000 }, async (t) => {
+  const remote = fakeRemoteFs();
+  remote.write(remote.playerLog, 'old game\n');
+  remote.write(remote.ummLog, '[UMM] old game\n');
+  const { tokenFile, relaunch, mirror } = await tokenGame(t, remote);
+  payload(await call('read_log'));
+  const syncs = remote.callsOf('logSync').length;
+  const exists = async () => Promise.all([mirror.player, mirror.umm].map((file) => fs.stat(file).then(() => true, () => false)));
+
+  assert.deepEqual(payload(await call('game_state')).logs, mirror);
+  assert.deepEqual(await exists(), [true, true], 'a mirror of the game the token file names was removed');
+
+  await relaunch();
+  assert.deepEqual(payload(await call('game_state')).logs, mirror);
+  assert.deepEqual(await exists(), [false, false], 'the previous game\'s logs are still at the paths game_state gives');
+
+  remote.write(remote.playerLog, 'new game\n');
+  assert.equal(payload(await call('read_log')).content, 'new game');
+  await fs.rm(tokenFile);
+  payload(await call('game_state'));
+  assert.deepEqual(await exists(), [false, false], 'a mirror was kept with no token file to tell its game by');
+  assert.equal(remote.callsOf('logSync').length, syncs + 1, 'game_state synced the mirror');
+  assertFenced();
+});
+
+test('a re-declared remote leaves the earlier endpoint\'s mirror in place', { timeout: 20000 }, async (t) => {
+  const first = fakeRemoteFs();
+  first.write(first.playerLog, 'first\n');
+  const { mirror: firstMirror } = await tokenGame(t, first);
+  payload(await call('read_log'));
+  const second = fakeRemoteFs();
+  second.write(second.playerLog, 'second\n');
+  const { mirror: secondMirror } = await tokenGame(t, second);
+  assert.equal(payload(await call('read_log')).content, 'second');
+  assert.equal(await fs.readFile(secondMirror.player, 'utf8'), 'second\n');
+  assert.equal(await fs.readFile(firstMirror.player, 'utf8'), 'first\n', 'the earlier remote\'s mirror was removed');
+});
+
 // --- run_test_script -----------------------------------------------------------------------------
 
 test('a connection-level failure under a step is the game gone on a remote target, with no process read', { timeout: 30000 }, async (t) => {

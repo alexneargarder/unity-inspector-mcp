@@ -14,7 +14,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-import { COMMAND_CANCELED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, canceledError, defaultPort, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
+import { COMMAND_CANCELED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, canceledError, defaultPort, digestToken, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, readTokenFile, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
 import { captureCommandHelp, configuredGameHost, isLoopbackHost, parseStatStartTicks, remoteEndpoint, activeUmmLog, composeExtraLaunchArgs, forgetCommandHelp, gameBuild, gameDataLocations, setUnplaceableInstancesCheck, gameStartTime, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, isGameRunning, isWsl, killGame, listInstances, ownedGameProcesses, parseRemoteAddress, probeInstanceMode, readEndpointRecord, readValidatedPidfile, removeInstance, resolveLaunchCommand, runCommandCapture, spawnDetached, userGameOutOfReach } from './lib/game-process.js';
 import { INSTANCE_ID_ENV, NO_INSTANCE_REASONS, instanceConfig, launcherConfig, ownInstanceMode, steamConfig, withRoot } from './lib/instance.js';
 import { LAUNCH_REFUSED, PROFILE_ENV, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, withdrawWrapperArgs } from './lib/steam-launch.js';
@@ -33,9 +33,9 @@ import {
   unknownArgumentsProblem,
   withoutNullArguments,
 } from './lib/script-library.js';
-import { START_TIME_TOLERANCE_MS, fileIdOf, isPlayerLogName, linesBackward, readGuard, sameLogRun, sameRun } from './lib/log-delta.js';
+import { START_TIME_TOLERANCE_MS, fileIdOf, isPlayerLogName, linesBackward, markLogEnd, markedStart, readGuard, sameLogRun, sameRun } from './lib/log-delta.js';
 import { changedSince, serverCodeFiles } from './lib/stale-code.js';
-import { logMirrorPaths, withLogMirrors } from './lib/remote-files.js';
+import { checkedLogMirrorPaths, logMirrorPaths, mirroredGame, removeLogMirror, withLogMirrors } from './lib/remote-files.js';
 import { forgetLaunchRecords, lastLaunch, launchRecordsWritten, recordLaunch } from './lib/launch-record.js';
 import { launchOutputFile } from './lib/session-stores.js';
 import { isMainModule } from './lib/main-module.js';
@@ -364,14 +364,38 @@ function logOverride() {
   return (process.env.UNITY_INSPECTOR_LOG || '').trim();
 }
 
+let instanceMirror = null;
+const heldMirrors = new Map();
+
+function dropMirror(endpoint) {
+  if (endpoint !== instanceMirror && !heldMirrors.has(endpoint)) removeLogMirror(endpoint).catch(() => {});
+}
+
 function mirroredEndpoint(config = activeConfig()) {
-  if (config.placed?.host) return remoteEndpoint({ host: config.placed.host, port: config.placed.port });
+  if (config.placed?.host) {
+    const endpoint = remoteEndpoint({ host: config.placed.host, port: config.placed.port });
+    const earlier = instanceMirror;
+    instanceMirror = endpoint;
+    if (earlier !== null && earlier !== endpoint) dropMirror(earlier);
+    return endpoint;
+  }
   if (!config.remote || logOverride()) return null;
   return remoteEndpoint({ host: config.remote.host, port: config.declared ? config.remote.port : defaultPort() });
 }
 
-function instanceLogPaths(config) {
-  return config.placed?.host ? logMirrorPaths(mirroredEndpoint(config)) : { umm: config.ummLog, player: config.playerLog };
+function mirrorGame(config = activeConfig()) {
+  const endpoint = mirroredEndpoint(config);
+  return endpoint ? mirroredGame(endpoint) : null;
+}
+
+async function unsyncedMirrorPaths(config) {
+  const { token } = await readTokenFile(targetTokenSearch(config)(null));
+  const endpoint = mirroredEndpoint(config);
+  return endpoint ? checkedLogMirrorPaths(endpoint, digestToken(token)) : { umm: config.ummLog, player: config.playerLog };
+}
+
+async function instanceLogPaths(config) {
+  return config.placed?.host ? unsyncedMirrorPaths(config) : { umm: config.ummLog, player: config.playerLog };
 }
 
 function placedLogsRefusal(config) {
@@ -384,14 +408,35 @@ function placedLogsRefusal(config) {
   );
 }
 
+async function withHeldMirror(use) {
+  const endpoint = mirroredEndpoint();
+  if (endpoint === null || !activeConfig().placed) return use(endpoint);
+  heldMirrors.set(endpoint, (heldMirrors.get(endpoint) ?? 0) + 1);
+  try {
+    return await use(endpoint);
+  } finally {
+    const left = heldMirrors.get(endpoint) - 1;
+    if (left > 0) heldMirrors.set(endpoint, left);
+    else {
+      heldMirrors.delete(endpoint);
+      dropMirror(endpoint);
+    }
+  }
+}
+
 function withRemoteLogs(read) {
   const config = activeConfig();
   if (config.placed && !config.placed.host) throw placedLogsRefusal(config);
   const endpoint = mirroredEndpoint();
-  return endpoint ? withLogMirrors(unityClient, endpoint, () => read()) : read();
+  if (!endpoint) return read();
+  return withLogMirrors(unityClient, endpoint, () => {
+    // The sync's connect reread the endpoint record, which the launcher may have moved
+    const moved = mirroredEndpoint();
+    return moved === endpoint || moved === null ? read() : withLogMirrors(unityClient, moved, () => read());
+  });
 }
 
-async function ummLogSearch() {
+async function ummLogSearch(endpoint = null) {
   const override = logOverride();
   if (override) return { paths: [override], ummPaths: [], playerPaths: [], displays: [override], override: true };
 
@@ -401,7 +446,7 @@ async function ummLogSearch() {
     return { paths, ummPaths: [config.ummLog], playerPaths: [config.playerLog], displays: [...paths], override: false };
   }
   if (config.remote || config.placed?.host) {
-    const { player, umm } = logMirrorPaths(mirroredEndpoint(config));
+    const { player, umm } = logMirrorPaths(endpoint ?? mirroredEndpoint(config));
     return { paths: [player, umm], ummPaths: [umm], playerPaths: [player], displays: [player, umm], override: false };
   }
 
@@ -503,9 +548,9 @@ async function stuckLog(stickTo, paths, started, liveSince) {
   return { path: stickTo.path, mtimeMs: stat.mtimeMs };
 }
 
-async function selectLogs(detectUmmLog, startTime, stickTo) {
+async function selectLogs(detectUmmLog, startTime, stickTo, endpoint = null) {
   const config = activeConfig();
-  const search = await ummLogSearch();
+  const search = await ummLogSearch(endpoint);
 
   const started = await startTime(config);
   const liveSince = Number.isFinite(started) ? started - STALE_TOLERANCE_MS : null;
@@ -520,14 +565,14 @@ async function selectLogs(detectUmmLog, startTime, stickTo) {
     if (active) ummPaths = [active];
   }
 
-  const chosen = (await stuckLog(stickTo, search.paths, started, liveSince))
+  const chosen = (stickTo?.game === mirrorGame(config) ? await stuckLog(stickTo, search.paths, started, liveSince) : null)
     ?? (await preferredLog(search.playerPaths, ummPaths, liveSince))
     ?? (await newestExisting(search.paths));
   return { config, search, started, liveSince, chosen, ummPaths };
 }
 
-export async function resolveLogFile(detectUmmLog = activeUmmLog, startTime = gameStartTime, { stickTo = null } = {}) {
-  const { config, search, started, liveSince, chosen } = await selectLogs(detectUmmLog, startTime, stickTo);
+export async function resolveLogFile(detectUmmLog = activeUmmLog, startTime = gameStartTime, { stickTo = null, endpoint = null } = {}) {
+  const { config, search, started, liveSince, chosen } = await selectLogs(detectUmmLog, startTime, stickTo, endpoint);
   if (!chosen) return null;
 
   const modifiedAt = new Date(chosen.mtimeMs).toISOString();
@@ -635,24 +680,26 @@ function newLinesKey(config = activeConfig()) {
   return config.declared ? `remote ${remoteEndpoint(config.remote)}` : targetOf(config);
 }
 
-async function rememberNewLines(key, resolved, stat, offset) {
+async function rememberNewLines(key, resolved, stat, offset, game) {
   newLinesStates.set(key, {
     path: resolved.path,
     fileId: fileIdOf(stat),
     offset,
     guard: await readGuard(resolved.path, offset),
     started: resolved.started ?? null,
+    game,
   });
 }
 
 async function readNewLogLines(key, resolved, { reset, count, filter }) {
   const newLinesState = newLinesStates.get(key);
+  const game = mirrorGame();
   const logPath = resolved.path;
   const stat = await fs.stat(logPath);
   const fileSize = stat.size;
 
   if (reset) {
-    await rememberNewLines(key, resolved, stat, fileSize);
+    await rememberNewLines(key, resolved, stat, fileSize, game);
     return {
       ...logFileInfo(resolved),
       isBaseline: true,
@@ -661,7 +708,7 @@ async function readNewLogLines(key, resolved, { reset, count, filter }) {
     };
   }
 
-  const continuing = newLinesState?.path === logPath
+  const continuing = newLinesState?.path === logPath && newLinesState.game === game
     && (await sameLogRun(logPath, newLinesState, stat, resolved.started ?? null));
 
   if (!continuing) {
@@ -676,7 +723,7 @@ async function readNewLogLines(key, resolved, { reset, count, filter }) {
     const lines = end > start
       ? splitLogLines(window.subarray(start, end)).filter(lineFilter(filter)).slice(-(count ?? ONLY_NEW_BASELINE_LINES))
       : [];
-    await rememberNewLines(key, resolved, stat, from + end);
+    await rememberNewLines(key, resolved, stat, from + end, game);
     return {
       ...logFileInfo(resolved),
       isBaseline: true,
@@ -713,7 +760,7 @@ async function readNewLogLines(key, resolved, { reset, count, filter }) {
       message: "No new log entries",
     };
   }
-  await rememberNewLines(key, resolved, stat, chunkStart + complete.length);
+  await rememberNewLines(key, resolved, stat, chunkStart + complete.length, game);
 
   let lines = splitLogLines(complete).filter(lineFilter(filter));
   const droppedLines = count != null && lines.length > count ? lines.length - count : 0;
@@ -767,7 +814,7 @@ export function logFileInfo(resolved) {
 export async function targetLogPaths({ detectUmmLog = activeUmmLog, startTime = gameStartTime } = {}) {
   const config = activeConfig();
   if (config.isAgentInstance) return instanceLogPaths(config);
-  if (config.remote && !logOverride()) return logMirrorPaths(mirroredEndpoint(config));
+  if (config.remote && !logOverride()) return unsyncedMirrorPaths(config);
 
   let selection;
   try {
@@ -2265,6 +2312,7 @@ export function launcherExitWatcher(child) {
       if (signal) watcher.reason = `was killed by ${signal}`;
       else if (code !== 0) watcher.reason = `exited with status ${code}`;
       watcher.exited = { code, signal };
+      watcher.exitedAt = Date.now();
       if (watcher.reason) onFailure();
       resolve({ code, signal });
     });
@@ -2413,34 +2461,33 @@ async function launchOutputQuote(config, stderr) {
 
 // The launch log first, since it is the launcher's own account. It has to be this launch's: a log
 // left by an earlier run explains nothing about this one
-export async function launchFailureTail(config, stderr, notBeforeMs = null) {
-  const log = await launchLogTail(config, notBeforeMs);
+export async function launchFailureTail(config, stderr, logMark = null) {
+  const log = await launchLogTail(config, logMark);
   return (log ? `\n\nLast lines of ${config.launchLog}:\n${log}` : '') + (await launchOutputQuote(config, stderr));
 }
 
-export async function readFileTail(file, maxBytes) {
+export async function readFileTail(file, maxBytes, from = 0) {
   const handle = await fs.open(file, 'r');
   try {
     const { size } = await handle.stat();
-    const start = Math.max(0, size - maxBytes);
-    const buffer = Buffer.alloc(size - start);
+    const start = Math.max(from, size - maxBytes);
+    const buffer = Buffer.alloc(Math.max(0, size - start));
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
     const text = buffer.subarray(0, bytesRead).toString('utf8');
-    return start === 0 ? text : text.slice(text.indexOf('\n') + 1);
+    return start === from ? text : text.slice(text.indexOf('\n') + 1);
   } finally {
     await handle.close();
   }
 }
 
-export async function launchLogTail(config = activeConfig(), notBeforeMs = null) {
+// An early refusal leaves earlier launches' lines in launch.log, so only what follows the spawn's mark is this launch's
+export async function launchLogTail(config = activeConfig(), logMark = null) {
   if (!config.isAgentInstance) return null;
-  if (notBeforeMs !== null) {
-    const writtenAt = await fileMtimeMs(config.launchLog);
-    if (writtenAt === null || writtenAt < notBeforeMs) return null;
-  }
+  const from = logMark ? await markedStart(logMark) : 0;
+  if (from === null) return null;
   let text;
   try {
-    text = await readFileTail(config.launchLog, LAUNCH_LOG_TAIL_BYTES);
+    text = await readFileTail(config.launchLog, LAUNCH_LOG_TAIL_BYTES, from);
   } catch {
     return null;
   }
@@ -2604,6 +2651,7 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
       lastError,
       attempts,
       elapsed,
+      answeredPort: answeredAfterFailure ? lastPort : null,
     };
   }
 
@@ -3027,7 +3075,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
       ...(config.isAgentInstance
         ? {
             instance: { id: config.id, port: unityClient.port },
-            logs: instanceLogPaths(config),
+            logs: await instanceLogPaths(config),
           }
         : {}),
     });
@@ -3116,11 +3164,12 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
 
   let launcherStderr = null;
   let spawnedAt = null;
-  let exitedAt = null;
+  let launchLogMark = null;
   let spawned = 0;
   const spawnLauncher = async () => {
     try {
       const outputFile = launch.waitsOnExit ? launchOutputFile(config.isAgentInstance ? 'instance' : 'steam') : null;
+      launchLogMark = config.isAgentInstance ? await markLogEnd(config.launchLog).catch(() => null) : null;
       spawnedAt = Date.now();
       const child = await spawnDetached(launch.command, launch.args, {
         stderrTo: outputFile ? { file: outputFile, limitBytes: LAUNCH_OUTPUT_LIMIT_BYTES } : null,
@@ -3190,7 +3239,6 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
     })();
     const claim = claimed ? null : claimInstanceWhenCreated(config, wait);
     const exited = await wait;
-    if (exited) exitedAt = Date.now();
     launcherWaitedS = extended ? Number(((Date.now() - waitStart) / 1000).toFixed(1)) : launchTiming.instanceBudgetMs / 1000;
     if (claim) claimed = (await claim) !== null;
     return exited;
@@ -3274,13 +3322,13 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
         const what = exited === null
           ? `\`${launch.display}\` was still running after ${launcherWaitedS}s and was ` +
             `left to finish, and ${about}`
-          : `\`${launch.display}\` finished after ${((exitedAt - spawnedAt) / 1000).toFixed(1)}s and ${about}`;
+          : `\`${launch.display}\` finished after ${((watcher.exitedAt - spawnedAt) / 1000).toFixed(1)}s and ${about}`;
         return withTargetNotes({
           success: false,
           launchCommand: launch.display,
           state: "no-port",
           message: `${what}, so there is nothing to connect to.`
-            + (await launchFailureTail(config, launcherStderr, spawnedAt)),
+            + (await launchFailureTail(config, launcherStderr, launchLogMark)),
           ...(ignoredArgsNote ? { note: ignoredArgsNote } : {}),
         });
       }
@@ -3305,7 +3353,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
         message: `\`${launch.display}\` ${exited === null ? `was still running after ${launcherWaitedS}s` : 'exited cleanly'}, ` +
           `but the endpoint record at ${config.endpointFile} is an earlier run's, written ` +
           `${((spawnedAt - recordAt) / 1000).toFixed(1)}s before this launch started (${new Date(recordAt).toISOString()}), ` +
-          `so it says nothing of the game this launch started.` + (await launchFailureTail(config, launcherStderr, spawnedAt)),
+          `so it says nothing of the game this launch started.` + (await launchFailureTail(config, launcherStderr, launchLogMark)),
         ...(ignoredArgsNote ? { note: ignoredArgsNote } : {}),
       });
     }
@@ -3313,11 +3361,11 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
 
   if (vanilla) {
     const steamLead = nextTarget === 'steam' && hasInstance;
-    return vanillaOutcome({ signal, config, nextTarget, launch, carried, steamLead, watcher, launcherExited, launcherWaitedS, launcherStderr, spawnedAt, ignoredArgsNote, withTargetNotes });
+    return vanillaOutcome({ signal, config, nextTarget, launch, carried, steamLead, watcher, launcherExited, launcherWaitedS, launcherStderr, launchLogMark, ignoredArgsNote, withTargetNotes });
   }
 
   const waitsOnUserLaunch = !config.isAgentInstance && launch.waitsOnExit;
-  const poll = await pollUntilResponsive(
+  const poll = config.isAgentInstance && watcher.reason ? null : await pollUntilResponsive(
     config.isAgentInstance
       ? launchTiming.instanceBudgetMs
       : launch.waitsOnExit ? launchTiming.launchPollMs : launchTiming.steamStartMs,
@@ -3333,7 +3381,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
         : null,
     },
   );
-  if (poll.success) {
+  if (poll?.success) {
     const running = config.isAgentInstance ? await runningInstanceReport() : null;
     return withTargetNotes({
       success: true,
@@ -3342,7 +3390,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
       ...(config.isAgentInstance
         ? {
             instance: { id: config.id, port: unityClient.port },
-            logs: instanceLogPaths(config),
+            logs: await instanceLogPaths(config),
             ...(running ? { runningInstances: running } : {}),
           }
         : {}),
@@ -3350,7 +3398,19 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
     });
   }
 
-  const tail = await launchFailureTail(config, launcherStderr, spawnedAt);
+  const tail = await launchFailureTail(config, launcherStderr, launchLogMark);
+  if (config.isAgentInstance && (poll === null || poll.state === "launcher-failed")) {
+    return withTargetNotes({
+      success: false,
+      launchCommand: launch.display,
+      state: "launcher-failed",
+      message: `\`${launch.display}\` failed: the launcher ${watcher.reason} after ` +
+        `${((watcher.exitedAt - spawnedAt) / 1000).toFixed(1)}s` +
+        (poll?.answeredPort != null ? `, though port ${poll.answeredPort} answered` : '') + `.${tail}`,
+      ...(poll ? { lastError: poll.lastError } : {}),
+      ...(ignoredArgsNote ? { note: ignoredArgsNote } : {}),
+    });
+  }
   return withTargetNotes({
     success: false,
     launchCommand: launch.display,
@@ -3383,7 +3443,7 @@ export async function launchPending(watcher, config) {
   return running === false;
 }
 
-async function vanillaOutcome({ signal, config, nextTarget, launch, carried, steamLead, watcher, launcherExited, launcherWaitedS, launcherStderr, spawnedAt, ignoredArgsNote, withTargetNotes }) {
+async function vanillaOutcome({ signal, config, nextTarget, launch, carried, steamLead, watcher, launcherExited, launcherWaitedS, launcherStderr, launchLogMark, ignoredArgsNote, withTargetNotes }) {
   const label = config.isAgentInstance ? `instance ${config.id}` : 'Broforce';
   const noInspector = `Started ${label} without mods, so the Unity Inspector Mod is not loaded and nothing will ` +
     `answer on the inspector port. Relaunch it with ` +
@@ -3414,7 +3474,7 @@ async function vanillaOutcome({ signal, config, nextTarget, launch, carried, ste
     vanilla: true,
     state: "launcher-failed",
     message: `\`${launch.display}\` failed: the launch command ${watcher.reason}.` +
-      (await launchFailureTail(config, launcherStderr, spawnedAt)),
+      (await launchFailureTail(config, launcherStderr, launchLogMark)),
     ...note,
   });
   if (watcher.reason) return launcherFailed();
@@ -3437,7 +3497,7 @@ async function vanillaOutcome({ signal, config, nextTarget, launch, carried, ste
         `${confirmMs / 1000}s later — the game did not start, or exited as it started.` +
         likelyCauses(launch, 'no-process') +
         (await withdrawnArgsNote(launch)) +
-        (await launchFailureTail(config, launcherStderr, spawnedAt)),
+        (await launchFailureTail(config, launcherStderr, launchLogMark)),
       ...note,
     });
   }
@@ -4052,22 +4112,27 @@ async function callTool(request, signal) {
           throw new Error("Script name or path is required");
         }
         const running = { script };
-        const endpoint = mirroredEndpoint();
+        const config = activeConfig();
         activeTestScripts.add(running);
         try {
-          result = await compactTestScriptReply(
+          result = await withHeldMirror(async (endpoint) => compactTestScriptReply(
             await runTestScript(script, unityClient, {
               args: args.args ?? {},
-              logPaths: () => targetLogPaths(),
+              logPaths: endpoint ? () => logMirrorPaths(endpoint) : () => targetLogPaths(),
               gameStart: () => gameStartTime(activeConfig()),
               crashLog: (sinceMs) => gameStdoutTail(activeConfig(), sinceMs),
               refreshLogs: endpoint ? () => withLogMirrors(unityClient, endpoint) : null,
-              mirrorOutlivesGame: Boolean(endpoint && activeConfig().placed),
+              ...(endpoint && config.placed
+                ? {
+                    unfetchedLogs: `${targetDescription()} ended before its logs were synced after the run, so the run's lines ` +
+                      `were not fetched: its logs arrive here within about a minute after it ends, at ${config.playerLog} and ${config.ummLog}`,
+                  }
+                : {}),
               toolArguments: toolArguments(),
               signal,
             }),
             { script },
-          );
+          ));
         } finally {
           activeTestScripts.delete(running);
         }
@@ -4134,10 +4199,11 @@ async function callTool(request, signal) {
         activeSweep = sweep;
 
         try {
-          const endpoint = mirroredEndpoint();
-          const withLog = endpoint ? (use) => withLogMirrors(unityClient, endpoint, () => use()) : null;
-          const run = await runCapture(captureOpts, unityClient, { resolveLog: resolveLogFile, withLog, signal, sweep });
-          result = captureReply(run, captureOpts);
+          result = await withHeldMirror(async (endpoint) => {
+            const withLog = endpoint ? (use) => withLogMirrors(unityClient, endpoint, () => use()) : null;
+            const resolveLog = () => resolveLogFile(activeUmmLog, gameStartTime, { endpoint });
+            return captureReply(await runCapture(captureOpts, unityClient, { resolveLog, withLog, signal, sweep }), captureOpts);
+          });
         } finally {
           if (activeSweep === sweep) activeSweep = null;
         }
