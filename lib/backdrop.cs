@@ -3,10 +3,19 @@
         "Projectile", "Shrapnel",
     };
     public static readonly string[] HiddenTypes = {
-        "ReactionBubble", "MapController", "ParallaxFollow", "ParallaxWeatherShifter", "HeroTransport", "Helicopter",
-        "EffectsHolderTheme", "AssMouthOrifice", "JungleSeagull",
+        "MapController", "ParallaxFollow", "ParallaxWeatherShifter", "HeroTransport", "Helicopter",
+        "AssMouthOrifice", "JungleSeagull", "HUDHeadGear",
     };
-    public static readonly string[] HiddenObjects = { "Cameras/RainHolder" };
+    public static readonly string[] HiddenObjects = { "Cameras/RainHolder", "EffectsContoller/AshHolder" };
+    public const string BubbleType = "ReactionBubble";
+    public static readonly string[] HiddenBubbleFields = {
+        "TestVanDammeAnim.player1Bubble", "TestVanDammeAnim.player2Bubble", "TestVanDammeAnim.player3Bubble",
+        "TestVanDammeAnim.player4Bubble", "TestVanDammeAnim.high5Bubble", "TestVanDammeAnim.kickPlayerBubble",
+        "EnemyAI.exclamationMark", "EnemyAI.questionMark", "PolymorphicAI.exclamationMark", "PolymorphicAI.questionMark",
+        "ScoutAI.ramboBubble", "RescueBro.saveMeBubble", "Pickupable.pickupFullBubble", "MobileSwitch.bubble",
+        "SwitchWithDetails.bubble", "SwitchWithCost.bubble", "TeleportDoor.bubble",
+        "EffectsController.ammoBubble", "EffectsController.promotedBubble",
+    };
     public static readonly string[] PlacedThrowableTypes = { "Coconut", "TrashBag" };
     public static readonly string[] MapRootTypes = { "MapController" };
     public static readonly string[] SkippedCameraLayers = { "UI", "FLUI", "Victory", "Cutscene" };
@@ -16,9 +25,11 @@
     private const int HiddenMark = 2;
     private const int ThrowableMark = 4;
     private const int MapRootMark = 8;
+    private const int BubbleMark = 16;
     private const int KeptScreenshots = 50;
 
     private static readonly Dictionary<Type, int> typeMarks = new Dictionary<Type, int>();
+    private static readonly Dictionary<Type, FieldInfo[]> bubbleFields = new Dictionary<Type, FieldInfo[]>();
 
     public static Color32 ParseColor(string hex)
     {
@@ -84,7 +95,48 @@
                 hide = false;
                 break;
             }
-            if ((marks & HiddenMark) != 0 || IsHiddenObject(t))
+            bool heldBubble = false;
+            if ((marks & BubbleMark) != 0)
+            {
+                MonoBehaviour[] own = t.GetComponents<MonoBehaviour>();
+                for (int i = 0; i < own.Length && !heldBubble; i++)
+                {
+                    if (own[i] == null || (TypeMarks(own[i].GetType()) & BubbleMark) == 0) continue;
+                    for (Transform up = t; up != null && !heldBubble; up = up.parent)
+                    {
+                        MonoBehaviour[] holders = up == t ? own : up.GetComponents<MonoBehaviour>();
+                        for (int j = 0; j < holders.Length && !heldBubble; j++)
+                        {
+                            if (holders[j] == null) continue;
+                            Type type = holders[j].GetType();
+                            FieldInfo[] fields;
+                            if (!bubbleFields.TryGetValue(type, out fields))
+                            {
+                                List<FieldInfo> found = new List<FieldInfo>();
+                                for (Type declaring = type; declaring != null; declaring = declaring.BaseType)
+                                {
+                                    for (int k = 0; k < HiddenBubbleFields.Length; k++)
+                                    {
+                                        string entry = HiddenBubbleFields[k];
+                                        int dot = entry.IndexOf('.');
+                                        if (entry.Substring(0, dot) != declaring.Name) continue;
+                                        FieldInfo field = declaring.GetField(entry.Substring(dot + 1),
+                                            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                                        if (field != null) found.Add(field);
+                                    }
+                                }
+                                fields = found.ToArray();
+                                bubbleFields[type] = fields;
+                            }
+                            for (int k = 0; k < fields.Length && !heldBubble; k++)
+                            {
+                                heldBubble = ReferenceEquals(fields[k].GetValue(holders[j]), own[i]);
+                            }
+                        }
+                    }
+                }
+            }
+            if ((marks & HiddenMark) != 0 || IsHiddenObject(t) || heldBubble)
             {
                 hide = true;
                 break;
@@ -119,6 +171,7 @@
             if (Listed(HiddenTypes, t.Name)) marks |= HiddenMark;
             if (Listed(PlacedThrowableTypes, t.Name)) marks |= ThrowableMark;
             if (Listed(MapRootTypes, t.Name)) marks |= MapRootMark;
+            if (t.Name == BubbleType) marks |= BubbleMark;
         }
         typeMarks[type] = marks;
         return marks;
@@ -223,7 +276,8 @@
                 // CopyFrom also takes the camera's transform and its targetTexture
                 temp.CopyFrom(cameras[i]);
                 temp.enabled = false;
-                temp.clearFlags = CameraClearFlags.Depth;
+                // The game's ground, background, foliage and sky cameras clear nothing and share one depth buffer
+                if (temp.clearFlags != CameraClearFlags.Nothing) temp.clearFlags = CameraClearFlags.Depth;
                 temp.targetTexture = target;
                 temp.Render();
             }

@@ -798,6 +798,26 @@ test('take_screenshot with backdrop sends the render as one execute_code and ans
   assert.match(lastRequest('execute_code').params.code, /Screenshot\("#00ff80"\);\n$/);
 });
 
+test('the backdrop render\'s lists hide UI bubbles by their owner\'s field, the deathmatch HUD and the ash, and keep effects', async () => {
+  const source = await fs.readFile(BACKDROP_SOURCE_PATH, 'utf-8');
+  const list = (name) => JSON.parse(`[${new RegExp(`\\b${name} = \\{([^}]*)\\}`).exec(source)[1].trim().replace(/,$/, '')}]`);
+
+  const hiddenTypes = list('HiddenTypes');
+  assert.ok(hiddenTypes.includes('HUDHeadGear'), 'the deathmatch head HUD rides on the bro');
+  assert.ok(!hiddenTypes.includes('ReactionBubble'), 'an ability bubble is an effect');
+  assert.ok(!hiddenTypes.includes('EffectsHolderTheme'), 'it holds the debris and gore emitters');
+  assert.ok(list('HiddenObjects').includes('EffectsContoller/AshHolder'));
+  assert.match(source, /BubbleType = "ReactionBubble";/);
+  assert.deepEqual(list('HiddenBubbleFields'), [
+    'TestVanDammeAnim.player1Bubble', 'TestVanDammeAnim.player2Bubble', 'TestVanDammeAnim.player3Bubble',
+    'TestVanDammeAnim.player4Bubble', 'TestVanDammeAnim.high5Bubble', 'TestVanDammeAnim.kickPlayerBubble',
+    'EnemyAI.exclamationMark', 'EnemyAI.questionMark', 'PolymorphicAI.exclamationMark', 'PolymorphicAI.questionMark',
+    'ScoutAI.ramboBubble', 'RescueBro.saveMeBubble', 'Pickupable.pickupFullBubble', 'MobileSwitch.bubble',
+    'SwitchWithDetails.bubble', 'SwitchWithCost.bubble', 'TeleportDoor.bubble',
+    'EffectsController.ammoBubble', 'EffectsController.promotedBubble',
+  ]);
+});
+
 test('take_screenshot with backdrop false or absent is the ordinary shot', async () => {
   for (const args of [{ backdrop: false }, { backdrop: null }, { backdrop: false, highlight: '/Player' }]) {
     const before = requests.length;
