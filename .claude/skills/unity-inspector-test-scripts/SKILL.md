@@ -33,6 +33,16 @@ Read the script format and every field in [scripts/README.md](https://github.com
 7. Repeat in `cleanup` every restore the steps make: settings, speed, pause, spawned objects, loaded scripts (`unload_script`, its `path` the `execute_script` step's `path` or an inline script's `name`), the run's records, and in a script that changes level, a reload of the level it started in. End `steps` with that same reload.
 8. Set `continueOnFailure: true` only when the steps are independent checks and every failure should be listed.
 
+## Recording a clip pair
+
+Use when a change to a bro, an ability or a movement is shown as a before and after video. The `record` key's fields are in the README's "Recording a Clip".
+
+1. Put everything the clip shows in the plan of the `simulate_input` step carrying `record`, a `sequence` or `tracks`: later steps run after the recording, and a server-timed step before it lands on a varying frame.
+2. Start each recording from the same state, a fresh launch of the game, since a block present only on a launch's first level load changes the bro's jump, and the first pause after a launch draws differently.
+3. Set `backdrop: "#404040"` when a bro is judged. Set `follow: false` when the clip must show displacement, such as a dash or a teleport, since a box following the bro on a plain backdrop shows a bro standing still.
+4. Call `run_test_script` once per build or setup with the same script and the same `record`, `clip` naming `<id>-before.mp4` for the first and `<id>-after.mp4` for the second, in a folder that exists.
+5. Read each reply's `clip`: `offscreenFrames` counts frames where the box ran past the screen's edge and `noCharacterFrames` frames where the player had no character; nothing counts the bro leaving the box, which a `follow: false` clip's sidecar `broX`/`broY` against the box show. A `realFps` below 30 or a long `longestFrameMs` means the run may differ from the other where the game reads real time. Fix the `box` or `offset` and rerun both clips when frames are flagged; rerun both when a run was slow.
+
 ## Reading a run
 
 1. A script with a bad key, param, placeholder or arg runs nothing, and the reply's error names the problem: fix the script and rerun.

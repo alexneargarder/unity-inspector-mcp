@@ -37,6 +37,7 @@
 - **expect** (optional): `success` (boolean), `contains` and `notContains` (substrings of the result). The step passes when every check holds, so a step can be expected to fail
 - **until** (optional, needs `expect`): `{ "timeout": <seconds>, "interval": <seconds, default 1> }` re-sends the step until its `expect` holds or the timeout passes
 - **report** (optional): `true` lifts the step's result, a JSON object, into the run's `report`
+- **record** (optional): marks the `simulate_input` step whose plan `run_test_script`'s `clip` records as a video; without `clip` it is ignored. See [Recording a Clip](#recording-a-clip)
 
 A key the format doesn't have, or a placeholder or arg that doesn't match, is rejected before the script runs.
 
@@ -45,6 +46,24 @@ A key the format doesn't have, or a placeholder or arg that doesn't match, is re
 Run one with `run_test_script`, giving `script` as a name in `tests/` (with or without `.json`) or an absolute path, and `args` for its arguments. `list_test_scripts` lists the scripts in `tests/` with the args each takes. The `example-*.json` scripts are short ones to start from.
 
 The reply has `passed`, any `report`, the log errors the run caused and a preview of each step; the whole run, every step's full result included, goes in `resultsFile` under `~/.local/state/unity-inspector-mcp/test-results/` (`UNITY_INSPECTOR_TEST_RESULTS_DIR` to choose another folder).
+
+## Recording a Clip
+
+Set `clip` to an absolute `.mp4` path and `run_test_script` records the plan of the step that carries `record`, as an H.264 clip at 30 frames a second of a box around the player's bro. That step has to be a `simulate_input` step, and its plan (usually a `sequence` or `tracks`) should hold everything you want in the clip. Placeholders only fill `params`, so the `record` values are used as written.
+
+- **seconds** (required): the clip's length, 1 to 30, in whole frames at 30 a second
+- **box** (default 24): half the box's size in world units, a number or `[halfWidth, halfHeight]`, each 1 to 256
+- **offset** (default `[0, 0]`): `[x, y]` in world units added to the box's center
+- **follow** (default `true`): the box follows the bro every frame, and `false` keeps it where it was on the first frame, which shows a dash or a teleport as movement across the box
+- **backdrop** (default `false`): `true`, `false` or a color as `#RRGGBB`, same as `take_screenshot`
+- **scale** (default 2): a whole number from 1 to 8, how much the encoded video is enlarged
+
+```json
+{ "command": "simulate_input", "params": { "sequence": [ { "action": "jump", "duration": 100 }, { "wait": 400 } ] },
+  "record": { "seconds": 3, "box": 32, "backdrop": "#404040" } }
+```
+
+Encoding needs ffmpeg with libx264, either `ffmpeg` on `PATH` or the program `UNITY_INSPECTOR_FFMPEG` points to. The reply's `clip` has the clip's pixel size and frame count, the real frame rate the game rendered at, and `sidecar`, the path to a per-frame record in the results folder.
 
 ## Scenarios for a Mod Change
 

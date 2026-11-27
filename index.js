@@ -30,6 +30,7 @@ import {
   readScriptSource,
   loadedScriptName,
   runTestScript,
+  testResultsFile,
   unknownArgumentsProblem,
   withoutNullArguments,
 } from './lib/script-library.js';
@@ -2159,6 +2160,7 @@ function toolDefinitions({ launchHelp = "" } = {}) {
           properties: {
             script: { type: "string", description: "Name from scripts/tests/ or absolute path" },
             args: { type: "object", description: "Values for the script's {{name}} placeholders" },
+            clip: { type: "string", description: "Absolute .mp4 path: record the 'record' step" },
           },
           required: ["script"],
         },
@@ -4113,11 +4115,14 @@ async function callTool(request, signal) {
         }
         const running = { script };
         const config = activeConfig();
+        const resultsFile = testResultsFile(script);
         activeTestScripts.add(running);
         try {
           result = await withHeldMirror(async (endpoint) => compactTestScriptReply(
             await runTestScript(script, unityClient, {
               args: args.args ?? {},
+              clip: args.clip,
+              resultsFile,
               logPaths: endpoint ? () => logMirrorPaths(endpoint) : () => targetLogPaths(),
               gameStart: () => gameStartTime(activeConfig()),
               crashLog: (sinceMs) => gameStdoutTail(activeConfig(), sinceMs),
@@ -4131,7 +4136,7 @@ async function callTool(request, signal) {
               toolArguments: toolArguments(),
               signal,
             }),
-            { script },
+            { script, resultsFile },
           ));
         } finally {
           activeTestScripts.delete(running);

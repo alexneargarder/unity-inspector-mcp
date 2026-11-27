@@ -117,12 +117,12 @@ Claude Code loads each when a file matching its `paths:` is read; otherwise read
 - `.claude/rules/game-cli.md` — `game.js`: its commands, socket, line protocol, canceling, `serve`'s start, its ends and what they remove, what `call` and `stop` print, exit statuses
 - `.claude/rules/tool-behavior.md` — per-tool behavior and reply fields, argument checking, `list_enemies`, the `execute_code` contract
 - `.claude/rules/input.md` — `simulate_input`: plan limits, frame reads, takeover, stops, tracks, which controller reads a press, the pause rule, bindings
-- `.claude/rules/scripts.md` — the C# script library, `execute_script`, `run_test_script`'s shape, cleanup and `logs`
+- `.claude/rules/scripts.md` — the C# script library, `execute_script`, `run_test_script`'s shape, cleanup and `logs`, and its `clip` recordings
 - `.claude/rules/logs.md` — `read_log`: which file, in what order, staleness, an instance's logs, `onlyNew`
 - `.claude/rules/remote.md` — the remote game target, and what of it an instance on another machine shares: declaration, the env path, reach, the token search and the connection's failure replies, the `run-script.js` client, file transfers and local copies, screenshots, the log mirror, `run_test_script` and `capture_animations` on it, restart
 - `.claude/rules/testing.md` — the test fixtures and fences, the wrapper harness and stubs, the in-game set to run before a pull request, the rule for changes
 
 ## Folder AGENTS.md files
 
-- `lib/AGENTS.md` — the TCP protocol and command queue, the animation-capture sweep driver (claim, cutscenes, swap), the backdrop render, the remote file transfers and the shared command and log helpers
+- `lib/AGENTS.md` — the TCP protocol and command queue, the animation-capture sweep driver (claim, cutscenes, swap), the backdrop render, the clip recorder, the remote file transfers and the shared command and log helpers
 - `lib/animation-capture/AGENTS.md` — animation-capture state lists and the in-game capture script's mechanics

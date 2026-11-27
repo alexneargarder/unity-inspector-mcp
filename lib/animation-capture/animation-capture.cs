@@ -21,8 +21,6 @@ public class AnimationCapture : MonoBehaviour
     private const string CaptureFile = "capture.json";
     private const string NoPixelFailure = "the character's renderers contributed no pixel to the crop";
     private const string StartupFailure = "animation-capture startup failed: ";
-    // Every compile is its own assembly with its own statics
-    private const string LiveSlot = "UnityInspector.AnimationCapture.Live";
     private const int MaxChangeFrameDepth = 16;
     private const int RecallFrames = 10;
 
@@ -198,11 +196,10 @@ public class AnimationCapture : MonoBehaviour
     private readonly List<string> damageOrder = new List<string>();
     private readonly Dictionary<string, int[]> damageCalls = new Dictionary<string, int[]>();
 
-    private RenderTexture captureTexture;
-    private RenderTexture contributionTexture;
+    private SceneCrop sceneCrop;
+    private SceneCrop contributionCrop;
     private bool backdropOn;
     private Color32 backdropColor;
-    private Camera backdropCamera;
 
     private static void Log(string message)
     {
@@ -249,8 +246,8 @@ public class AnimationCapture : MonoBehaviour
         AnimationCapture created = null;
         try
         {
-            string running = LiveSweep(claim);
-            if (running != null) throw new Exception("another animation-capture sweep, into " + running + ", is running in this game: wait for it to finish");
+            string running = LiveClaim.Holder(claim);
+            if (running != null) throw new Exception("another animation-capture sweep or clip recording, into " + running + ", holds this game: wait for it to finish");
             if (string.IsNullOrEmpty(outDir)) throw new Exception("outDir is required");
 
             try
@@ -298,14 +295,17 @@ public class AnimationCapture : MonoBehaviour
             instance.sweepParams = parameters ?? new JObject();
             instance.sweepParams["allowSideEffects"] = !suppress;
             instance.sweepParams["box"] = boxSize;
+            Camera backdropCamera = null;
             if (backdrop != "")
             {
                 instance.backdropOn = true;
                 instance.backdropColor = color;
-                instance.backdropCamera = PlainBackdrop.CreateCamera();
-                ScriptContext.GameObjects.Add(instance.backdropCamera.gameObject);
+                backdropCamera = PlainBackdrop.CreateCamera();
+                ScriptContext.GameObjects.Add(backdropCamera.gameObject);
             }
-            AppDomain.CurrentDomain.SetData(LiveSlot, new object[] { go, outDir });
+            instance.sceneCrop = new SceneCrop(backdropCamera, color, Log);
+            instance.contributionCrop = new SceneCrop(backdropCamera, color, Log);
+            LiveClaim.Take(go, outDir);
 
             SuppressBubbles();
             TrackEffectRequests();
@@ -330,40 +330,12 @@ public class AnimationCapture : MonoBehaviour
         }
     }
 
-    private static string LiveSweep(string ownClaim)
-    {
-        object[] live = AppDomain.CurrentDomain.GetData(LiveSlot) as object[];
-        string held = null;
-        if (live != null && live.Length == 2 && (live[0] as GameObject) != null) held = "" + live[1];
-        if (live != null && live.Length == 3 && live[0] is string && live[2] is float && (string)live[0] != ownClaim
-            && (float)live[2] > Time.realtimeSinceStartup) held = "" + live[1];
-        return held;
-    }
-
     private static string OtherBro(TestVanDammeAnim hero, int player, string requested)
     {
         if (string.IsNullOrEmpty(requested)) return null;
         string current = SwapBrosIntegration.GetLiveBroName(hero);
         if (current != null && string.Equals(current.Trim(), requested.Trim(), StringComparison.OrdinalIgnoreCase)) return null;
         return "player " + player + " holds '" + current + "', not the requested '" + requested + "', so nothing was swept";
-    }
-
-    private void ReleaseLiveSlot()
-    {
-        object[] live = AppDomain.CurrentDomain.GetData(LiveSlot) as object[];
-        if (live != null && live.Length == 2 && live[0] as GameObject == gameObject)
-        {
-            AppDomain.CurrentDomain.SetData(LiveSlot, null);
-        }
-    }
-
-    private void HoldLiveSlot()
-    {
-        object[] live = AppDomain.CurrentDomain.GetData(LiveSlot) as object[];
-        if (live == null || live.Length != 2 || live[0] as GameObject != gameObject) return;
-        AppDomain.CurrentDomain.SetData(LiveSlot, holdSeconds > 0f && claimToken != ""
-            ? new object[] { claimToken, outDir, Time.realtimeSinceStartup + holdSeconds }
-            : null);
     }
 
     private static void CheckStripSize(JArray stateList, int cellSize, float boxSize)
@@ -406,7 +378,7 @@ public class AnimationCapture : MonoBehaviour
         ReleaseFacing();
         RestoreOverlays();
         ReleaseBubbles();
-        ReleaseLiveSlot();
+        LiveClaim.Release(gameObject);
     }
 
     private static void SuppressBubbles()
@@ -692,7 +664,7 @@ public class AnimationCapture : MonoBehaviour
         instance.ReleaseBubbles();
         instance.DisposeCells();
         instance.ReleaseCaptureTexture();
-        instance.ReleaseLiveSlot();
+        LiveClaim.Release(instance.gameObject);
         if (interrupted) instance.WriteCapture(false);
         instance = null;
     }
@@ -715,7 +687,7 @@ public class AnimationCapture : MonoBehaviour
         HoldFacing();
         SnapshotBro();
 
-        cropCenter = Vec(CropCenterOf(GetSprite()));
+        cropCenter = Vec(SceneCrop.CropCenterOf(character.transform, GetSprite()));
         if (EndRecalls() == null) StartSweep();
     }
 
@@ -759,7 +731,7 @@ public class AnimationCapture : MonoBehaviour
     private string EndRecalls()
     {
         SpriteSM body = GetSprite();
-        List<TestVanDammeAnim> recalled = ProbeOverlaps(body, CropCenterOf(body));
+        List<TestVanDammeAnim> recalled = ProbeOverlaps(body, SceneCrop.CropCenterOf(character.transform, body));
         FieldInfo counter = AccessTools.Field(typeof(TestVanDammeAnim), "recallCounter");
 
         for (int i = 0; i < recalled.Count; i++)
@@ -1337,7 +1309,7 @@ public class AnimationCapture : MonoBehaviour
             JObject frame = new JObject();
             frame["step"] = currentValues[index].DeepClone();
 
-            Vector3 center = CropCenterOf(GetSprite());
+            Vector3 center = SceneCrop.CropCenterOf(character.transform, GetSprite());
             NoteCrop(center);
             if (leakCheckPending)
             {
@@ -1495,7 +1467,7 @@ public class AnimationCapture : MonoBehaviour
             sheet.Create();
             // The sheet is not CPU-readable, so it is read back through a render texture
             Graphics.Blit(texture, sheet);
-            Color32[] pixels = ReadRegion(sheet, left, bottom, width, height);
+            Color32[] pixels = SceneCrop.ReadRegion(sheet, left, bottom, width, height);
             for (int i = 0; i < pixels.Length; i++)
             {
                 if (pixels[i].a != 0) opaque++;
@@ -1504,7 +1476,7 @@ public class AnimationCapture : MonoBehaviour
         finally
         {
             RenderTexture.active = previousActive;
-            ReleaseTexture(sheet);
+            SceneCrop.ReleaseTexture(sheet);
         }
 
         opaqueByCell[key] = opaque;
@@ -1630,7 +1602,7 @@ public class AnimationCapture : MonoBehaviour
         RestoreOverlays();
         ReleaseBubbles();
         ReleaseCaptureTexture();
-        HoldLiveSlot();
+        LiveClaim.Hold(gameObject, claimToken, outDir, holdSeconds);
 
         if (!WriteCapture(sweepStarted)) fatal = fatal ?? "writing " + CaptureFile + " failed";
 
@@ -2230,7 +2202,7 @@ public class AnimationCapture : MonoBehaviour
             return true;
         }
 
-        if (character != null) min = CropCenterOf(GetSprite());
+        if (character != null) min = SceneCrop.CropCenterOf(character.transform, GetSprite());
         else if (lastCropKnown) min = lastCropCenter;
         else
         {
@@ -2718,48 +2690,16 @@ public class AnimationCapture : MonoBehaviour
         offscreen = true;
         contributionFailure = null;
 
-        Camera cam = Camera.main;
-        if (cam == null) cam = Camera.current;
-
-        if (cam != null)
+        SceneCrop.Box area = SceneCrop.Project(center, box, box);
+        if (area != null && area.OnScreen)
         {
-            Vector3 a = cam.WorldToScreenPoint(new Vector3(center.x - box, center.y - box, center.z));
-            Vector3 b = cam.WorldToScreenPoint(new Vector3(center.x + box, center.y + box, center.z));
+            offscreen = false;
 
-            float left = Mathf.Min(a.x, b.x);
-            float bottom = Mathf.Min(a.y, b.y);
-            float width = Mathf.Abs(b.x - a.x);
-            float height = Mathf.Abs(b.y - a.y);
-
-            int readX = Mathf.Clamp(Mathf.FloorToInt(left), 0, Screen.width);
-            int readY = Mathf.Clamp(Mathf.FloorToInt(bottom), 0, Screen.height);
-            int readW = Mathf.Clamp(Mathf.CeilToInt(left + width), 0, Screen.width) - readX;
-            int readH = Mathf.Clamp(Mathf.CeilToInt(bottom + height), 0, Screen.height) - readY;
-
-            if (readW > 0 && readH > 0 && width > 0f && height > 0f)
-            {
-                offscreen = false;
-
-                List<Renderer> hidden = backdropOn ? PlainBackdrop.HiddenRenderers() : null;
-                captureTexture = ScreenSizedTexture(captureTexture);
-                RenderScene(captureTexture, hidden);
-                Color32[] source = ReadRegion(captureTexture, readX, readY, readW, readH);
-                contributionFailure = CheckContribution(source, readX, readY, readW, readH, hidden);
-
-                // Screen space and Texture2D space are both bottom-left origin, so the strip comes out upright
-                for (int y = 0; y < cellPx; y++)
-                {
-                    int sy = Mathf.FloorToInt(bottom + (y + 0.5f) * height / cellPx) - readY;
-                    if (sy < 0 || sy >= readH) continue;
-
-                    for (int x = 0; x < cellPx; x++)
-                    {
-                        int sx = Mathf.FloorToInt(left + (x + 0.5f) * width / cellPx) - readX;
-                        if (sx < 0 || sx >= readW) continue;
-                        pixels[y * cellPx + x] = source[sy * readW + sx];
-                    }
-                }
-            }
+            List<Renderer> hidden = backdropOn ? PlainBackdrop.HiddenRenderers() : null;
+            if (sceneCrop.RenderScene(hidden) == 0) NoteNoCamera();
+            Color32[] source = sceneCrop.Read(area);
+            contributionFailure = CheckContribution(source, area, hidden);
+            SceneCrop.Resample(source, area, pixels, cellPx, cellPx);
         }
 
         if (AnyWritten(pixels)) stateSawWritten = true;
@@ -2769,27 +2709,7 @@ public class AnimationCapture : MonoBehaviour
         return cell;
     }
 
-    private static Color32[] ReadRegion(RenderTexture target, int x, int y, int width, int height)
-    {
-        RenderTexture previousActive = RenderTexture.active;
-        Texture2D raw = new Texture2D(width, height, TextureFormat.RGBA32, false);
-
-        try
-        {
-            RenderTexture.active = target;
-            raw.ReadPixels(new Rect(x, y, width, height), 0, 0);
-            raw.Apply();
-            // GetPixels32 returns a copy, so raw can be destroyed after it
-            return raw.GetPixels32();
-        }
-        finally
-        {
-            RenderTexture.active = previousActive;
-            UnityEngine.Object.Destroy(raw);
-        }
-    }
-
-    private string CheckContribution(Color32[] withCharacter, int x, int y, int width, int height, List<Renderer> hidden)
+    private string CheckContribution(Color32[] withCharacter, SceneCrop.Box area, List<Renderer> hidden)
     {
         Renderer[] renderers = character.GetComponentsInChildren<Renderer>(false);
         List<Renderer> disabled = new List<Renderer>();
@@ -2809,9 +2729,8 @@ public class AnimationCapture : MonoBehaviour
 
             if (disabled.Count == 0) return "the character has no enabled renderer";
 
-            contributionTexture = ScreenSizedTexture(contributionTexture);
-            RenderScene(contributionTexture, hidden);
-            withoutCharacter = ReadRegion(contributionTexture, x, y, width, height);
+            if (contributionCrop.RenderScene(hidden) == 0) NoteNoCamera();
+            withoutCharacter = contributionCrop.Read(area);
         }
         finally
         {
@@ -2852,52 +2771,6 @@ public class AnimationCapture : MonoBehaviour
         return false;
     }
 
-    // ReadPixels off the backbuffer comes back as zeroed memory for seconds after a level load, and
-    // whenever the window is not being presented at all, while the cameras themselves render fine.
-    // So the sweep drives the render itself: every camera that draws to the screen is pointed at one
-    // texture, in depth order, and each clears or composites into it exactly as it would on screen.
-    private void RenderScene(RenderTexture target, List<Renderer> hidden)
-    {
-        if (backdropOn)
-        {
-            if (PlainBackdrop.Render(target, backdropCamera, backdropColor, hidden) == 0) NoteNoCamera();
-            return;
-        }
-
-        RenderTexture previousActive = RenderTexture.active;
-        try
-        {
-            RenderTexture.active = target;
-            GL.Clear(true, true, Color.clear);
-        }
-        finally
-        {
-            RenderTexture.active = previousActive;
-        }
-
-        List<Camera> cameras = ScreenCameras();
-        if (cameras.Count == 0) NoteNoCamera();
-
-        for (int i = 0; i < cameras.Count; i++)
-        {
-            Camera cam = cameras[i];
-            try
-            {
-                cam.targetTexture = target;
-                cam.Render();
-            }
-            catch (Exception ex)
-            {
-                Log("Could not render " + cam.name + ": " + ex.Message);
-            }
-            finally
-            {
-                // Every camera in the list drew to the screen, so the target it goes back to is none
-                cam.targetTexture = null;
-            }
-        }
-    }
-
     private void NoteNoCamera()
     {
         if (noCameraLogged) return;
@@ -2905,65 +2778,10 @@ public class AnimationCapture : MonoBehaviour
         Log("No screen camera to render: the crops will be empty");
     }
 
-    private static RenderTexture ScreenSizedTexture(RenderTexture texture)
-    {
-        if (texture != null && texture.width == Screen.width && texture.height == Screen.height) return texture;
-        ReleaseTexture(texture);
-
-        RenderTexture created = new RenderTexture(Mathf.Max(1, Screen.width), Mathf.Max(1, Screen.height), 24);
-        created.Create();
-        return created;
-    }
-
-    // Camera.allCameras is the enabled ones. A camera that already has a targetTexture is part of
-    // the game's own pipeline — lighting, distortion, the effect passes — and is left alone: it has
-    // been rendered by the game's loop already, and pointing it somewhere else would break it.
-    private static List<Camera> ScreenCameras()
-    {
-        List<Camera> chosen = new List<Camera>();
-        Camera[] all = Camera.allCameras;
-
-        for (int i = 0; i < all.Length; i++)
-        {
-            if (all[i] != null && all[i].targetTexture == null) chosen.Add(all[i]);
-        }
-
-        chosen.Sort(new Comparison<Camera>(CompareByDepth));
-        return chosen;
-    }
-
-    private static int CompareByDepth(Camera a, Camera b)
-    {
-        return a.depth.CompareTo(b.depth);
-    }
-
     private void ReleaseCaptureTexture()
     {
-        ReleaseTexture(captureTexture);
-        captureTexture = null;
-        ReleaseTexture(contributionTexture);
-        contributionTexture = null;
-    }
-
-    private static void ReleaseTexture(RenderTexture texture)
-    {
-        if (texture == null) return;
-
-        if (RenderTexture.active == texture) RenderTexture.active = null;
-        texture.Release();
-        UnityEngine.Object.Destroy(texture);
-    }
-
-    // The sprite quad sits at the character transform plus the sprite's own offset and anchor, so
-    // centering on the transform alone puts the art in the top half of the cell.
-    private Vector3 CropCenterOf(SpriteSM sprite)
-    {
-        Vector3 center = character.transform.position;
-        if (sprite == null) return center;
-
-        Vector2 anchor = (sprite.topLeft + sprite.bottomRight) * 0.5f;
-        Vector3 local = sprite.offset + new Vector3(anchor.x, anchor.y, 0f);
-        return center + character.transform.TransformVector(local);
+        if (sceneCrop != null) sceneCrop.Release();
+        if (contributionCrop != null) contributionCrop.Release();
     }
 
     private void WriteStrip(string name)
@@ -3254,4 +3072,6 @@ public class AnimationCapture : MonoBehaviour
     #endregion
 
     // #include PlainBackdrop
+    // #include SceneCrop
+    // #include LiveClaim
 }

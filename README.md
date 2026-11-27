@@ -87,6 +87,7 @@ All of these are optional and go in the `env` block. `~/.local/state` below mean
 | `UNITY_INSPECTOR_TOKEN_FILE` | searched for | Path to the token file the mod writes. |
 | `UNITY_INSPECTOR_LOG` | searched for | Path to the log `read_log` reads. |
 | `UNITY_INSPECTOR_TEST_RESULTS_DIR` | `~/.local/state/unity-inspector-mcp/test-results` | Folder `run_test_script` writes full results under. |
+| `UNITY_INSPECTOR_FFMPEG` | `ffmpeg` on `PATH` | The encoder `run_test_script`'s `clip` recordings use; it needs libx264. |
 | `UNITY_INSPECTOR_REMOTE_DIR` | `~/.local/state/unity-inspector-mcp/remote` | Folder files fetched from a game on another machine go under. |
 | `UNITY_INSPECTOR_LAUNCHES_DIR` | `~/.local/state/unity-inspector-mcp/launches` | Folder each session's record of its last launch goes in. |
 

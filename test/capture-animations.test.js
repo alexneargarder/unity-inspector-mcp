@@ -14,6 +14,7 @@ import {
   DEFAULT_SETTLE_MS,
   DEFAULT_STATES_PATH,
   SCRIPT_PATH,
+  SCRIPT_INCLUDES,
   DEFAULT_SWAP_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
   LIVE_SWEEP_SLOT,
@@ -60,7 +61,7 @@ import {
   teardownGame,
   waitForSweepable,
 } from '../lib/animation-capture.js';
-import { BACKDROP_SOURCE_PATH } from '../lib/backdrop.js';
+import { INCLUDE_SOURCES } from '../lib/script-include.js';
 import { UnityInspectorClient, commandTimeout } from '../lib/unity-client.js';
 import { CSHARP_SCRIPTS_DIR, SCRIPTS_DIR, listCSharpScripts } from '../lib/script-library.js';
 import { startStubServer, reply } from './support/stub-server.js';
@@ -793,7 +794,7 @@ test('a second claim while one is held is refused before anything changes the ga
   const second = await captureOptionsFor(t, { bro: 'Rambro', level: { campaignIndex: 1, levelIndex: 0 } });
   await assert.rejects(
     runCapture(second, client, { pollMs: 5 }),
-    (err) => err.message.startsWith(`Another animation-capture sweep, into ${first.gameOut}, is running in this game: wait for it to finish. This sweep changed nothing.`),
+    (err) => err.message.startsWith(`Another animation-capture sweep or clip recording, into ${first.gameOut}, holds this game: wait for it to finish. This sweep changed nothing.`),
   );
   const secondSent = seen.slice(before).filter((request) => request.method !== 'game_state').map((request) => request.method);
   assert.deepEqual(secondSent, ['ping', 'execute_code'], 'no level load, no swap, no release, no script');
@@ -803,7 +804,10 @@ test('a second claim while one is held is refused before anything changes the ga
   assert.equal((await firstRun).outcome.status, 'done', 'the first run sweeps undisturbed');
 
   const script = await fs.readFile(SCRIPT_PATH, 'utf-8');
-  assert.ok(script.includes(`LiveSlot = "${LIVE_SWEEP_SLOT}"`), 'the claim is made on the slot the script reads');
+  const claimRule = await fs.readFile(INCLUDE_SOURCES.LiveClaim, 'utf-8');
+  assert.ok(claimRule.includes(`Slot = "${LIVE_SWEEP_SLOT}"`), 'the claim is made on the slot the script reads');
+  assert.ok(SCRIPT_INCLUDES.includes('LiveClaim'), 'the script takes the shared claim rule');
+  assert.match(script, /string running = LiveClaim\.Holder\(claim\);/);
   assert.match(script, /string claim = ScriptContext\.GetArg\("claim", ""\);/);
 });
 
@@ -2667,7 +2671,7 @@ test('the capture script ends recalls before its probe', async () => {
   inOrder(begin, 'Time.timeScale = 0f;', 'EndRecalls()', 'the clock handling comes first, as before');
 
   const endRecalls = between('private string EndRecalls()', 'private void HoldBubbles()');
-  assert.match(endRecalls, /ProbeOverlaps\(body, CropCenterOf\(body\)\)/, 'the recalled bros are the ones the overlap probe finds in the crop');
+  assert.match(endRecalls, /ProbeOverlaps\(body, SceneCrop\.CropCenterOf\(character\.transform, body\)\)/, 'the recalled bros are the ones the overlap probe finds in the crop');
   assert.match(endRecalls, /AccessTools\.Field\(typeof\(TestVanDammeAnim\), "recallCounter"\)/);
   assert.match(endRecalls, /counter\.SetValue\(recalled\[i\], 2f\)/, 'each one\'s recall is pushed past its end for its own Update to destroy it');
 
@@ -2809,7 +2813,7 @@ test('runCapture turns the script suppression off only when side effects are all
   assert.equal('suppress' in argsOf(), false, 'the script defaults to suppressing');
 });
 
-test('runCapture hands the script a backdrop and always sends the shared render nested in its class', { timeout: 20000 }, async (t) => {
+test('runCapture hands the script a backdrop and always sends the shared render and crop nested in its class', { timeout: 20000 }, async (t) => {
   const dir = await tempDir(t);
   const statesPath = path.join(dir, 'input-states.json');
   const outDir = path.join(dir, 'out');
@@ -2833,22 +2837,30 @@ test('runCapture hands the script a backdrop and always sends the shared render 
   const copiedBackdrop = async () => JSON.parse(await fs.readFile(path.join(outDir, STATES_COPY_NAME), 'utf-8')).params.backdrop;
   const run = (extra) => runCapture({ ...base, ...extra }, client, { pollMs: 5 });
   const script = await fs.readFile(SCRIPT_PATH, 'utf-8');
-  const nested = `public class PlainBackdrop\n{\n${await fs.readFile(BACKDROP_SOURCE_PATH, 'utf-8')}}\n`;
+  const nestedClass = async (name) => `public class ${name}\n{\n${await fs.readFile(INCLUDE_SOURCES[name], 'utf-8')}}\n`;
+  const backdrop = await nestedClass('PlainBackdrop');
+  const crop = await nestedClass('SceneCrop');
+  const claimRule = await nestedClass('LiveClaim');
 
   await run({ backdrop: '#00FF00' });
   assert.equal(sentScript().args.backdrop, '#00FF00');
   assert.equal(await copiedBackdrop(), '#00FF00');
   const { source } = sentScript();
-  assert.ok(source.includes(nested), 'the shared source wrapped in a class');
-  assert.doesNotMatch(source, /\/\/ #include PlainBackdrop/);
-  assert.ok(source.indexOf(nested) > source.indexOf('public class AnimationCapture'), 'nested in the capture class');
-  assert.equal(source.length, script.length - '    // #include PlainBackdrop'.length + nested.length, 'only the include line is replaced');
+  assert.deepEqual(SCRIPT_INCLUDES, ['PlainBackdrop', 'SceneCrop', 'LiveClaim']);
+  assert.ok(source.includes(backdrop), 'the shared render wrapped in a class');
+  assert.ok(source.includes(crop), 'the shared crop wrapped in a class');
+  assert.ok(source.includes(claimRule), 'the shared claim rule wrapped in a class');
+  assert.doesNotMatch(source, /\/\/ #include/);
+  assert.ok(source.indexOf(backdrop) > source.indexOf('public class AnimationCapture'), 'nested in the capture class');
+  assert.ok(source.endsWith(`${backdrop}\n${crop}\n${claimRule}\n}\n`), 'the classes close the capture class, in their include lines\' order');
+  assert.equal(source.length, script.length - '    // #include PlainBackdrop'.length - '    // #include SceneCrop'.length - '    // #include LiveClaim'.length
+    + backdrop.length + crop.length + claimRule.length, 'only the include lines are replaced');
 
   seen.length = 0;
   await run({ backdrop: null });
   assert.equal('backdrop' in sentScript().args, false);
   assert.equal(await copiedBackdrop(), null);
-  assert.ok(sentScript().source.includes(nested), 'the script references the class either way');
+  assert.ok(sentScript().source.includes(backdrop) && sentScript().source.includes(crop), 'the script references both classes either way');
 });
 
 test('capture_animations takes backdrop as take_screenshot does, refusing any other value before the game', { timeout: 30000 }, async (t) => {

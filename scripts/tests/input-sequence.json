@@ -1,6 +1,6 @@
 {
   "name": "simulate_input sequence",
-  "description": "Runs a two-press special combo as one game-side sequence and a repeated fire press with a per-press hold, then the mod's refusals of a misnamed step key, a fractional count sent to the mod's message handler directly, and a count beside a sequence, that the mod keeps only the newest unread plan results, and the cancel of a plan by its own connection and by another. Then a direction held on one track while fire is pressed from an offset on another, through the tool and again, the other way, through the mod's message handler, where each track's framesRead is checked, the mod's refusal of a key repeated across tracks, and a cancel in a level opening no pause. Then, through the mod's message handler, so a plan runs on across steps: a later call taking over one track's key of a tracks call and a single plan's key, only that track and that plan failing; a tracks call canceled by its planId and another, with a single plan started under the same connection, whose connection's plans are released as a closed connection's are, every plan stopped and its keys released; the 32-result keep counting a tracks call once. Then, through the tool, 100 jump presses of 50 ms, 50 ms apart, as one count press, timed from the step before it to the step after: no sooner than 9.9 s, a frame under its own 9.95 s, and no later than 1.5 s past the mod's estimate for it (remainingMs), which is about 9.97 s at 30 fps, so a run whose rounding to frames adds up press by press fails. Then, through the handler, a tracks call and a single plan stopped by the closing reload's scene load. Plays campaign 0 level 2: its first steps load it and its last steps reload the level it started in. Its cleanup cancels every plan a step started through the handler and runs that reload when the steps stopped before it",
+  "description": "Runs a two-press special combo as one game-side sequence and a repeated fire press with a per-press hold, a 100 ms fire hold read on exactly 3 frames while Time.captureFramerate is held at 30, the rate restored in the next step and in cleanup and zeroed by the first settle poll, then the mod's refusals of a misnamed step key, a fractional count sent to the mod's message handler directly, and a count beside a sequence, that the mod keeps only the newest unread plan results, and the cancel of a plan by its own connection and by another. Then a direction held on one track while fire is pressed from an offset on another, through the tool and again, the other way, through the mod's message handler, where each track's framesRead is checked, the mod's refusal of a key repeated across tracks, and a cancel in a level opening no pause. Then, through the mod's message handler, so a plan runs on across steps: a later call taking over one track's key of a tracks call and a single plan's key, only that track and that plan failing; a tracks call canceled by its planId and another, with a single plan started under the same connection, whose connection's plans are released as a closed connection's are, every plan stopped and its keys released; the 32-result keep counting a tracks call once. Then, through the tool, 100 jump presses of 50 ms, 50 ms apart, as one count press, timed from the step before it to the step after: no sooner than 9.9 s, a frame under its own 9.95 s, and no later than 1.5 s past the mod's estimate for it (remainingMs), which is about 9.97 s at 30 fps, so a run whose rounding to frames adds up press by press fails. Then, through the handler, a tracks call and a single plan stopped by the closing reload's scene load. Plays campaign 0 level 2: its first steps load it and its last steps reload the level it started in. Its cleanup cancels every plan a step started through the handler and runs that reload when the steps stopped before it",
   "steps": [
     {
       "command": "simulate_input",
@@ -19,7 +19,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nvar camp = LevelSelectionController.currentCampaign;\nstring key = sc + \"|\" + (camp == null ? \"\" : camp.name) + \"|\" + LevelSelectionController.CurrentLevelNum;\nvar ic = System.Globalization.CultureInfo.InvariantCulture;\nfloat now = UnityEngine.Time.realtimeSinceStartup;\nvar last = d.GetData(\"uimtest.settle\") as string;\nint cut = last == null ? -1 : last.LastIndexOf('|');\nif (last == null || last.Substring(0, cut) != key) {\n  d.SetData(\"uimtest.settle\", key + \"|\" + now.ToString(ic));\n  return \"waiting: \" + sc + \" just came up\";\n}\nfloat since = now - float.Parse(last.Substring(cut + 1), ic);\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nif (since < 4f) return \"waiting: \" + sc + \" unchanged for \" + since.ToString(\"0.0\", ic) + \" s\";\nreturn \"settled in \" + sc;"
+        "code": "UnityEngine.Time.captureFramerate = 0;\nvar d = System.AppDomain.CurrentDomain;\nvar sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nvar camp = LevelSelectionController.currentCampaign;\nstring key = sc + \"|\" + (camp == null ? \"\" : camp.name) + \"|\" + LevelSelectionController.CurrentLevelNum;\nvar ic = System.Globalization.CultureInfo.InvariantCulture;\nfloat now = UnityEngine.Time.realtimeSinceStartup;\nvar last = d.GetData(\"uimtest.settle\") as string;\nint cut = last == null ? -1 : last.LastIndexOf('|');\nif (last == null || last.Substring(0, cut) != key) {\n  d.SetData(\"uimtest.settle\", key + \"|\" + now.ToString(ic));\n  return \"waiting: \" + sc + \" just came up\";\n}\nfloat since = now - float.Parse(last.Substring(cut + 1), ic);\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nif (since < 4f) return \"waiting: \" + sc + \" unchanged for \" + since.ToString(\"0.0\", ic) + \" s\";\nreturn \"settled in \" + sc;"
       },
       "until": {
         "timeout": 90,
@@ -104,6 +104,55 @@
       },
       "expect": {
         "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "UnityEngine.Time.captureFramerate = 30;\nreturn UnityEngine.Time.captureFramerate;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"result\": 30"
+        ]
+      }
+    },
+    {
+      "command": "simulate_input",
+      "params": {
+        "action": "fire",
+        "duration": 100
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"framesRead\": 3"
+        ],
+        "notContains": [
+          "\"framesRead\": 30",
+          "\"framesRead\": 31",
+          "\"framesRead\": 32",
+          "\"framesRead\": 33",
+          "\"framesRead\": 34",
+          "\"framesRead\": 35",
+          "\"framesRead\": 36",
+          "\"framesRead\": 37",
+          "\"framesRead\": 38",
+          "\"framesRead\": 39"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "UnityEngine.Time.captureFramerate = 0;\nreturn UnityEngine.Time.captureFramerate;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"result\": 0"
+        ]
       }
     },
     {
@@ -607,6 +656,18 @@
     }
   ],
   "cleanup": [
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "UnityEngine.Time.captureFramerate = 0;\nreturn UnityEngine.Time.captureFramerate;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"result\": 0"
+        ]
+      }
+    },
     {
       "command": "execute_code",
       "params": {

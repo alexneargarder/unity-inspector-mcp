@@ -818,7 +818,7 @@ test('a misspelled step key is refused, in steps and cleanup steps alike', () =>
     { command: 'ping', waits: 10 },
     { command: 'ping', param: {} },
   ];
-  const allowed = '(allowed: command, params, wait, expect, until, report)';
+  const allowed = '(allowed: command, params, wait, expect, until, report, record)';
   const expected = (label) => ['untl', 'reprot', 'expct', 'waits', 'param']
     .map((key, i) => `${label} ${i + 1}: unknown step key "${key}" ${allowed}`);
 

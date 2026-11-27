@@ -10,6 +10,8 @@ import { recordingKill, recordingProcReader } from './support/fake-proc.js';
 import { fakeRemoteFs, remoteFsHandler } from './support/remote-fs.js';
 import { reply, startStubServer } from './support/stub-server.js';
 import { answerProbe } from './support/capture-probe.js';
+import { INCLUDE_SOURCES } from '../lib/script-include.js';
+import { fakeSlot } from './support/claim-slot.js';
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'remote-capture-'));
 
@@ -105,49 +107,6 @@ const CAPTURE = {
 };
 
 const STRIPS = { 'running.png': Buffer.from('the remote running strip'), 'idle.png': Buffer.from('the remote idle strip') };
-
-// The AppDomain slot the claim, the sweep and the fetch lease share, read back from the code the server sends
-function fakeSlot() {
-  const literal = '("(?:[^"\\\\]|\\\\.)*")';
-  const entry = new RegExp(`new object\\[\\] \\{ ${literal}, ${literal}, UnityEngine\\.Time\\.realtimeSinceStartup \\+ ([\\d.]+)f \\}`);
-  const own = new RegExp(`\\(string\\)live\\[0\\] != ${literal}`);
-  const ours = new RegExp(`\\("" \\+ live\\[1\\]\\) == ${literal}`);
-  const released = new RegExp(`\\(live\\[0\\] as string\\) == ${literal}`);
-  const slot = { entry: null, now: 0, history: [] };
-  const set = (value, why) => {
-    slot.entry = value;
-    slot.history.push({ why, entry: value });
-  };
-  const held = (token) => {
-    const { entry: live } = slot;
-    if (live?.kind === 'sweep') return live.out;
-    if (live?.kind === 'claim' && live.token !== token && live.leaseEnd > slot.now) return live.out;
-    return null;
-  };
-  const leased = (code) => {
-    const [, token, out, seconds] = entry.exec(code);
-    return { kind: 'claim', token: JSON.parse(token), out: JSON.parse(out), lease: Number(seconds), leaseEnd: slot.now + Number(seconds) };
-  };
-  slot.answer = (code) => {
-    if (code.includes('bool mine = held == null')) {
-      const token = JSON.parse(own.exec(code)[1]);
-      const mine = held(token) === null || (slot.entry?.kind === 'sweep' && slot.entry.out === JSON.parse(ours.exec(code)[1]));
-      if (mine) set(leased(code), 'lease');
-      return mine;
-    }
-    if (code.includes('if (held == null)')) {
-      const holder = held(JSON.parse(own.exec(code)[1]));
-      if (holder === null) set(leased(code), 'claim');
-      return holder;
-    }
-    const match = released.exec(code);
-    assert.ok(match, `execute_code the fake slot cannot read:\n${code}`);
-    const mine = slot.entry?.kind === 'claim' && slot.entry.token === JSON.parse(match[1]);
-    if (mine) set(null, 'release');
-    return mine;
-  };
-  return slot;
-}
 
 // A remote game: its files are the fake filesystem, its slot the fake slot, and execute_script stands in for
 // the capture script, writing what `onScript` gives it into the folder it was handed
@@ -460,7 +419,7 @@ test('a refused claim leaves every folder in the game\'s cache alone', { timeout
 
   const refused = await call('capture_animations', { out, states: statesPath, timeout: 5 });
   assert.equal(refused.isError, true);
-  assert.match(textOf(refused), new RegExp(`Another animation-capture sweep, into ${held}, is running in this game`));
+  assert.match(textOf(refused), new RegExp(`Another animation-capture sweep or clip recording, into ${held}, holds this game`));
   assert.deepEqual(game.ops(), ['list'], 'nothing was removed or written');
   assert.deepEqual(remoteFilesUnder(game.remote, held), [path.posix.join(held, 'running.png')]);
 });
@@ -557,10 +516,11 @@ test('two games on one machine sweep side by side, and neither prep removes the 
 test('the capture script hands a finished sweep\'s slot to its claim for the hold it was given', async () => {
   const script = await fs.readFile(SCRIPT_PATH, 'utf-8');
   assert.match(script, /float hold = ParseFloat\(ScriptContext\.GetArg\("hold", "0"\), 0f\);/);
-  assert.match(script, /new object\[\] \{ claimToken, outDir, Time\.realtimeSinceStartup \+ holdSeconds \}/);
+  const claimRule = await fs.readFile(INCLUDE_SOURCES.LiveClaim, 'utf-8');
+  assert.match(claimRule, /new object\[\] \{ claimToken, outDir, Time\.realtimeSinceStartup \+ holdSeconds \}/);
   const finish = script.slice(script.indexOf('private void Finish()'), script.indexOf('private bool WriteCapture('));
-  assert.match(finish, /HoldLiveSlot\(\);/);
-  assert.doesNotMatch(finish, /ReleaseLiveSlot\(\);/);
+  assert.match(finish, /LiveClaim\.Hold\(gameObject, claimToken, outDir, holdSeconds\);/);
+  assert.doesNotMatch(finish, /LiveClaim\.Release\(/);
 });
 
 test('a report whose capture.json was not fetched blames no state on the sweep', () => {
