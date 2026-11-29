@@ -47,6 +47,7 @@ public static class ScenarioLevelRun
     private static readonly List<SettingGuard> Guards = new List<SettingGuard>();
     internal static Dictionary<string, object> Suppression = new Dictionary<string, object>();
     internal static Dictionary<string, object> SpawnAsEnemy = new Dictionary<string, object>();
+    internal static readonly HashSet<int> Solid = new HashSet<int>();
 
     public static void Main()
     {
@@ -169,6 +170,11 @@ public static class ScenarioLevelRun
         {
             NoteError("mechanic postfix: " + e.Message);
         }
+    }
+
+    private static void SolidPostfix(int collumn, int row, ref bool __result)
+    {
+        if (!__result && Solid.Count > 0 && Solid.Contains((collumn << 16) | row)) __result = true;
     }
 
     private static bool RescuePrefix(int playerNum, float x, float y, float range, ref bool __result)
@@ -343,6 +349,9 @@ public static class ScenarioLevelRun
         harmony.Patch(AccessTools.PropertySetter(typeof(TestVanDammeAnim), "SpecialAmmo"),
             new HarmonyMethod(typeof(ScenarioLevelRun).GetMethod("AmmoPrefix", flags)), new HarmonyMethod(typeof(ScenarioLevelRun).GetMethod("AmmoPostfix", flags)));
         harmony.Patch(AccessTools.Method(typeof(HeroController), "FlashSpecialAmmo"), new HarmonyMethod(typeof(ScenarioLevelRun).GetMethod("FlashPrefix", flags)));
+        // An elevator's cab and a floor grating are no blocks, so A* would path through the shaft the cab caps or the hole a grating covers
+        harmony.Patch(AccessTools.Method(typeof(Map), "IsBlockSolid", new[] { typeof(int), typeof(int) }), null,
+            new HarmonyMethod(typeof(ScenarioLevelRun).GetMethod("SolidPostfix", flags)));
 
         var mech = new HarmonyMethod(typeof(ScenarioLevelRun).GetMethod("MechanicPostfix", flags));
         var mechResult = new HarmonyMethod(typeof(ScenarioLevelRun).GetMethod("RefusalAwarePostfix", flags));
@@ -578,6 +587,7 @@ public class ScenarioLevelRunner : MonoBehaviour
     private const int Up = 0, Down = 1, Left = 2, Right = 3, Fire = 4, Jump = 5, Special = 6, Melee = 7;
     private const float ArmTimeoutSec = 90f;
     private const float StuckWindowSec = 2f;
+    private const float LoopSec = 10f;
     private const float StepSec = 1.2f;
     private const float MechanicGiveUpSec = 8f;
     private const float PatrolLegSec = 4f;
@@ -589,6 +599,8 @@ public class ScenarioLevelRunner : MonoBehaviour
     private const int FireSlot = 0, SpecialSlot = 2, MeleeSlot = 3;
     private static readonly FieldInfo UsingSpecialField = AccessTools.Field(typeof(TestVanDammeAnim), "usingSpecial");
     private static readonly FieldInfo DoingMeleeField = AccessTools.Field(typeof(TestVanDammeAnim), "doingMelee");
+    private static readonly FieldInfo DoorOpenedField = AccessTools.Field(typeof(DoorDoodad), "opened");
+    private static readonly FieldInfo HatchOpenedField = AccessTools.Field(typeof(HatchDoodad), "opened");
     private static readonly Dictionary<Type, PropertyInfo[]> AbilityOwnerProps = new Dictionary<Type, PropertyInfo[]>();
     private const int CallSignal = 1, StateSignal = 2;
     private static readonly int[] ActionIndex = { Fire, Jump, Special, Melee };
@@ -620,10 +632,19 @@ public class ScenarioLevelRunner : MonoBehaviour
     {
         public string Kind;
         public Vector2 Pos;
+        public Vector2? Stand;
         public Component Target;
         public bool Drivable = true;
         public bool Attempted;
         public bool Used;
+        public int Retries;
+    }
+
+    private class Cab
+    {
+        public Elevator E;
+        public float FloorDy, CeilDy, FloorTopDy, CeilBottomDy, HalfW;
+        public MobileSwitch Up, Down;
     }
 
     private class SpecialCount
@@ -746,6 +767,13 @@ public class ScenarioLevelRunner : MonoBehaviour
         public readonly float[] LastForced = { -100f, -100f, -100f, -100f };
     }
 
+    private class DeathSpot
+    {
+        public float X;
+        public int StuckIndex;
+        public bool Fell;
+    }
+
     private class Driven
     {
         public int N;
@@ -757,12 +785,12 @@ public class ScenarioLevelRunner : MonoBehaviour
         public float SpawnedAt;
         public float LastDeathX = float.NaN;
         public int DeathRepeats;
-        public float LoopX = float.NaN;
-        public int LoopStuckIndex = -1;
+        public readonly List<DeathSpot> Loops = new List<DeathSpot>();
         public float DeathAt;
         public int LastLives;
         public readonly int[] PressFrames = new int[10];
         public readonly int[] ReleaseFrames = new int[10];
+        public readonly bool[] Bare = new bool[10];
         public readonly bool[] Prev = new bool[10];
         public Vector2 Anchor;
         public float AnchorAt;
@@ -772,6 +800,9 @@ public class ScenarioLevelRunner : MonoBehaviour
         public int StuckIndex = -1;
         public Vector2 StuckPos;
         public Vector2 StuckGoal;
+        public Vector2 ProgressGoal;
+        public float BestDist;
+        public float BestAt;
         public float StuckGoalDist;
         public int ResumeLevel;
         public int ResumeIndex = -1;
@@ -784,6 +815,11 @@ public class ScenarioLevelRunner : MonoBehaviour
         public float LastSpecialAt = -100f;
         public readonly Dictionary<string, bool> StatePrev = new Dictionary<string, bool>();
         public float TunnelStart = -1f;
+        public Cab RideCab;
+        public int RideDir;
+        public float RideAt, RideCheckAt;
+        public Cab RefusedCab;
+        public float RefusedUntil;
     }
 
     private int[] players = { 0 };
@@ -868,6 +904,9 @@ public class ScenarioLevelRunner : MonoBehaviour
     private readonly List<object> missed = new List<object>();
     private Mech mechTarget;
     private float mechTargetUntil;
+    private float mechPickedAt;
+    private int mechStuckMark;
+    private float mechBestDist;
     private float mechArrivedAt = -1f;
     private float nextMechPick;
     private int flagsTotal;
@@ -877,6 +916,11 @@ public class ScenarioLevelRunner : MonoBehaviour
     private HeroLevelExitPortal portal;
     private float nextPortalLook;
     private readonly List<Vector2> tunnelReps = new List<Vector2>();
+    private readonly List<Cab> cabs = new List<Cab>();
+    private readonly List<DoodadFloorGrating> gratings = new List<DoodadFloorGrating>();
+    private static readonly FieldInfo ElevatorMovingField = AccessTools.Field(typeof(Elevator), "moving");
+    private static readonly FieldInfo ElevatorCeilingField = AccessTools.Field(typeof(Elevator), "ceilingY");
+    private static readonly FieldInfo ElevatorFloorField = AccessTools.Field(typeof(Elevator), "floorY");
 
     public void Configure(Dictionary<string, string> args)
     {
@@ -1056,7 +1100,15 @@ public class ScenarioLevelRunner : MonoBehaviour
 
         if (!coverageForced && (Elapsed() >= limit * 0.6f || (durationSec <= 0f && ExitNear()))) ForceCoverage();
 
-        foreach (var d in driven) TickPlayer(d);
+        MarkSolid(null, 0f);
+        try
+        {
+            foreach (var d in driven) TickPlayer(d);
+        }
+        finally
+        {
+            ScenarioLevelRun.Solid.Clear();
+        }
         TickHold();
 
         TrackFlagsAndRescues();
@@ -1115,7 +1167,7 @@ public class ScenarioLevelRunner : MonoBehaviour
         if (mech == null && (bro == null || bro.health <= 0 || !bro.enabled || bro.isOnHelicopter))
         {
             if (bro != null && !bro.enabled && d.TunnelStart < 0f && IsTransported(bro)) d.TunnelStart = gameNow;
-            ApplyPulses(d, want);
+            ApplyPulses(d, null, want);
             return;
         }
         TestVanDammeAnim body = mech ?? bro;
@@ -1141,6 +1193,13 @@ public class ScenarioLevelRunner : MonoBehaviour
         {
             d.Anchor = new Vector2(body.X, body.Y);
             d.AnchorAt = gameNow;
+            d.BestAt = gameNow;
+            d.RideAt += Time.deltaTime;
+            if (d == driven[0])
+            {
+                mechTargetUntil += Time.deltaTime;
+                mechPickedAt += Time.deltaTime;
+            }
             return;
         }
         if (mech != null) EnsureAgent(mech);
@@ -1148,25 +1207,89 @@ public class ScenarioLevelRunner : MonoBehaviour
         Vector2 goal = Goal(body, d == driven[0]);
         int dir = Mathf.Abs(goal.x - body.X) < 6f ? 0 : (goal.x > body.X ? 1 : -1);
 
-        if (mech == null && !float.IsNaN(d.LoopX) && Mathf.Abs(bro.X - d.LoopX) < 48f)
+        DeathSpot spot = mech == null ? d.Loops.FirstOrDefault(l => Mathf.Abs(bro.X - l.X) < 48f && (l.X - bro.X) * (goal.x >= l.X ? 1 : -1) > -8f) : null;
+        if (spot != null)
         {
-            float loopX = d.LoopX;
-            d.LoopX = float.NaN;
             d.LastDeathX = float.NaN;
             d.DeathRepeats = 0;
-            Teleport(d, bro, goal, Map.GetCollumn(loopX), goal.x >= loopX ? 1 : -1, 16, d.LoopStuckIndex);
-            ApplyPulses(d, want);
+            // A pit the level opened, such as a blown bridge, stays open
+            if (!Teleport(d, bro, goal, Map.GetCollumn(spot.X), goal.x >= spot.X ? 1 : -1, 16, spot.StuckIndex) || !spot.Fell) d.Loops.Remove(spot);
+            ApplyPulses(d, body, want);
             return;
         }
 
-        if (!StuckStep(d, body, mech != null, goal, dir, want))
+        bool riding = false;
+        Cab cab = null;
+        if (mech == null)
+        {
+            foreach (var c in cabs)
+            {
+                if (c.E == null || !c.E.gameObject.activeInHierarchy || (c == d.RefusedCab && gameNow < d.RefusedUntil)) continue;
+                if (InCab(c, bro) || (bro.IsOnGround() && Mathf.Abs(bro.X - c.E.X) < c.HalfW + 48f && Mathf.Abs(bro.Y - (c.E.Y + c.FloorTopDy)) < 8f)) cab = c;
+            }
+        }
+        if (cab == null || (mechTarget != null && ReferenceEquals(mechTarget.Target, cab.E))) d.RideCab = null;
+        else if ((bool)ElevatorMovingField.GetValue(cab.E))
+        {
+            if (InCab(cab, bro))
+            {
+                d.Anchor = new Vector2(bro.X, bro.Y);
+                d.AnchorAt = gameNow;
+                d.RideCab = null;
+                riding = true;
+            }
+        }
+        else
+        {
+            if (cab != d.RideCab || gameNow >= d.RideCheckAt)
+            {
+                if (cab != d.RideCab) d.RideAt = gameNow;
+                d.RideCab = cab;
+                d.RideCheckAt = gameNow + 1f;
+                int lastDir = d.RideDir;
+                d.RideDir = 0;
+                var caps = bro.GetComponent<PathAgent>().capabilities;
+                var to = new GridPoint(Mathf.Clamp(Map.GetCollumn(goal.x), 1, RightCol()), Map.GetRow(goal.y + 4f));
+                int cabCol = Map.GetCollumn(cab.E.X);
+                int fromRow = InCab(cab, bro) ? Map.GetRow(cab.E.Y + cab.FloorTopDy + 1f) : bro.row;
+                float bestCost = PathCost(PathfindingController.FindPath(new GridPoint(bro.collumn, fromRow), to, caps, 10f), to);
+                for (int rideDir = -1; rideDir <= 1; rideDir += 2)
+                {
+                    if ((rideDir > 0 ? cab.Up : cab.Down) == null) continue;
+                    float stop = Stop(cab.E, rideDir);
+                    // A bro jumps two rows, so a ride that short is never his way on
+                    if (Mathf.Abs(stop - cab.E.Y) < 32f) continue;
+                    MarkSolid(cab, stop);
+                    float cost = PathCost(PathfindingController.FindPath(new GridPoint(cabCol, Map.GetRow(stop + cab.FloorTopDy + 1f)), to, caps, 10f), to)
+                        + Mathf.Abs(bro.collumn - cabCol) + 4f;
+                    if (cost < bestCost) { bestCost = cost; d.RideDir = rideDir; }
+                }
+                MarkSolid(null, 0f);
+                if (lastDir == 0 && d.RideDir != 0) d.RideAt = gameNow;
+            }
+            if (d.RideDir != 0 && gameNow - d.RideAt > 4f)
+            {
+                d.RefusedCab = cab;
+                d.RefusedUntil = gameNow + 10f;
+                d.RideCab = null;
+            }
+            else if (d.RideDir != 0)
+            {
+                float dx = (d.RideDir > 0 ? cab.Up : cab.Down).transform.position.x - bro.X;
+                if (Mathf.Abs(dx) < 8f && bro.IsOnGround()) Press(d, Melee, 3);
+                else Hold(want, dx > 0f ? 1 : -1);
+                riding = true;
+            }
+        }
+        if (riding) d.BestAt = gameNow;
+        else if (!StuckStep(d, body, mech != null, goal, dir, want))
         {
             Move(d, body, goal, dir, want);
             UseMechanicOnArrival(d, body, want);
         }
         Combat(d, body, want);
         if (hold != null && hold.Player == d.N && hold.Rec == d.Record) DriveHold(d, bro, want);
-        ApplyPulses(d, want);
+        ApplyPulses(d, body, want);
         // Fire cancels a running special for some custom bros, refunding its ammo
         if (want[Special] || (rec != null && !rec.Ended && rec.Special.On)) want[Fire] = false;
         CountActions(d, want);
@@ -1226,12 +1349,23 @@ public class ScenarioLevelRunner : MonoBehaviour
             EndRecord(d, "was swapped out for " + DisplayName(bro));
         }
         NewRecord(d, bro, d.DeathRecorded ? "respawn" : "swap");
+        if (d == driven[0])
+        {
+            mechArrivedAt = -1f;
+            if (d.DeathRecorded && mechTarget != null && !mechTarget.Used && mechTarget.Retries++ < 2)
+            {
+                mechTarget.Attempted = false;
+                mechTarget = null;
+            }
+        }
         d.DeathRecorded = false;
         d.LastCharObj = bro;
         d.LastChar = bro;
         d.Anchor = new Vector2(bro.X, bro.Y);
         d.AnchorAt = gameNow;
         d.SpawnedAt = gameNow;
+        d.BestDist = float.MaxValue;
+        d.BestAt = gameNow;
         EndStuck(d);
         d.PathCol = int.MinValue;
         EnsureAgent(bro);
@@ -1274,8 +1408,24 @@ public class ScenarioLevelRunner : MonoBehaviour
     {
         if (primary && mechTarget != null)
         {
-            if (gameNow < mechTargetUntil && !mechTarget.Used) return mechTarget.Pos;
-            GiveUpMechanic();
+            if (Opened(mechTarget))
+            {
+                mechTarget.Attempted = false;
+                mechTarget = null;
+                mechArrivedAt = -1f;
+            }
+            else if (gameNow < mechTargetUntil && !mechTarget.Used && !Gone(mechTarget))
+            {
+                Vector2 at = At(mechTarget);
+                float dist = Vector2.Distance(at, new Vector2(bro.X, bro.Y));
+                if (dist < mechBestDist - 16f)
+                {
+                    mechBestDist = dist;
+                    mechTargetUntil = Mathf.Min(Mathf.Max(mechTargetUntil, gameNow + 4f), mechPickedAt + 3f * MechanicGiveUpSec);
+                }
+                return at;
+            }
+            else GiveUpMechanic();
         }
         if (durationSec <= 0f)
         {
@@ -1284,8 +1434,8 @@ public class ScenarioLevelRunner : MonoBehaviour
             var p = Portal();
             if (p != null) return p.transform.position;
         }
-        if (primary && gameNow >= nextMechPick) PickMechanic(bro);
-        if (primary && mechTarget != null) return mechTarget.Pos;
+        if (primary && gameNow >= nextMechPick && driven[0].StuckLevel == 0) PickMechanic(bro);
+        if (primary && mechTarget != null) return At(mechTarget);
 
         CheckPoint final = FinalFlag();
         if (final != null)
@@ -1408,6 +1558,25 @@ public class ScenarioLevelRunner : MonoBehaviour
             {
                 bool l = false, r = false, u = false, dn = false, j = false;
                 agent.GetMove(ref l, ref r, ref u, ref dn, ref j);
+                PathPoint next = agent.CurrentNode;
+                if (next != null)
+                {
+                    // A bro on a platform over empty cells stands where A* has him fall, and only Down drops him through
+                    if (next.row < row && Mathf.Abs(next.collumn - col) <= 1 && bro.IsOnGround() && !Floor(col, row - 1)) dn = true;
+                    // The agent drops a press against the last one in the air, which loses a wall's grip and lets a bro past his node fall through a gap
+                    if (next.moveMode == PathMoveMode.WallClimbRight) { r = true; l = false; }
+                    else if (next.moveMode == PathMoveMode.WallClimbLeft) { l = true; r = false; }
+                    else if (!l && !r && !bro.IsOnGround())
+                    {
+                        var pts = agent.CurrentPath.points;
+                        for (int i = agent.currentNodeIndex; i < pts.Count; i++)
+                        {
+                            if (pts[i].collumn == col) continue;
+                            if (pts[i].collumn > col) r = true; else l = true;
+                            break;
+                        }
+                    }
+                }
                 want[Left] = l; want[Right] = r; want[Up] = u; want[Down] = dn;
                 if (j) Press(d, Jump, 10);
                 if (agent.CurrentPath != null) return;
@@ -1458,10 +1627,27 @@ public class ScenarioLevelRunner : MonoBehaviour
     private bool StuckStep(Driven d, TestVanDammeAnim bro, bool piloting, Vector2 goal, int dir, bool[] want)
     {
         Vector2 pos = new Vector2(bro.X, bro.Y);
-        bool busy = bro.actionState == ActionState.ClimbingLadder || bro.attachedToZipline != null
-            || bro.IsParachuteActive || (d == driven[0] && mechArrivedAt >= 0f);
+        float dist = Vector2.Distance(pos, goal);
+        if (Vector2.Distance(goal, d.ProgressGoal) > 32f)
+        {
+            d.ProgressGoal = goal;
+            d.BestDist = dist;
+        }
+        else if (dist < d.BestDist - 16f)
+        {
+            d.BestDist = dist;
+            d.BestAt = gameNow;
+        }
+        // A bro moving back and forth between the same spots, as the path agent can leave him, is stuck though he keeps moving
+        bool arrived = d == driven[0] && mechArrivedAt >= 0f;
+        bool looping = gameNow - d.BestAt > LoopSec && !arrived;
+        bool busy = bro.actionState == ActionState.ClimbingLadder || bro.attachedToZipline != null || bro.IsParachuteActive || arrived;
         bool moved = Mathf.Abs(pos.x - d.Anchor.x) > 16f || (bro.IsOnGround() && Mathf.Abs(pos.y - d.Anchor.y) > 24f);
-        if (busy || moved)
+        if (looping)
+        {
+            if (d.StuckLevel == 0) d.AnchorAt = d.BestAt;
+        }
+        else if (busy || moved)
         {
             if (d.StuckLevel > 0 && d.StuckLevel < StuckSteps.Length && !busy && d.StuckIndex >= 0)
             {
@@ -1504,6 +1690,7 @@ public class ScenarioLevelRunner : MonoBehaviour
                 {
                     { "t", T() }, { "player", d.N }, { "x", Mathf.Round(bro.X) }, { "y", Mathf.Round(bro.Y) }, { "recoveredBy", null }, { "repeats", 0 }
                 };
+                if (looping) ev["cause"] = "no nearer its goal in " + LoopSec + " s";
                 if (stuckEvents.Count < MaxEvents) { stuckEvents.Add(ev); d.StuckIndex = stuckEvents.Count - 1; }
             }
             if (StuckSteps[d.StuckLevel - 1] == "repath-further") { d.WaypointBoost += 6; d.PathCol = int.MinValue; d.NextPathAt = 0f; }
@@ -1549,17 +1736,19 @@ public class ScenarioLevelRunner : MonoBehaviour
         float x = dead.X;
         d.DeathRepeats = !float.IsNaN(d.LastDeathX) && Mathf.Abs(x - d.LastDeathX) < 48f ? d.DeathRepeats + 1 : 1;
         d.LastDeathX = x;
-        if (d.DeathRepeats < 2 || !float.IsNaN(d.LoopX)) return;
-        d.LoopX = x;
-        d.LoopStuckIndex = -1;
+        // A fall out of the map recurs on the same path, so it counts at once
+        bool fell = dead.Y < 0f;
+        if ((d.DeathRepeats < 2 && !fell) || d.Loops.Any(l => Mathf.Abs(x - l.X) < 48f)) return;
+        var loop = new DeathSpot { X = x, StuckIndex = -1, Fell = fell };
+        d.Loops.Add(loop);
         var ev = new Dictionary<string, object>
         {
-            { "t", T() }, { "player", d.N }, { "x", Mathf.Round(x) }, { "y", Mathf.Round(dead.Y) }, { "cause", "died twice at this x" }, { "recoveredBy", null }
+            { "t", T() }, { "player", d.N }, { "x", Mathf.Round(x) }, { "y", Mathf.Round(dead.Y) }, { "cause", fell ? "fell out of the map here" : "died twice at this x" }, { "recoveredBy", null }
         };
-        if (stuckEvents.Count < MaxEvents) { stuckEvents.Add(ev); d.LoopStuckIndex = stuckEvents.Count - 1; }
+        if (stuckEvents.Count < MaxEvents) { stuckEvents.Add(ev); loop.StuckIndex = stuckEvents.Count - 1; }
     }
 
-    private void Teleport(Driven d, TestVanDammeAnim bro, Vector2 goal, int fromCol, int toward, int span, int stuckIndex)
+    private bool Teleport(Driven d, TestVanDammeAnim bro, Vector2 goal, int fromCol, int toward, int span, int stuckIndex)
     {
         int goalCol = Map.GetCollumn(goal.x), goalRow = Map.GetRow(goal.y + 4f);
         // The search ahead keeps near the bro's own row, so a goal above or below it, such as a flag on a pedestal, is landed beside at its own height
@@ -1571,17 +1760,34 @@ public class ScenarioLevelRunner : MonoBehaviour
                 int c = goalCol + (i % 2 == 1 ? side : -side) * ((i + 1) / 2);
                 if (c < 1 || c > RightCol()) continue;
                 int r = StandableRow(c, goalRow);
-                if (Mathf.Abs(r - goalRow) <= 2 && Standable(c, r)) { PlaceAt(d, bro, c, r, stuckIndex); return; }
+                if (Mathf.Abs(r - goalRow) <= 2 && Standable(c, r)) { PlaceAt(d, bro, c, r, stuckIndex); return true; }
             }
         }
+        var to = new GridPoint(Mathf.Clamp(goalCol, Mathf.Max(1, fromCol - 2 * span), Mathf.Min(RightCol(), fromCol + 2 * span)), goalRow);
+        PathAgentCapabilities caps = NewCapabilities();
+        Func<GridPoint, int> reachFrom = start =>
+        {
+            NavPath path = PathfindingController.FindPath(start, to, caps, 10f);
+            GridPoint end = path == null || path.points.Count == 0 || OnMapFloor(path) ? start : path.points[path.points.Count - 1].point;
+            return Mathf.Abs(end.collumn - to.collumn) + Mathf.Abs(end.row - to.row);
+        };
+        int here = reachFrom(new GridPoint(bro.collumn, bro.row)), fallCol = -1, fallRow = 0;
         for (int i = 2; i <= span; i++)
         {
             int c = fromCol + toward * i;
             if (c < 1 || c > RightCol()) break;
-            int r = StandableRow(c, bro.row);
-            if (Standable(c, r)) { PlaceAt(d, bro, c, r, stuckIndex); return; }
+            for (int k = 0; k <= 24; k++)
+            {
+                int r = bro.row + (k <= 16 ? k : 16 - k);
+                if (!Standable(c, r)) continue;
+                if (fallCol < 0 && Mathf.Abs(r - bro.row) <= 8) { fallCol = c; fallRow = r; }
+                int reach = reachFrom(new GridPoint(c, r));
+                if (reach == 0 || reach < here - 3) { PlaceAt(d, bro, c, r, stuckIndex); return true; }
+            }
         }
+        if (fallCol >= 0) { PlaceAt(d, bro, fallCol, fallRow, stuckIndex); return true; }
         AddEvent("teleport-failed", "player " + d.N + ": no standable cell ahead or beside the goal");
+        return false;
     }
 
     private void PlaceAt(Driven d, TestVanDammeAnim bro, int c, int r, int stuckIndex)
@@ -1597,6 +1803,8 @@ public class ScenarioLevelRunner : MonoBehaviour
         AddEvent("teleport", "player " + d.N + " to " + Mathf.Round(x) + "," + Mathf.Round(y));
         d.Anchor = new Vector2(x, y);
         d.AnchorAt = gameNow;
+        d.BestDist = float.MaxValue;
+        d.BestAt = gameNow;
         d.StuckLevel = 0;
         d.StuckIndex = -1;
         d.ResumeAt = -100f;
@@ -1613,17 +1821,22 @@ public class ScenarioLevelRunner : MonoBehaviour
     {
         int facing = bro.transform.localScale.x < 0f ? -1 : 1;
         int n = bro.playerNum;
-        if (d.TurnFrames > 0)
+        // Gunfire breaks a door or hatch, and a special such as Bro Lee's can break the blocks holding it, before the melee opens it
+        bool spare = mechTarget != null && (mechTarget.Kind == "door" || mechTarget.Kind == "hatch");
+        if (!spare)
         {
-            d.TurnFrames--;
-            Hold(want, d.TurnDir);
-            want[Fire] = true;
-            return;
+            if (d.TurnFrames > 0)
+            {
+                d.TurnFrames--;
+                Hold(want, d.TurnDir);
+                want[Fire] = true;
+                return;
+            }
+            if (Map.IsEnemyUnitNearby(n, bro.X, bro.Y, facing, 128f, 16f, false, true)) want[Fire] = true;
+            else if (Map.IsEnemyUnitNearby(n, bro.X, bro.Y, -facing, 64f, 16f, false, true)) { d.TurnFrames = 4; d.TurnDir = -facing; }
         }
-        if (Map.IsEnemyUnitNearby(n, bro.X, bro.Y, facing, 128f, 16f, false, true)) want[Fire] = true;
-        else if (Map.IsEnemyUnitNearby(n, bro.X, bro.Y, -facing, 64f, 16f, false, true)) { d.TurnFrames = 4; d.TurnDir = -facing; }
         if (Map.IsEnemyUnitNearby(n, bro.X, bro.Y, 20f, 16f, false)) Press(d, Melee, 3);
-        if (bro.SpecialAmmo > 0 && gameNow - d.LastSpecialAt > 4f && Map.IsEnemyUnitNearby(n, bro.X, bro.Y, 128f, 32f, false))
+        if (!spare && bro.SpecialAmmo > 0 && gameNow - d.LastSpecialAt > 4f && Map.IsEnemyUnitNearby(n, bro.X, bro.Y, 128f, 32f, false))
         {
             Press(d, Special, 3);
             d.LastSpecialAt = gameNow;
@@ -1636,14 +1849,20 @@ public class ScenarioLevelRunner : MonoBehaviour
         d.PressFrames[action] = frames;
     }
 
-    private static void ApplyPulses(Driven d, bool[] want)
+    private static void ApplyPulses(Driven d, TestVanDammeAnim body, bool[] want)
     {
+        bool bare = false;
         for (int a = 0; a < 10; a++)
         {
             if (d.PressFrames[a] > 0)
             {
                 want[a] = true;
-                if (--d.PressFrames[a] == 0) d.ReleaseFrames[a] = 2;
+                if (d.Bare[a] || (a == Melee && body != null && body.canAirdash)) bare = true;
+                if (--d.PressFrames[a] == 0)
+                {
+                    d.ReleaseFrames[a] = 2;
+                    d.Bare[a] = false;
+                }
             }
             else if (d.ReleaseFrames[a] > 0)
             {
@@ -1651,6 +1870,8 @@ public class ScenarioLevelRunner : MonoBehaviour
                 d.ReleaseFrames[a]--;
             }
         }
+        // A melee press with a direction held is an airdash for Bro Lee, Mr. Anderbro and BroMaker's airdash passives, on the ground always
+        if (bare) want[Up] = want[Down] = want[Left] = want[Right] = false;
     }
 
     private void CountActions(Driven d, bool[] want)
@@ -1898,6 +2119,7 @@ public class ScenarioLevelRunner : MonoBehaviour
     {
         if (d.PressFrames[action] > 0 || d.ReleaseFrames[action] > 0) return;
         Press(d, action, 3);
+        d.Bare[action] = true;
         hold.Forced[slot]++;
         hold.LastForced[slot] = now;
     }
@@ -2108,6 +2330,25 @@ public class ScenarioLevelRunner : MonoBehaviour
         AddObjects("cage", Map.cages == null ? null : Map.cages.Cast<Component>());
         AddObjects("zipline", UnityEngine.Object.FindObjectsOfType<ZipLine>().Cast<Component>());
         AddObjects("elevator", UnityEngine.Object.FindObjectsOfType<Elevator>().Cast<Component>());
+        foreach (var e in UnityEngine.Object.FindObjectsOfType<Elevator>())
+        {
+            BoxCollider floor = null, ceiling = null;
+            foreach (var c in e.GetComponentsInChildren<BoxCollider>())
+            {
+                if (c.isTrigger || c.gameObject.layer != e.gameObject.layer || c.bounds.size.x < 8f) continue;
+                if (floor == null || c.bounds.center.y < floor.bounds.center.y) floor = c;
+                if (ceiling == null || c.bounds.center.y > ceiling.bounds.center.y) ceiling = c;
+            }
+            if (floor == null || floor == ceiling) continue;
+            var cab = new Cab
+            {
+                E = e, FloorDy = floor.bounds.center.y - e.Y, CeilDy = ceiling.bounds.center.y - e.Y, FloorTopDy = floor.bounds.max.y - e.Y,
+                CeilBottomDy = ceiling.bounds.min.y - e.Y, HalfW = floor.bounds.extents.x
+            };
+            CabSwitches(e, out cab.Up, out cab.Down);
+            cabs.Add(cab);
+        }
+        gratings.AddRange(UnityEngine.Object.FindObjectsOfType<DoodadFloorGrating>());
         AddObjects("door", UnityEngine.Object.FindObjectsOfType<DoorDoodad>().Cast<Component>());
         AddObjects("hatch", UnityEngine.Object.FindObjectsOfType<HatchDoodad>().Cast<Component>());
         AddObjects("wormTunnel", UnityEngine.Object.FindObjectsOfType<AssMouthOrifice>().Cast<Component>());
@@ -2313,18 +2554,137 @@ public class ScenarioLevelRunner : MonoBehaviour
         {
             if (m.Attempted || m.Used || !m.Drivable || !DrivableKinds.Contains(m.Kind)) continue;
             if (!exerciseAll && exercised.ContainsKey(m.Kind)) continue;
-            // A destroyed target compares equal to null but keeps its reference
-            if (!ReferenceEquals(m.Target, null) && (m.Target == null || !m.Target.gameObject.activeInHierarchy)) continue;
-            float ahead = (m.Pos.x - here.x) * dir;
-            if (ahead < -32f || ahead > 240f || Mathf.Abs(m.Pos.y - here.y) > 160f) continue;
-            float dist = Vector2.Distance(m.Pos, here);
+            if (Gone(m)) continue;
+            if (Opened(m)) continue;
+            var zip = m.Target as ZipLine;
+            if (zip != null && m.Stand == null)
+            {
+                // A bro attaches falling past 16 below the line, and a jump lifts his feet about 48 above his floor
+                Vector3 a = zip.fromAnchorPoint, b = zip.toAnchorPoint;
+                float near = float.MaxValue;
+                for (int c = Map.GetCollumn(Mathf.Min(a.x, b.x)) + 1; c < Map.GetCollumn(Mathf.Max(a.x, b.x)); c++)
+                {
+                    float attach = Mathf.Lerp(a.y, b.y, (c * 16f - a.x) / (b.x - a.x)) - 16f;
+                    int r = Map.GetRow(attach);
+                    while (r > 1 && !Map.IsBlockSolid(c, r - 1)) r--;
+                    float lift = attach - (r * 16f - 8f);
+                    if (lift > 4f && lift < 44f && Standable(c, r) && Mathf.Abs(c * 16f - here.x) < near)
+                    {
+                        near = Mathf.Abs(c * 16f - here.x);
+                        m.Stand = new Vector2(c * 16f, r * 16f - 8f);
+                    }
+                }
+                if (m.Stand == null) { m.Drivable = false; continue; }
+            }
+            Vector2 at = At(m);
+            float ahead = (at.x - here.x) * dir;
+            if (ahead < -32f || ahead > 240f || Mathf.Abs(at.y - here.y) > 160f) continue;
+            float dist = Vector2.Distance(at, here);
             if (dist < bestD) { bestD = dist; best = m; }
         }
         if (best == null) return;
+        var cage = best.Target as Cage;
+        if (cage != null)
+        {
+            // A cage is a 2x2 block placed by its top-left cell, and fire frees it only from beside it, the near side first, or through one block from further
+            int side = here.x <= cage.X + 8f ? -1 : 1;
+            for (int i = 0; i < 4 && best.Stand == null; i++)
+            {
+                int s = i % 2 == 0 ? side : -side, c = s < 0 ? cage.collumn - 1 - i / 2 : cage.collumn + 2 + i / 2;
+                int r = Standable(c, cage.row - 1) ? cage.row - 1 : cage.row;
+                if (Standable(c, r)) best.Stand = new Vector2(c * 16f, r * 16f - 8f);
+            }
+        }
         mechTarget = best;
         best.Attempted = true;
+        mechStuckMark = stuckEvents.Count;
+        mechPickedAt = gameNow;
+        mechBestDist = float.MaxValue;
         mechTargetUntil = gameNow + MechanicGiveUpSec;
         mechArrivedAt = -1f;
+    }
+
+    private static Vector2 At(Mech m)
+    {
+        if (m.Stand != null) return m.Stand.Value;
+        if (ReferenceEquals(m.Target, null) || m.Target == null) return m.Pos;
+        // Villagers carry their switches and an elevator its own, so these are aimed at where they are now
+        Switch sw = null;
+        var e = m.Target as Elevator;
+        if (e != null)
+        {
+            MobileSwitch up, down;
+            CabSwitches(e, out up, out down);
+            sw = Stop(e, 1) - e.Y > e.Y - Stop(e, -1) ? up : down;
+        }
+        return (sw != null ? sw.transform : m.Target.transform).position;
+    }
+
+    private static void CabSwitches(Elevator e, out MobileSwitch up, out MobileSwitch down)
+    {
+        up = down = null;
+        foreach (var sw in e.GetComponentsInChildren<MobileSwitch>())
+        {
+            if (sw.methodName == "GoUp") up = sw;
+            else if (sw.methodName == "GoDown") down = sw;
+        }
+    }
+
+    private void MarkSolid(Cab moved, float movedY)
+    {
+        var cells = ScenarioLevelRun.Solid;
+        cells.Clear();
+        foreach (var g in gratings) if (g != null && !g.isDead) cells.Add((g.collumn << 16) | g.row);
+        foreach (var cab in cabs)
+        {
+            if (cab.E == null || !cab.E.gameObject.activeInHierarchy) continue;
+            float x = cab.E.X, y = cab == moved ? movedY : cab.E.Y;
+            for (int c = Map.GetCollumn(x - cab.HalfW + 1f); c <= Map.GetCollumn(x + cab.HalfW - 1f); c++)
+            {
+                cells.Add((c << 16) | Map.GetRow(y + cab.FloorDy));
+                cells.Add((c << 16) | Map.GetRow(y + cab.CeilDy));
+            }
+        }
+    }
+
+    private static float Stop(Elevator e, int dir)
+    {
+        float ceiling = (float)ElevatorCeilingField.GetValue(e), floor = (float)ElevatorFloorField.GetValue(e);
+        float y = e.Y;
+        int row = Map.GetRow(y);
+        while (dir > 0 ? y + 16f <= ceiling - 32f : y - 32f >= floor + 8f)
+        {
+            y += 16f * dir;
+            row += dir;
+            if ((Map.WasBlockOriginallySolid(e.collumn - 2, row - 1) && !Map.WasBlockOriginallySolid(e.collumn - 2, row))
+                || (Map.WasBlockOriginallySolid(e.collumn + 2, row - 1) && !Map.WasBlockOriginallySolid(e.collumn + 2, row))) break;
+        }
+        return y;
+    }
+
+    private static bool InCab(Cab c, TestVanDammeAnim bro)
+    {
+        // A bro riding down falls behind the floor, and one jumping in the cab clings to the shaft wall under its ceiling
+        return Mathf.Abs(bro.X - c.E.X) < c.HalfW - 4f && bro.Y > c.E.Y + c.FloorTopDy - 8f && bro.Y < c.E.Y + c.CeilBottomDy;
+    }
+
+    private static float PathCost(NavPath path, GridPoint to)
+    {
+        if (path == null || path.points.Count == 0 || OnMapFloor(path)) return float.MaxValue;
+        PathPoint end = path.points[path.points.Count - 1];
+        return path.points.Count + 4f * (Mathf.Abs(end.collumn - to.collumn) + Mathf.Abs(end.row - to.row));
+    }
+
+    private static bool Opened(Mech m)
+    {
+        return !m.Used && ((m.Target is DoorDoodad && (bool)DoorOpenedField.GetValue(m.Target)) || (m.Target is HatchDoodad && (bool)HatchOpenedField.GetValue(m.Target)));
+    }
+
+    private static bool Gone(Mech m)
+    {
+        // A destroyed target compares equal to null but keeps its reference, and a broken door stays in the scene as debris
+        var doodad = m.Target as Doodad;
+        return !ReferenceEquals(m.Target, null) && (m.Target == null || !m.Target.gameObject.activeInHierarchy || (doodad != null && doodad.isDead));
     }
 
     private void GiveUpMechanic()
@@ -2333,13 +2693,19 @@ public class ScenarioLevelRunner : MonoBehaviour
         mechTarget = null;
         mechArrivedAt = -1f;
         if (m == null || m.Used) return;
-        if (direct && TryDirect(m)) return;
+        bool gone = Gone(m);
+        if (!gone && direct && TryDirect(m)) return;
+        if (!gone && (driven[0].StuckLevel > 0 || stuckEvents.Count > mechStuckMark) && m.Retries++ < 2)
+        {
+            m.Attempted = false;
+            return;
+        }
         if (!exercised.ContainsKey(m.Kind))
         {
             missed.Add(new Dictionary<string, object>
             {
                 { "kind", m.Kind }, { "at", new[] { Mathf.Round(m.Pos.x), Mathf.Round(m.Pos.y) } },
-                { "attempted", true }, { "reason", "not used within " + MechanicGiveUpSec + " s of targeting it" }
+                { "attempted", true }, { "reason", gone ? "destroyed before it was used" : "not used in time after targeting it" }
             });
         }
     }
@@ -2374,7 +2740,12 @@ public class ScenarioLevelRunner : MonoBehaviour
     {
         if (d != driven[0] || mechTarget == null) return;
         var m = mechTarget;
-        bool arrived = Mathf.Abs(m.Pos.x - bro.X) < 16f && Mathf.Abs(m.Pos.y - bro.Y) < 24f;
+        Vector2 at = At(m);
+        bool cage = m.Kind == "cage";
+        // Fire frees a cage only from beside it, not from its top or a ladder by it, which can carry a bro off that spot again
+        // Up climbs a ladder only from its own column, and an elevator's switch takes the bro along only from inside its cab
+        bool arrived = Mathf.Abs(at.x - bro.X) < (cage ? 12f : m.Kind == "ladder" || m.Kind == "elevator" ? 8f : 16f) && Mathf.Abs(at.y - bro.Y) < (cage ? 8f : 24f);
+        if (!arrived && cage) mechArrivedAt = -1f;
         if (!arrived && mechArrivedAt < 0f) return;
         if (mechArrivedAt < 0f) mechArrivedAt = gameNow;
         int face = m.Pos.x >= bro.X ? 1 : -1;
@@ -2387,9 +2758,13 @@ public class ScenarioLevelRunner : MonoBehaviour
             case "elevator": Press(d, Melee, 3); break;
             // A door or hatch opens only to melee; bullets break it.
             case "door":
-            case "hatch": Hold(want, face); Press(d, Melee, 3); break;
+            case "hatch":
+                Hold(want, face);
+                if (!bro.canAirdash || (bro.transform.localScale.x < 0f ? -1 : 1) == face) Press(d, Melee, 3);
+                break;
             case "cage": Hold(want, face); want[Fire] = true; break;
-            case "zipline":
+            // Down held stops a bro attaching to a zipline
+            case "zipline": want[Down] = false; Press(d, Jump, 12); break;
             case "bouncy": Press(d, Jump, 12); break;
             case "quicksand":
                 if (gameNow - mechArrivedAt > 1f) Press(d, Jump, 12);
@@ -2553,12 +2928,14 @@ public class ScenarioLevelRunner : MonoBehaviour
             bool listed = false;
             foreach (Dictionary<string, object> m in missed) if ((string)m["kind"] == kv.Key) listed = true;
             if (listed) continue;
-            Mech first = mechs.FirstOrDefault(m => m.Kind == kv.Key);
+            Mech retried = mechs.FirstOrDefault(m => m.Kind == kv.Key && m.Retries > 0 && !m.Used);
+            Mech first = retried ?? mechs.FirstOrDefault(m => m.Kind == kv.Key);
             Vector2? at = first != null ? first.Pos : kv.Key == "wormTunnel" && tunnelReps.Count > 0 ? tunnelReps[0] : (Vector2?)null;
             missed.Add(new Dictionary<string, object>
             {
                 { "kind", kv.Key }, { "at", at == null ? null : new[] { Mathf.Round(at.Value.x), Mathf.Round(at.Value.y) } },
-                { "attempted", false }, { "reason", DrivableKinds.Contains(kv.Key) ? "never within reach of the route" : "no driver for this kind" }
+                { "attempted", retried != null },
+                { "reason", retried != null ? "not used in time after targeting it" : DrivableKinds.Contains(kv.Key) ? "never within reach of the route" : "no driver for this kind" }
             });
         }
 

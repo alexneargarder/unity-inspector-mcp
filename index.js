@@ -20,7 +20,7 @@ import { INSTANCE_ID_ENV, NO_INSTANCE_REASONS, instanceConfig, launcherConfig, o
 import { LAUNCH_REFUSED, PROFILE_ENV, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, withdrawWrapperArgs } from './lib/steam-launch.js';
 import { tokenizeCommand } from './lib/command-line.js';
 import { backdropColor, screenshotReply } from './lib/backdrop.js';
-import { CAPTURE_FILE, CAPTURE_STATES_DIR, DEFAULT_SETTLE_MS, DEFAULT_STATES_PATH, DEFAULT_SWAP_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, REPORT_FILE, STATES_COPY_NAME, claimLeaseMs, fetchLeaseMs, formatLogTail, isAbsoluteGamePath, outDirProblem, parseLevel, releaseClaim, runCapture, teardownGame } from './lib/animation-capture.js';
+import { CAPTURE_FILE, CAPTURE_STATES_DIR, DEFAULT_SETTLE_MS, DEFAULT_STATES_PATH, DEFAULT_SWAP_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, REPORT_FILE, STATES_COPY_NAME, claimLeaseMs, fetchLeaseMs, formatLogTail, isAbsoluteGamePath, outDirProblem, parseLevel, releaseClaim, removeSpawnSeed, runCapture, teardownGame } from './lib/animation-capture.js';
 import {
   argumentTypeProblems,
   buildScriptCatalog,
@@ -40,6 +40,7 @@ import { checkedLogMirrorPaths, logMirrorPaths, mirroredGame, removeLogMirror, w
 import { forgetLaunchRecords, lastLaunch, launchRecordsWritten, recordLaunch } from './lib/launch-record.js';
 import { launchOutputFile } from './lib/session-stores.js';
 import { isMainModule } from './lib/main-module.js';
+import { LEVEL_SEED_UNHOOK_CODE } from './lib/script-include.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -3611,8 +3612,15 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
     ? claimInstanceWhenCreated(watched, expired).catch(() => null)
     : Promise.resolve(null);
   if (sweep) sweep.stopping = true;
-  if (sweep && (sweep.claim || sweep.scriptName)) {
+  if (sweep && (sweep.claim || sweep.scriptName || sweep.spawnSeed || sweep.levelSeed || sweep.lockstep)) {
+    let hookRemoved = false;
+    let seedRemoved = false;
     const teardown = (async () => {
+      if (sweep.spawnSeed) await removeSpawnSeed(sweep.client, SHUTDOWN_TEARDOWN_COMMAND_MS).then(() => { hookRemoved = true; }, () => {});
+      if (sweep.levelSeed) {
+        await sweep.client.sendCommand('execute_code', { code: LEVEL_SEED_UNHOOK_CODE }, SHUTDOWN_TEARDOWN_COMMAND_MS)
+          .then((reply) => { seedRemoved = reply?.success !== false; }, () => {});
+      }
       if (sweep.claim) await releaseClaim(sweep.client, sweep.claim, SHUTDOWN_TEARDOWN_COMMAND_MS);
       if (sweep.scriptName) {
         await teardownGame(sweep.client, {
@@ -3621,9 +3629,22 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
           speed: sweep.restoreSpeed,
         });
       }
+      if (sweep.lockstep) await sweep.client.sendCommand('lockstep', { action: 'end' }, SHUTDOWN_TEARDOWN_COMMAND_MS).catch(() => {});
     })().then(() => false, () => false);
 
     const overran = await Promise.race([teardown, expired]);
+    if (sweep.spawnSeed && !hookRemoved) {
+      console.error(
+        `The capture teardown did not take out the spawn hook, which seeds every later bro spawn and pins each CustomHero's variant to 0. ` +
+        `Unload the ${sweep.spawnSeed} script with unload_script.`
+      );
+    }
+    if (sweep.levelSeed && !seedRemoved) {
+      console.error(
+        `The capture teardown did not take out the level seeding, which seeds every later level load and spawn. ` +
+        `Run execute_code with: ${LEVEL_SEED_UNHOOK_CODE}`
+      );
+    }
     if (overran && sweep.scriptName) {
       console.error(
         `The capture teardown did not finish in time — the game may still be frozen. Unload the ` +
@@ -3787,6 +3808,7 @@ function captureReply(run, options) {
       : {}),
     swap: run.swap,
     broClass: run.broClass,
+    ...(run.variant ? { variant: run.variant.index } : {}),
     classLayers: run.classLayers,
     offsets: run.offsets,
     logTail: outcome.logTail ? formatLogTail(outcome.logTail) : null,
@@ -4199,7 +4221,7 @@ async function callTool(request, signal) {
           : claimLeaseMs(captureOpts) + captureOpts.timeoutMs;
         const sweep = {
           out: captureOpts.out, client: unityClient, deadline: Date.now() + budgetMs,
-          claim: null, scriptName: null, restoreSpeed: null,
+          claim: null, scriptName: null, restoreSpeed: null, spawnSeed: null, levelSeed: false, lockstep: false,
         };
         activeSweep = sweep;
 

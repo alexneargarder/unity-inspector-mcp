@@ -40,6 +40,7 @@ Run each script below with `run_test_script` on a game of your own: this session
 | `input-sequence.json` | nothing beyond the inspector |
 | `levels.json` | Swap Bros Mod; BroMakerLib; Utility Mod enabled with `disableEnemySpawn` on; a save slot holding a campaign that is not an IronBro run; Control Enemies Mod disabled, or its spawn-as-enemy off |
 | `library-scripts.json` | RocketLib; a vanilla bro for player 1; Control Enemies Mod disabled, or its spawn-as-enemy off |
+| `capture-helpers.json` | Swap Bros Mod; BroMakerLib with Imperator Furibrosa and Brostbuster installed, Brostbuster's only-certain-skins option off; Utility Mod with level-edit replay on and a saved edit placing a test dummy in campaign 0 level 2; Control Enemies Mod disabled, or its spawn-as-enemy off |
 
 ## Rule for changes
 

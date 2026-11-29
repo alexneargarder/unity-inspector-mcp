@@ -374,7 +374,7 @@ export function fakeInspector({ answers = true, hello = 'accept' } = {}) {
       sockets.push(socket);
       socket.on('error', () => {});
       serveConnection(socket, state, (request, served) => {
-        if (answers) served.write(JSON.stringify({ id: request.id, success: true, result: {} }) + '\n');
+        if (answers) served.write(JSON.stringify({ id: request.id, success: true, result: request.method === 'lockstep' ? { success: true } : {} }) + '\n');
       });
     });
     server.once('error', reject);

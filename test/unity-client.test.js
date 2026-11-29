@@ -158,6 +158,18 @@ test('commandTimeout pins each command\'s budget', () => {
   assert.equal(commandTimeout('restart_level'), 10000 + arrival + 2000, 'a 5s restart, then the in-play wait');
   assert.equal(commandTimeout('swap_bro'), 10000 + 500 + 4000 + 2000, 'the swap, a 500ms pause and a 2s confirmation');
   assert.equal(commandTimeout('set_game_speed'), 10000 + 1000 + 20 + 4000 + 2000, 'the write, then the read-back frames');
+
+  assert.equal(commandTimeout('lockstep', { action: 'begin' }), 10000 + 60000 + 2000, 'the hold, then a frame up to the mod\'s no-frame limit');
+  assert.equal(commandTimeout('lockstep', { action: 'advance', frames: 300 }), 10000 + 60000 + 300 * 100 + 2000, 'each frame at 10 a second or faster');
+  assert.equal(commandTimeout('lockstep', { action: 'advance', frames: 99999 }), 10000 + 60000 + 3600 * 100 + 2000, 'the mod runs at most 3600');
+  for (const action of ['run', 'end']) assert.equal(commandTimeout('lockstep', { action }), MAIN_THREAD_COMMAND_TIMEOUT_MS, action);
+  const plan = { action: 'fire', duration: 100 };
+  assert.equal(commandTimeout('simulate_input', plan, { lockstep: true }), 10000 + 120000 + 60000 + 2000, 'the mod runs a held plan\'s frames for up to 120s');
+  assert.equal(commandTimeout('simulate_input', plan), 6000);
+  for (const method of ['go_to_level', 'restart_level', 'swap_bro', 'set_game_speed', 'modify_component', 'take_screenshot']) {
+    assert.equal(commandTimeout(method, {}, { lockstep: true }), commandTimeout(method) + 10000 + 60000, `${method}: its frames start in a 5s action, one frame up to the no-frame limit`);
+  }
+  for (const method of ['ping', 'execute_code', 'execute_script']) assert.equal(commandTimeout(method, {}, { lockstep: true }), commandTimeout(method), method);
 });
 
 test('toolCommand picks the mod command and strips the flag that chose it', () => {

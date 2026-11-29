@@ -1,0 +1,826 @@
+{
+  "name": "Level and spawn seeding, the variant pin, the pool hold and the crop order",
+  "description": "Covers the helpers the clip recorder and capture_animations share. LevelSeed.Set zeroes Doodad.flipCount and PolymorphicAI.laughIndex and clears Utility Mod's replay key once the seeded level loads, not before, and two loads of 0:1 seeded with it, from different game seeds, NonDeterministicRandom generators and flip counts, with Utility Mod's saved level edits replaying in both, give the same Networking.RandomSeed and the same flip and sprite frame on every doodad, but for the frame of a sprite an AnimatedTexture steps, and destroy every effect the game's pools banked before the load. Two seeded loads, one started with Rambro and one with Brommando selected, give a Rambro swapped in after the start the same spawn key and zOffset. LevelSeed.SeedSpawns keyed by class, applied afresh before each of three takes of a swap to Rambro and one to Imperator Furibrosa with random flex powers turned on in memory, hooks Player.InstantiateHero and BroMaker's AssignFlexPower and draws the same zOffsets, flex powers and Furibrosa starting weapon in every take. LevelSeed.PinVariant patches only GetVariant methods on CustomHero types, Brostbuster's among them, leaves a swap to Rambro landing, and gives Brostbuster variant 0 swapped in from Rambro and from Brostbuster, where unpinned the second pick differs from the first. FreshPool, held over a pool of its own, gives a fresh instance where the bank holds one, keeps that bank unchanged, and Release detaches the live one. A SceneCrop render reorders renderers while it renders, plain and with a backdrop each, and leaves every sortingOrder as it was, and two coplanar quads whose run-time materials were made in either order crop to identical pixels where the game's own render of them differs. Its first steps undo whatever an earlier run left changed: the Harmony hooks it adds, its objects, the flex power, the game's seed, generator and counters, and the Swap Bros selection; its last steps restore them and reload the level it started in, and its cleanup repeats the restore, and the reload when the steps' own did not land.",
+  "steps": [
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nstring log = \"\";\nforeach (var id in new[] { \"unity-inspector-mcp.level-seed\", \"uimtest.seed-spawns\", \"uimtest.pin\", \"uimtest.pool\" })\n{\n  try { var h = new HarmonyLib.Harmony(id); if (h.GetPatchedMethods().Any()) { h.UnpatchAll(id); log += \"unhooked \" + id + \" \"; } } catch (System.Exception ex) { log += \"unhook \" + id + \" failed: \" + ex.Message + \" \"; }\n}\nvar made = d.GetData(\"uimseed.made\") as System.Collections.ArrayList;\nd.SetData(\"uimseed.made\", null);\nif (made != null) { int n = 0; foreach (var o in made) { var u = o as UnityEngine.Object; if (u != null) { UnityEngine.Object.DestroyImmediate(u); n++; } } if (n > 0) log += \"destroyed \" + n + \" \"; }\nforeach (var k in new[] { \"uimseed.picks\", \"uimseed.load\", \"uimseed.variants\", \"uimseed.banked\", \"uimseed.keys\", \"uimseed.startbro\" }) d.SetData(k, null);\nvar type = d.GetData(\"uimseed.flextype\");\nd.SetData(\"uimseed.flextype\", null);\nif (type != null && Map.MapData != null) { Map.MapData.flexPowerType = (FlexPowerMapType)(int)type; log += \"flex-type-restored \"; }\nvar flex = d.GetData(\"uimseed.flex\");\nd.SetData(\"uimseed.flex\", null);\nif (flex != null) { PlayerInventory.flexPowers[0] = (PickupType)(int)flex; log += \"flex-restored \"; }\nvar rand = d.GetData(\"uimseed.rand\") as object[];\nd.SetData(\"uimseed.rand\", null);\ntry {\n  if (rand != null) {\n    AccessTools.Field(typeof(NonDeterministicRandom), \"random\").SetValue(null, rand[0]);\n    AccessTools.Field(typeof(Doodad), \"flipCount\").SetValue(null, rand[1]);\n    AccessTools.Field(typeof(PolymorphicAI), \"laughIndex\").SetValue(null, rand[2]);\n    global::Networking.Networking.SetSeed((int)rand[3]);\n    log += \"random-restored \";\n  }\n} catch (System.Exception ex) { log += \"random restore failed: \" + ex.Message + \" \"; }\nvar sw = d.GetData(\"uimseed.swap\") as string;\nd.SetData(\"uimseed.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); set.selGridInt[i] = ix < 0 ? 0 : ix; }\n    log += \"swap-settings-restored \";\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\nreturn log.Length == 0 ? \"nothing to restore\" : log;"
+      },
+      "expect": {
+        "success": true,
+        "notContains": [
+          "failed"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nvar camp = LevelSelectionController.currentCampaign;\nstring key = sc + \"|\" + (camp == null ? \"\" : camp.name) + \"|\" + LevelSelectionController.CurrentLevelNum;\nvar ic = System.Globalization.CultureInfo.InvariantCulture;\nfloat now = UnityEngine.Time.realtimeSinceStartup;\nvar last = d.GetData(\"uimseed.settle\") as string;\nint cut = last == null ? -1 : last.LastIndexOf('|');\nif (last == null || last.Substring(0, cut) != key) {\n  d.SetData(\"uimseed.settle\", key + \"|\" + now.ToString(ic));\n  return \"waiting: \" + sc + \" just came up\";\n}\nfloat since = now - float.Parse(last.Substring(cut + 1), ic);\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nif (since < 4f) return \"waiting: \" + sc + \" unchanged for \" + since.ToString(\"0.0\", ic) + \" s\";\nreturn \"settled in \" + sc;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar set = Swap_Bros_Mod.Main.settings;\nSwap_Bros_Mod.API.EnsureBroListUpdated();\nvar l = Swap_Bros_Mod.Main.currentBroList;\nstring sw = set.alwaysChosen + \"|\" + set.ignoreCurrentUnlocked;\nfor (int i = 0; i < 4; i++) sw += \"|\" + l[set.selGridInt[i]];\nd.SetData(\"uimseed.swap\", sw);\nd.SetData(\"uimseed.flex\", (int)PlayerInventory.flexPowers[0]);\nd.SetData(\"uimseed.rand\", new object[] { AccessTools.Field(typeof(NonDeterministicRandom), \"random\").GetValue(null), AccessTools.Field(typeof(Doodad), \"flipCount\").GetValue(null), AccessTools.Field(typeof(PolymorphicAI), \"laughIndex\").GetValue(null), global::Networking.Networking.RandomSeed });\nstring lv = \"0|1\";\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) lv = i + \"|\" + LevelSelectionController.CurrentLevelNum;\n}\nd.SetData(\"uimseed.level\", lv);\nd.SetData(\"uimseed.settle\", null);\nreturn \"recorded swap=\" + sw + \" level=\" + lv;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "recorded swap="
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "public class UimPoolFx : MonoBehaviour, Effects.IPoolableEffect\n{\n    public bool DoneFirstUpdate { get; set; }\n    public int PoolIndex { get; set; }\n    public Effects.EffectPool ParentPool { get; set; }\n    public void EffectResurrect() { }\n    public void EffectDie() { }\n    public void EffectFirstUpdate() { }\n}\n\npublic class UimSeedPin\n{\n    private const string SpawnHookId = \"uimtest.seed-spawns\";\n    private const string PinHookId = \"uimtest.pin\";\n    private const string PoolHookId = \"uimtest.pool\";\n    private static readonly System.Reflection.FieldInfo FlipCountField = AccessTools.Field(typeof(Doodad), \"flipCount\");\n    private static readonly System.Reflection.FieldInfo LaughField = AccessTools.Field(typeof(PolymorphicAI), \"laughIndex\");\n    private static readonly System.Reflection.FieldInfo RandomField = AccessTools.Field(typeof(NonDeterministicRandom), \"random\");\n    private static readonly System.Reflection.FieldInfo BankField = AccessTools.Field(typeof(Effects.EffectPool), \"_bank\");\n    private static readonly System.Reflection.FieldInfo PoolsField = AccessTools.Field(typeof(Effects.EffectsControllerPool), \"_effectPools\");\n    private static readonly System.Reflection.FieldInfo AwakeKeysField = AccessTools.Field(typeof(LevelSeed), \"awakeKeys\");\n\n    private static System.Collections.ArrayList Made()\n    {\n        var d = System.AppDomain.CurrentDomain;\n        var made = d.GetData(\"uimseed.made\") as System.Collections.ArrayList;\n        if (made == null)\n        {\n            made = new System.Collections.ArrayList();\n            d.SetData(\"uimseed.made\", made);\n        }\n        return made;\n    }\n\n    private static List<string> Stored(string key)\n    {\n        var d = System.AppDomain.CurrentDomain;\n        var list = d.GetData(key) as List<string>;\n        if (list == null)\n        {\n            list = new List<string>();\n            d.SetData(key, list);\n        }\n        return list;\n    }\n\n    public static string SeedLoad(int k)\n    {\n        FlipCountField.SetValue(null, k);\n        LaughField.SetValue(null, k + 2);\n        global::Networking.Networking.SetSeed(1000 * k);\n        RandomField.SetValue(null, new Randomf(31 * k));\n        LevelSeed.Set(777);\n        ((Puff)EffectsController.InstantiateEffect(EffectsController.instance.puffDisappearPrefab, new Vector3(-1000f, -1000f, 0f), Quaternion.identity)).EffectDie();\n        var banked = new System.Collections.ArrayList();\n        var pools = PoolsField.GetValue(Effects.EffectsControllerPool.Instance) as System.Collections.IDictionary;\n        foreach (Effects.EffectPool pool in pools.Values) foreach (var effect in Bank(pool)) if ((effect as Component) != null) banked.Add(((Component)effect).gameObject);\n        System.AppDomain.CurrentDomain.SetData(\"uimseed.banked\", banked);\n        Type replay = AccessTools.TypeByName(\"Utility_Mod.HarmonyPatches\");\n        var key = replay == null ? null : AccessTools.Field(replay, \"lastReplayedLevelKey\");\n        string kept = key == null ? \"\" : (string)key.GetValue(null) == \"\" ? \", replay key cleared before the load\" : \", replay key kept until the load\";\n        return \"set \" + global::Networking.Networking.RandomSeed + \": flipCount \" + FlipCountField.GetValue(null) + \", laughIndex \" + LaughField.GetValue(null) + kept + \", \" + banked.Count + \" banked effects\";\n    }\n\n    private static string BankedAfterLoad()\n    {\n        var banked = System.AppDomain.CurrentDomain.GetData(\"uimseed.banked\") as System.Collections.ArrayList;\n        if (banked == null || banked.Count == 0) return \"no banked effect to follow\";\n        int left = 0;\n        foreach (var o in banked) if ((o as UnityEngine.Object) != null) left++;\n        return (left == 0 ? \"none\" : left + \"\") + \" of \" + banked.Count + \" effects banked before the load outlived it\";\n    }\n\n    public static string StartWith(string bro)\n    {\n        var set = Swap_Bros_Mod.Main.settings;\n        Swap_Bros_Mod.API.EnsureBroListUpdated();\n        int index = Swap_Bros_Mod.Main.currentBroList.IndexOf(bro);\n        if (index < 0) return \"no \" + bro + \" in Swap Bros Mod's list\";\n        set.alwaysChosen = true;\n        set.selGridInt[0] = index;\n        LevelSeed.Set(777);\n        return \"the level starts with \" + bro;\n    }\n\n    private static string SpawnKey(TestVanDammeAnim hero)\n    {\n        string key;\n        return (AwakeKeysField.GetValue(null) as Dictionary<int, string>).TryGetValue(hero.GetInstanceID(), out key) ? key : \"unseeded\";\n    }\n\n    public static string LevelStart(string bro)\n    {\n        var h = HeroController.players[0].character;\n        if (h == null || h.GetType().Name != bro) return \"the level started with \" + (h == null ? \"nothing\" : h.GetType().Name) + \", not \" + bro;\n        System.AppDomain.CurrentDomain.SetData(\"uimseed.startbro\", h.GetInstanceID());\n        return \"the level started with \" + bro + \", spawn key \" + SpawnKey(h);\n    }\n\n    public static string SwappedKey()\n    {\n        var h = HeroController.players[0].character;\n        object start = System.AppDomain.CurrentDomain.GetData(\"uimseed.startbro\");\n        if (h == null || h.GetType().Name != \"Rambro\" || (start != null && (int)start == h.GetInstanceID())) return \"waiting: holding \" + (h == null ? \"nothing\" : h.GetType().Name);\n        var keys = Stored(\"uimseed.keys\");\n        string id = h.GetInstanceID() + \"|\";\n        if (!keys.Any(k => k.StartsWith(id))) keys.Add(id + \"spawn key \" + SpawnKey(h) + \", zOffset \" + h.zOffset.ToString(\"R\", System.Globalization.CultureInfo.InvariantCulture));\n        var picks = keys.Select(k => k.Substring(k.IndexOf('|') + 1)).ToList();\n        if (picks.Count < 2) return \"swapped-in Rambro: \" + picks[0];\n        return picks[0] == picks[1] ? \"the same \" + picks[0] + \" after either level start\" : \"differing swaps: \" + picks[0] + \" against \" + picks[1];\n    }\n\n    public static string Dummy()\n    {\n        Type dummy = AccessTools.TypeByName(\"Utility_Mod.TestDummy\");\n        if (dummy == null) return \"no Utility Mod\";\n        return UnityEngine.Object.FindObjectsOfType(dummy).Length > 0 ? \"test dummy replayed\" : \"test dummy missing\";\n    }\n\n    // An AnimatedTexture steps its sprite's frame from the time since the level loaded\n    public static string Loaded(int k)\n    {\n        var doodads = UnityEngine.Object.FindObjectsOfType<Doodad>();\n        var lines = new List<string>();\n        int flipped = 0, animated = 0;\n        foreach (var doodad in doodads)\n        {\n            Vector3 at = doodad.transform.position;\n            string line = doodad.GetType().Name + \"@\" + Mathf.RoundToInt(at.x) + \",\" + Mathf.RoundToInt(at.y) + (doodad.transform.localScale.x < 0f ? \" flipped\" : \"\");\n            if (doodad.transform.localScale.x < 0f) flipped++;\n            foreach (var sprite in doodad.GetComponentsInChildren<SpriteSM>(true))\n            {\n                if (sprite.GetComponent<AnimatedTexture>() == null) line += \" \" + sprite.lowerLeftPixel;\n                else\n                {\n                    line += \" animated\";\n                    animated++;\n                }\n            }\n            lines.Add(line);\n        }\n        lines.Sort(string.CompareOrdinal);\n        string state = \"seed \" + global::Networking.Networking.RandomSeed + \"|\" + string.Join(\"\\n\", lines.ToArray());\n        var stored = Stored(\"uimseed.load\");\n        if (k == 1)\n        {\n            stored.Clear();\n            stored.Add(state);\n            return \"recorded load 1: seed \" + global::Networking.Networking.RandomSeed + \", \" + doodads.Length + \" doodads, \" + flipped + \" flipped, \" + animated + \" animated sprites, \" + BankedAfterLoad();\n        }\n        string first = stored.Count > 0 ? stored[0] : \"\";\n        string firstSeed = first.Split('|')[0];\n        var firstLines = first.Substring(first.IndexOf('|') + 1).Split('\\n');\n        return (firstSeed == \"seed \" + global::Networking.Networking.RandomSeed ? \"same Networking.RandomSeed \" + global::Networking.Networking.RandomSeed : \"Networking.RandomSeed \" + global::Networking.Networking.RandomSeed + \" against \" + firstSeed)\n            + \", \" + (first == state ? \"same flips and frames of \" + doodads.Length + \" doodads\" : \"differing doodads: \" + string.Join(\"; \", firstLines.Except(lines).ToArray()) + \" against \" + string.Join(\"; \", lines.Except(firstLines).ToArray()))\n            + \", with \" + flipped + \" flipped and \" + animated + \" animated sprites, \" + BankedAfterLoad();\n    }\n\n    public static string SeedSpawnsFresh()\n    {\n        var hook = new Harmony(SpawnHookId);\n        hook.UnpatchAll(SpawnHookId);\n        LevelSeed.SeedSpawns(hook, 5, false);\n        var d = System.AppDomain.CurrentDomain;\n        if (d.GetData(\"uimseed.flextype\") == null) d.SetData(\"uimseed.flextype\", (int)Map.MapData.flexPowerType);\n        Map.MapData.flexPowerType = FlexPowerMapType.SpawnWithRandomFlex;\n        PlayerInventory.flexPowers[0] = PickupType.None;\n        var names = hook.GetPatchedMethods().Select(m => m.Name).ToList();\n        return \"spawns seeded, flex hooks:\" + (names.Contains(\"InstantiateHero\") ? \" InstantiateHero\" : \"\") + (names.Contains(\"AssignFlexPower\") ? \" AssignFlexPower\" : \"\");\n    }\n\n    public static string Pick(string bro)\n    {\n        var h = HeroController.players[0].character;\n        if (h == null || h.GetType().Name != bro) return \"waiting: holding \" + (h == null ? \"nothing\" : h.GetType().Name);\n        string pick = bro + \" zOffset \" + h.zOffset.ToString(\"R\", System.Globalization.CultureInfo.InvariantCulture) + \", flex \" + PlayerInventory.flexPowers[0];\n        if (bro == \"Furibrosa\")\n        {\n            if (!(bool)AccessTools.Field(h.GetType(), \"randomizedWeapon\").GetValue(h)) return \"waiting: no weapon picked yet\";\n            pick += \", weapon \" + AccessTools.Field(h.GetType(), \"currentState\").GetValue(h);\n        }\n        PlayerInventory.flexPowers[0] = PickupType.None;\n        Stored(\"uimseed.picks\").Add(pick);\n        return \"picked \" + pick;\n    }\n\n    public static string Picks()\n    {\n        var picks = Stored(\"uimseed.picks\");\n        var takes = new List<string>();\n        for (int i = 0; i + 1 < picks.Count; i += 2) takes.Add(picks[i] + \"; \" + picks[i + 1]);\n        picks.Clear();\n        new Harmony(SpawnHookId).UnpatchAll(SpawnHookId);\n        var d = System.AppDomain.CurrentDomain;\n        object type = d.GetData(\"uimseed.flextype\");\n        if (type != null) Map.MapData.flexPowerType = (FlexPowerMapType)(int)type;\n        d.SetData(\"uimseed.flextype\", null);\n        if (takes.Count < 2) return \"only \" + takes.Count + \" takes\";\n        return takes.Distinct().Count() == 1 ? \"every one of \" + takes.Count + \" takes drew the same: \" + takes[0] : \"takes differ: \" + string.Join(\" | \", takes.ToArray());\n    }\n\n    public static string Pin(bool on)\n    {\n        var hook = new Harmony(PinHookId);\n        hook.UnpatchAll(PinHookId);\n        Stored(\"uimseed.variants\").Clear();\n        if (!on) return \"unpinned\";\n        LevelSeed.PinVariant(hook, 0);\n        Type hero = AccessTools.TypeByName(\"BroMakerLib.CustomObjects.Bros.CustomHero\");\n        var patched = hook.GetPatchedMethods().ToList();\n        bool onHeroes = patched.All(m => m.Name == \"GetVariant\" && hero.IsAssignableFrom(m.DeclaringType));\n        bool brostbuster = patched.Any(m => m.DeclaringType.Name == \"Brostbuster\");\n        return \"pinned \" + patched.Count + \" GetVariant methods\" + (onHeroes ? \", every one on a CustomHero\" : \", some off CustomHero\")\n            + (brostbuster ? \", Brostbuster's among them\" : \", none of them Brostbuster's\");\n    }\n\n    public static string Held(string bro)\n    {\n        var h = HeroController.players[0].character;\n        return h != null && h.GetType().Name == bro ? \"holding \" + bro : \"waiting: holding \" + (h == null ? \"nothing\" : h.GetType().Name);\n    }\n\n    public static string Variant(string label)\n    {\n        var h = HeroController.players[0].character;\n        var variants = Stored(\"uimseed.variants\");\n        string last = variants.Count > 0 ? variants[variants.Count - 1].Split(':')[0] : \"\";\n        if (h == null || h.GetType().Name != \"Brostbuster\") return \"waiting: holding \" + (h == null ? \"nothing\" : h.GetType().Name);\n        if (\"\" + h.GetInstanceID() != last) variants.Add(h.GetInstanceID() + \":\" + h.GetType().GetProperty(\"CurrentVariant\").GetValue(h, null));\n        if (variants.Count < 2) return \"first variant \" + variants[0].Split(':')[1];\n        string a = variants[0].Split(':')[1], b = variants[1].Split(':')[1];\n        return label + \" variants \" + a + \" and \" + b + (a == b ? \" match\" : \" differ\");\n    }\n\n    private static List<Effects.IPoolableEffect> Bank(Effects.EffectPool pool)\n    {\n        return BankField.GetValue(pool) as List<Effects.IPoolableEffect>;\n    }\n\n    public static string Pool()\n    {\n        var made = Made();\n        var root = new GameObject(\"UimPoolRoot\");\n        made.Add(root);\n        var prefabObject = new GameObject(\"UimPoolPrefab\");\n        prefabObject.SetActive(false);\n        made.Add(prefabObject);\n        var prefab = prefabObject.AddComponent<UimPoolFx>();\n        var pool = new Effects.EffectPool(root, prefab);\n        Func<Effects.IPoolableEffect> request = () =>\n        {\n            var effect = pool.Request(prefab, Vector3.zero, Quaternion.identity);\n            made.Add(((Component)effect).gameObject);\n            return effect;\n        };\n        var banked = request();\n        pool.Return(banked);\n        var reused = request();\n        pool.Return(reused);\n        var result = new List<string>();\n        result.Add(reused == banked ? \"an unheld request reused the banked instance\" : \"an unheld request took a fresh instance\");\n        bool held = false;\n        var harmony = new Harmony(PoolHookId);\n        harmony.UnpatchAll(PoolHookId);\n        try\n        {\n            FreshPool.Patch(harmony, () => held);\n            held = true;\n            var fresh = request();\n            result.Add(fresh != banked ? \"a held request took a fresh instance\" : \"a held request took the banked instance\");\n            pool.Return(fresh);\n            result.Add(Bank(pool).Count == 1 && Bank(pool)[0] == banked ? \"the bank kept only the banked instance after its return\" : \"the bank holds \" + Bank(pool).Count + \" after its return\");\n            var live = request();\n            int alive = pool.AliveCount;\n            FreshPool.Release(m => result.Add(\"release: \" + m));\n            result.Add(live.ParentPool == null && live.PoolIndex == -1 && pool.AliveCount == alive - 1 ? \"Release detached the live one\" : \"Release left the live one in its pool\");\n            held = false;\n            var after = request();\n            result.Add(after == banked && Bank(pool).Count == 0 ? \"the bank is unchanged after the hold\" : \"the bank changed over the hold\");\n        }\n        finally\n        {\n            held = false;\n            harmony.UnpatchAll(PoolHookId);\n        }\n        return string.Join(\"; \", result.ToArray());\n    }\n\n    public static string Orders()\n    {\n        var hero = HeroController.players[0].character;\n        var sprite = AccessTools.Field(hero.GetType(), \"sprite\").GetValue(hero) as SpriteSM;\n        Vector3 center = SceneCrop.CropCenterOf(hero.transform, sprite);\n        var renderers = UnityEngine.Object.FindObjectsOfType<Renderer>();\n        int[] before = renderers.Select(r => r.sortingOrder).ToArray();\n        var moved = new HashSet<int>();\n        Camera.CameraCallback sample = cam =>\n        {\n            for (int i = 0; i < renderers.Length; i++)\n            {\n                if (renderers[i] != null && renderers[i].sortingOrder != before[i]) moved.Add(i);\n            }\n        };\n        var made = Made();\n        var temp = PlainBackdrop.CreateCamera();\n        made.Add(temp.gameObject);\n        var plain = new SceneCrop(null, new Color32(0, 0, 0, 255), m => { });\n        var backdrop = new SceneCrop(temp, new Color32(255, 0, 255, 255), m => { });\n        int plainMoved = 0, backdropMoved = 0;\n        Camera.onPostRender += sample;\n        try\n        {\n            plain.Render(center, 64, 48, null);\n            plain.Read();\n            plainMoved = moved.Count;\n            moved.Clear();\n            backdrop.Render(center, 64, 48, PlainBackdrop.HiddenRenderers());\n            backdrop.Read();\n            backdropMoved = moved.Count;\n        }\n        finally\n        {\n            Camera.onPostRender -= sample;\n            plain.Release();\n            backdrop.Release();\n        }\n        int kept = 0, gone = 0;\n        for (int i = 0; i < renderers.Length; i++)\n        {\n            if (renderers[i] == null) gone++;\n            else if (renderers[i].sortingOrder == before[i]) kept++;\n        }\n        return \"plain render: \" + (plainMoved > 0 ? plainMoved + \" reordered\" : \"none reordered\") + \"; backdrop render: \" + (backdropMoved > 0 ? backdropMoved + \" reordered\" : \"none reordered\") + \"; \"\n            + (kept + gone == renderers.Length ? \"every one of \" + kept + \" renderers kept its sortingOrder\" : (renderers.Length - kept - gone) + \" of \" + renderers.Length + \" renderers kept a changed sortingOrder\");\n    }\n\n    private static GameObject TieQuad(string name, Material material, float u, Vector3 at, int layer)\n    {\n        var made = Made();\n        var go = new GameObject(name);\n        made.Add(go);\n        go.layer = layer;\n        go.transform.position = at;\n        var mesh = new Mesh();\n        made.Add(mesh);\n        mesh.vertices = new[] { new Vector3(-8f, -8f, 0f), new Vector3(8f, -8f, 0f), new Vector3(-8f, 8f, 0f), new Vector3(8f, 8f, 0f) };\n        mesh.uv = new[] { new Vector2(u, 0.5f), new Vector2(u, 0.5f), new Vector2(u, 0.5f), new Vector2(u, 0.5f) };\n        mesh.triangles = new[] { 0, 2, 1, 2, 3, 1 };\n        mesh.RecalculateBounds();\n        go.AddComponent<MeshFilter>().sharedMesh = mesh;\n        go.AddComponent<MeshRenderer>().sharedMaterial = material;\n        return go;\n    }\n\n    // Two coplanar quads tie in every key the crop keeps; Unity orders their run-time materials by instance id, which follows creation order\n    public static string Ties()\n    {\n        var made = Made();\n        var hero = HeroController.players[0].character;\n        var heroRenderer = (AccessTools.Field(hero.GetType(), \"sprite\").GetValue(hero) as SpriteSM).GetComponent<Renderer>();\n        var sheet = new Texture2D(2, 1, TextureFormat.RGBA32, false);\n        made.Add(sheet);\n        sheet.filterMode = FilterMode.Point;\n        sheet.SetPixels32(new[] { new Color32(255, 0, 0, 255), new Color32(0, 0, 255, 255) });\n        sheet.Apply();\n        var source = new Material(heroRenderer.sharedMaterial);\n        made.Add(source);\n        source.mainTexture = sheet;\n        Camera view = Camera.main;\n        Vector3 at = new Vector3(view.transform.position.x, view.transform.position.y, hero.transform.position.z - 3f);\n        var crops = new List<Color32[]>();\n        var raws = new List<string>();\n        for (int history = 0; history < 2; history++)\n        {\n            Material[] materials = null;\n            for (int attempt = 0; attempt < 3 && materials == null; attempt++)\n            {\n                Material first = new Material(source), second = new Material(source);\n                made.Add(first);\n                made.Add(second);\n                if ((first.GetInstanceID() & 0xFFF) > (second.GetInstanceID() & 0xFFF)) materials = new[] { first, second };\n            }\n            if (materials == null) return \"no material pair in creation order\";\n            var a = TieQuad(\"UimTieA\", materials[history], 0.25f, at, heroRenderer.gameObject.layer);\n            var b = TieQuad(\"UimTieB\", materials[1 - history], 0.75f, at, heroRenderer.gameObject.layer);\n            var crop = new SceneCrop(null, new Color32(0, 0, 0, 255), m => { });\n            try\n            {\n                crop.Render(at, 8, 8, null);\n                crops.Add(crop.Read());\n            }\n            finally\n            {\n                crop.Release();\n            }\n            var texture = new RenderTexture(Screen.width, Screen.height, 24);\n            var previous = RenderTexture.active;\n            try\n            {\n                RenderTexture.active = texture;\n                GL.Clear(true, true, Color.clear);\n                RenderTexture.active = previous;\n                foreach (var cam in Camera.allCameras.Where(c => c.targetTexture == null).OrderBy(c => c.depth).ToList())\n                {\n                    cam.targetTexture = texture;\n                    try { cam.Render(); }\n                    finally { cam.targetTexture = null; }\n                }\n                Vector3 point = Camera.main.WorldToScreenPoint(at);\n                Color32 raw = SceneCrop.ReadRegion(texture, (int)point.x, (int)point.y, 1, 1)[0];\n                raws.Add(raw.r + \",\" + raw.g + \",\" + raw.b);\n            }\n            finally\n            {\n                RenderTexture.active = previous;\n                texture.Release();\n                UnityEngine.Object.Destroy(texture);\n            }\n            UnityEngine.Object.DestroyImmediate(a);\n            UnityEngine.Object.DestroyImmediate(b);\n        }\n        bool same = crops[0].Length == crops[1].Length;\n        for (int i = 0; same && i < crops[0].Length; i++) same = crops[0][i].r == crops[1][i].r && crops[0][i].g == crops[1][i].g && crops[0][i].b == crops[1][i].b && crops[0][i].a == crops[1][i].a;\n        var middle = crops[0][4 * 8 + 4];\n        return (same ? \"identical crops (\" + middle.r + \",\" + middle.g + \",\" + middle.b + \")\" : \"the crops differ\")\n            + (raws[0] != raws[1] ? \", raw renders differ (\" + raws[0] + \" and \" + raws[1] + \")\" : \", raw renders match (\" + raws[0] + \")\");\n    }\n\n    // #include LevelSeed\n    // #include FreshPool\n    // #include PlainBackdrop\n    // #include SceneCrop\n}"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.SeedLoad(1);"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "set 777: flipCount 0, laughIndex 0",
+          "replay key kept until the load"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Loaded(1);"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "recorded load 1",
+          "none of ",
+          "effects banked before the load outlived it"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Dummy();"
+      },
+      "until": {
+        "timeout": 5,
+        "interval": 0.25
+      },
+      "expect": {
+        "success": true,
+        "notContains": [
+          "test dummy missing"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.SeedLoad(2);"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "set 777: flipCount 0, laughIndex 0",
+          "replay key kept until the load"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Loaded(2);"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "same Networking.RandomSeed",
+          "same flips and frames of",
+          "none of ",
+          "effects banked before the load outlived it"
+        ],
+        "notContains": [
+          "with 0 flipped"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Dummy();"
+      },
+      "until": {
+        "timeout": 5,
+        "interval": 0.25
+      },
+      "expect": {
+        "success": true,
+        "notContains": [
+          "test dummy missing"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.StartWith(\"Rambro\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "the level starts with Rambro"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.LevelStart(\"Rambro\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "the level started with Rambro"
+        ]
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Rambro",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.SwappedKey();"
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "swapped-in Rambro"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.StartWith(\"Brommando\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "the level starts with Brommando"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.LevelStart(\"Brommando\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "the level started with Brommando"
+        ]
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Rambro",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.SwappedKey();"
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "the same spawn key",
+          "after either level start"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "new Harmony(UimSeedPin.LevelSeed.HookId).UnpatchAll(UimSeedPin.LevelSeed.HookId);\nreturn \"level seed hook removed\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "level seed hook removed"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.SeedSpawnsFresh();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "flex hooks: InstantiateHero AssignFlexPower"
+        ]
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Rambro",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Pick(\"Rambro\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "picked Rambro"
+        ]
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Imperator Furibrosa",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Pick(\"Furibrosa\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "picked Furibrosa"
+        ]
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.SeedSpawnsFresh();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "flex hooks: InstantiateHero AssignFlexPower"
+        ]
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Rambro",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Pick(\"Rambro\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "picked Rambro"
+        ]
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Imperator Furibrosa",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Pick(\"Furibrosa\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "picked Furibrosa"
+        ]
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.SeedSpawnsFresh();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "flex hooks: InstantiateHero AssignFlexPower"
+        ]
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Rambro",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Pick(\"Rambro\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "picked Rambro"
+        ]
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Imperator Furibrosa",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Pick(\"Furibrosa\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "picked Furibrosa"
+        ]
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Picks();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "every one of 3 takes drew the same"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Pin(true);"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "GetVariant methods, every one on a CustomHero, Brostbuster's among them"
+        ]
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Rambro",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Held(\"Rambro\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "holding Rambro"
+        ]
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Brostbuster",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Variant(\"pinned\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "first variant 0"
+        ]
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Brostbuster",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Variant(\"pinned\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "pinned variants 0 and 0 match"
+        ]
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Pin(false);"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "unpinned"
+        ]
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Rambro",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Held(\"Rambro\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "holding Rambro"
+        ]
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Brostbuster",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Variant(\"unpinned\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "first variant"
+        ]
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Brostbuster",
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Variant(\"unpinned\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "unpinned variants",
+          "differ"
+        ]
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.5
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Pool();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "an unheld request reused the banked instance",
+          "a held request took a fresh instance",
+          "the bank kept only the banked instance after its return",
+          "Release detached the live one",
+          "the bank is unchanged after the hold"
+        ],
+        "notContains": [
+          "release: "
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Orders();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "plain render: ",
+          "backdrop render: ",
+          "every one of"
+        ],
+        "notContains": [
+          "none reordered"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimSeedPin.Ties();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "identical crops",
+          "raw renders differ"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nstring log = \"\";\nforeach (var id in new[] { \"unity-inspector-mcp.level-seed\", \"uimtest.seed-spawns\", \"uimtest.pin\", \"uimtest.pool\" })\n{\n  try { var h = new HarmonyLib.Harmony(id); if (h.GetPatchedMethods().Any()) { h.UnpatchAll(id); log += \"unhooked \" + id + \" \"; } } catch (System.Exception ex) { log += \"unhook \" + id + \" failed: \" + ex.Message + \" \"; }\n}\nvar made = d.GetData(\"uimseed.made\") as System.Collections.ArrayList;\nd.SetData(\"uimseed.made\", null);\nif (made != null) { int n = 0; foreach (var o in made) { var u = o as UnityEngine.Object; if (u != null) { UnityEngine.Object.DestroyImmediate(u); n++; } } if (n > 0) log += \"destroyed \" + n + \" \"; }\nforeach (var k in new[] { \"uimseed.picks\", \"uimseed.load\", \"uimseed.variants\", \"uimseed.banked\", \"uimseed.keys\", \"uimseed.startbro\" }) d.SetData(k, null);\nvar type = d.GetData(\"uimseed.flextype\");\nd.SetData(\"uimseed.flextype\", null);\nif (type != null && Map.MapData != null) { Map.MapData.flexPowerType = (FlexPowerMapType)(int)type; log += \"flex-type-restored \"; }\nvar flex = d.GetData(\"uimseed.flex\");\nd.SetData(\"uimseed.flex\", null);\nif (flex != null) { PlayerInventory.flexPowers[0] = (PickupType)(int)flex; log += \"flex-restored \"; }\nvar rand = d.GetData(\"uimseed.rand\") as object[];\nd.SetData(\"uimseed.rand\", null);\ntry {\n  if (rand != null) {\n    AccessTools.Field(typeof(NonDeterministicRandom), \"random\").SetValue(null, rand[0]);\n    AccessTools.Field(typeof(Doodad), \"flipCount\").SetValue(null, rand[1]);\n    AccessTools.Field(typeof(PolymorphicAI), \"laughIndex\").SetValue(null, rand[2]);\n    global::Networking.Networking.SetSeed((int)rand[3]);\n    log += \"random-restored \";\n  }\n} catch (System.Exception ex) { log += \"random restore failed: \" + ex.Message + \" \"; }\nvar sw = d.GetData(\"uimseed.swap\") as string;\nd.SetData(\"uimseed.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); set.selGridInt[i] = ix < 0 ? 0 : ix; }\n    log += \"swap-settings-restored \";\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\nreturn log.Length == 0 ? \"nothing to restore\" : log;"
+      },
+      "expect": {
+        "success": true,
+        "notContains": [
+          "failed"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = d.GetData(\"uimseed.level\") as string;\nif (rec == null) return \"no level recorded\";\nd.SetData(\"uimseed.loadfrom\", Map.Instance == null ? \"0\" : Map.Instance.GetInstanceID().ToString());\nvar p = rec.Split('|');\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "success=True"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar from = d.GetData(\"uimseed.loadfrom\") as string;\nif (from == null) return \"no load requested\";\nvar m = Map.Instance;\nif (m == null || m.GetInstanceID().ToString() == from) return \"waiting: the old map is still up\";\nvar why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting: \" + why;\nd.SetData(\"uimseed.loadfrom\", null);\nd.SetData(\"uimseed.level\", null);\nreturn \"new level in play\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 0.5
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "new level in play"
+        ]
+      }
+    },
+    {
+      "command": "game_state",
+      "until": {
+        "timeout": 60,
+        "interval": 1
+      },
+      "expect": {
+        "contains": [
+          "\"state\": \"alive\""
+        ]
+      }
+    }
+  ],
+  "cleanup": [
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nstring log = \"\";\nforeach (var id in new[] { \"unity-inspector-mcp.level-seed\", \"uimtest.seed-spawns\", \"uimtest.pin\", \"uimtest.pool\" })\n{\n  try { var h = new HarmonyLib.Harmony(id); if (h.GetPatchedMethods().Any()) { h.UnpatchAll(id); log += \"unhooked \" + id + \" \"; } } catch (System.Exception ex) { log += \"unhook \" + id + \" failed: \" + ex.Message + \" \"; }\n}\nvar made = d.GetData(\"uimseed.made\") as System.Collections.ArrayList;\nd.SetData(\"uimseed.made\", null);\nif (made != null) { int n = 0; foreach (var o in made) { var u = o as UnityEngine.Object; if (u != null) { UnityEngine.Object.DestroyImmediate(u); n++; } } if (n > 0) log += \"destroyed \" + n + \" \"; }\nforeach (var k in new[] { \"uimseed.picks\", \"uimseed.load\", \"uimseed.variants\", \"uimseed.banked\", \"uimseed.keys\", \"uimseed.startbro\", \"uimseed.loadfrom\" }) d.SetData(k, null);\nvar type = d.GetData(\"uimseed.flextype\");\nd.SetData(\"uimseed.flextype\", null);\nif (type != null && Map.MapData != null) { Map.MapData.flexPowerType = (FlexPowerMapType)(int)type; log += \"flex-type-restored \"; }\nvar flex = d.GetData(\"uimseed.flex\");\nd.SetData(\"uimseed.flex\", null);\nif (flex != null) { PlayerInventory.flexPowers[0] = (PickupType)(int)flex; log += \"flex-restored \"; }\nvar rand = d.GetData(\"uimseed.rand\") as object[];\nd.SetData(\"uimseed.rand\", null);\ntry {\n  if (rand != null) {\n    AccessTools.Field(typeof(NonDeterministicRandom), \"random\").SetValue(null, rand[0]);\n    AccessTools.Field(typeof(Doodad), \"flipCount\").SetValue(null, rand[1]);\n    AccessTools.Field(typeof(PolymorphicAI), \"laughIndex\").SetValue(null, rand[2]);\n    global::Networking.Networking.SetSeed((int)rand[3]);\n    log += \"random-restored \";\n  }\n} catch (System.Exception ex) { log += \"random restore failed: \" + ex.Message + \" \"; }\nvar sw = d.GetData(\"uimseed.swap\") as string;\nd.SetData(\"uimseed.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); set.selGridInt[i] = ix < 0 ? 0 : ix; }\n    log += \"swap-settings-restored \";\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\nreturn log.Length == 0 ? \"nothing to restore\" : log;"
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = d.GetData(\"uimseed.level\") as string;\nd.SetData(\"uimseed.level\", null);\nif (rec == null) return \"no level recorded\";\nd.SetData(\"uimseed.loadfrom\", Map.Instance == null ? \"0\" : Map.Instance.GetInstanceID().ToString());\nvar p = rec.Split('|');\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);"
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar from = d.GetData(\"uimseed.loadfrom\") as string;\nif (from == null) return \"settled: no load requested\";\nvar m = Map.Instance;\nif (m == null || m.GetInstanceID().ToString() == from) return \"waiting: the old map is still up\";\nvar why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting: \" + why;\nd.SetData(\"uimseed.loadfrom\", null);\nreturn \"settled: new level in play\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 0.5
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled:"
+        ]
+      }
+    },
+    {
+      "command": "game_state",
+      "until": {
+        "timeout": 60,
+        "interval": 1
+      },
+      "expect": {
+        "contains": [
+          "\"state\": \"alive\""
+        ]
+      }
+    }
+  ]
+}

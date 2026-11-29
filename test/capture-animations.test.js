@@ -21,9 +21,16 @@ import {
   claimLeaseMs,
   claimSweep,
   SCRIPT_NAME,
+  LOG_MARKER,
+  PINNED_VARIANT,
+  SPAWN_SEED_SALT,
+  SPAWN_SEED_SCRIPT,
+  PROBE_MARK,
+  spawnSeedSource,
   STATES_COPY_NAME,
   OUT_MARKER,
   OUT_MARKER_TEXT,
+  REPORT_FILE,
   UsageError,
   buildReport,
   captureLogTail,
@@ -61,12 +68,13 @@ import {
   teardownGame,
   waitForSweepable,
 } from '../lib/animation-capture.js';
-import { INCLUDE_SOURCES } from '../lib/script-include.js';
-import { UnityInspectorClient, commandTimeout } from '../lib/unity-client.js';
+import { INCLUDE_SOURCES, LEVEL_SEED_UNHOOK_CODE, includeClasses } from '../lib/script-include.js';
+import { LOCKSTEP_FRAME_ALLOWANCE_MS, UnityInspectorClient, commandTimeout } from '../lib/unity-client.js';
+import { framesOf } from '../lib/lockstep.js';
 import { CSHARP_SCRIPTS_DIR, SCRIPTS_DIR, listCSharpScripts } from '../lib/script-library.js';
 import { startStubServer, reply } from './support/stub-server.js';
 import { fakeProcReader } from './support/fake-proc.js';
-import { answerProbe } from './support/capture-probe.js';
+import { answerProbe, answerSpawnSeed, answerSweepHold, isLevelSeed, isLevelUnhook } from './support/capture-probe.js';
 import { LINUX_GAME_COMM, setKillSignaler, setProcReader } from '../lib/game-process.js';
 
 const UNPLAYED_STATES_PATH = path.join(path.dirname(DEFAULT_STATES_PATH), 'unplayed-states.json');
@@ -130,10 +138,14 @@ const slotState = (broName, { player = 0, isAlive = true, className = 'TestVanDa
     : [{ playerIndex: player, broName, className, isAlive, state: isAlive ? 'alive' : 'dead', piloting: null }],
 });
 
-function startGameStub(handler, { probe = {}, ...options } = {}) {
+async function startGameStub(handler, { probe = {}, spawnSeed = null, hold = null, ...options } = {}) {
   let swappedTo = null;
-  return startStubServer((request, socket) => {
+  const held = [];
+  const stub = await startStubServer((request, socket) => {
     if (answerProbe(request, socket, probe)) return;
+    if (!spawnSeed && answerSpawnSeed(request, socket)) return;
+    if (hold && hold(request, socket, held) === true) return;
+    if (answerSweepHold(request, socket, held)) return;
     if (request.method === 'swap_bro') swappedTo = request.params.broName;
     if (request.method === 'list_bros') {
       reply(socket, request.id, { success: true, currentBro: swappedTo });
@@ -156,6 +168,8 @@ function startGameStub(handler, { probe = {}, ...options } = {}) {
     };
     handler(request, proxy);
   }, options);
+  stub.held = held;
+  return stub;
 }
 
 // The swap is confirmed by the slot's name changing, so a stub has to answer differently either side
@@ -710,6 +724,97 @@ test('runCapture drives the documented command sequence against a stub game', { 
   assert.equal(written, `${result.report}\n`);
 });
 
+test('a bro sweep seeds the swapped-in bro\'s spawn: the hook loads before the swap and comes out before the capture script', { timeout: 20000 }, async (t) => {
+  const dir = await tempDir(t);
+  const statesPath = path.join(dir, 'input-states.json');
+  const outDir = path.join(dir, 'out');
+  await fs.writeFile(statesPath, JSON.stringify({ states: fixtureStates }));
+
+  const seen = [];
+  const slot = swappingSlot(AMERIBRO_OBJECT, RAMBRO_OBJECT, 0);
+  const stub = await startGameStub((request, socket) => {
+    seen.push({ method: request.method, params: request.params });
+    slot.onRequest(request.method);
+    if (request.method === 'game_state') return reply(socket, request.id, slot.reply());
+    if (request.method === 'execute_script' && request.params.name === SCRIPT_NAME) {
+      writeNow(path.join(outDir, 'capture.json'), JSON.stringify(fixtureCapture));
+      writeNow(path.join(outDir, 'done'), '');
+    }
+    reply(socket, request.id, { success: true });
+  }, { spawnSeed: true });
+  const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
+  t.after(async () => { client.disconnect(); await stub.close(); });
+
+  const sweep = { spawnSeed: null };
+  const result = await runCapture({ bro: 'Rambro', statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 }, client, { pollMs: 5, sweep });
+
+  assert.deepEqual(result.outcome, { status: 'done' });
+  assert.deepEqual(seen.map((entry) => `${entry.method}${entry.params?.name ? ` ${entry.params.name}` : ''}`), [
+    'ping', 'execute_code', 'game_state', `execute_script ${SPAWN_SEED_SCRIPT}`, 'swap_bro', 'game_state', 'game_state',
+    `unload_script ${SPAWN_SEED_SCRIPT}`, `execute_script ${SCRIPT_NAME}`, `unload_script ${SCRIPT_NAME}`,
+  ]);
+  assert.equal(seen[3].params.source, spawnSeedSource(), 'the hook goes as source, LevelSeed included');
+  assert.equal(sweep.spawnSeed, null, 'nothing is left for a shutdown to take out');
+});
+
+test('the spawn hook script nests LevelSeed, seeds by class alone and pins every BroMaker variant pick, under a type no other server declares', () => {
+  const source = spawnSeedSource();
+  const type = `CaptureSpawnSeed_${SPAWN_SEED_SCRIPT.replace(/^capture-spawn-seed-/, '').replace('-', '_')}`;
+  assert.ok(source.startsWith(`public static class ${type}\n{\n    public static void Main()\n    {\n`
+    + `        LevelSeed.SeedSpawns(ScriptContext.Harmony, ${SPAWN_SEED_SALT}, false);\n        LevelSeed.PinVariant(ScriptContext.Harmony, ${PINNED_VARIANT});\n    }\n`), source);
+  assert.ok(source.includes('public static void SeedSpawns(Harmony hook, int salt, bool byPosition)'));
+  assert.ok(source.includes('public static void PinVariant(Harmony hook, int variant)'));
+  assert.equal(PINNED_VARIANT, 0);
+  assert.match(SPAWN_SEED_SCRIPT, new RegExp(`^capture-spawn-seed-${process.pid}-[0-9a-f]{6}$`));
+  assert.ok(!SPAWN_SEED_SCRIPT.includes(LOG_MARKER), 'its log lines are not taken for the capture script\'s');
+});
+
+test('a sweep with no bro to swap loads no spawn hook', { timeout: 20000 }, async (t) => {
+  const dir = await tempDir(t);
+  const statesPath = path.join(dir, 'input-states.json');
+  const outDir = path.join(dir, 'out');
+  await fs.writeFile(statesPath, JSON.stringify({ states: fixtureStates }));
+  const seen = [];
+  const stub = await startGameStub((request, socket) => {
+    seen.push(request);
+    if (request.method === 'execute_script') {
+      writeNow(path.join(outDir, 'capture.json'), JSON.stringify(fixtureCapture));
+      writeNow(path.join(outDir, 'done'), '');
+    }
+    reply(socket, request.id, { success: true });
+  }, { spawnSeed: true });
+  const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
+  t.after(async () => { client.disconnect(); await stub.close(); });
+
+  const result = await runCapture({ statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 }, client, { pollMs: 5 });
+  assert.deepEqual(result.outcome, { status: 'done' });
+  assert.ok(!seen.some((request) => request.params?.name === SPAWN_SEED_SCRIPT));
+});
+
+test('a spawn hook that will not come out fails the run before the sweep, and releases the claim', { timeout: 20000 }, async (t) => {
+  const dir = await tempDir(t);
+  const statesPath = path.join(dir, 'input-states.json');
+  await fs.writeFile(statesPath, JSON.stringify({ states: fixtureStates }));
+  const seen = [];
+  const slot = swappingSlot(AMERIBRO_OBJECT, RAMBRO_OBJECT, 0);
+  const stub = await startGameStub((request, socket) => {
+    seen.push(request);
+    slot.onRequest(request.method);
+    if (request.method === 'game_state') return reply(socket, request.id, slot.reply());
+    if (request.method === 'unload_script') return reply(socket, request.id, { success: false, error: 'Script not loaded' });
+    reply(socket, request.id, { success: true });
+  }, { spawnSeed: true });
+  const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
+  t.after(async () => { client.disconnect(); await stub.close(); });
+
+  const out = path.join(dir, 'out');
+  await assert.rejects(runCapture({ bro: 'Rambro', statesPaths: [statesPath], out, gameOut: out, timeoutMs: 5000, player: 0 }, client, { pollMs: 5 }),
+    /unload_script failed: Script not loaded/);
+  assert.ok(!seen.some((request) => request.params?.name === SCRIPT_NAME), 'the capture script never runs over the hook');
+  assert.deepEqual(seen.slice(-3).map((request) => request.method), ['unload_script', 'unload_script', 'execute_code'],
+    'one more try at the hook, then the claim released');
+});
+
 function fakeSlot() {
   const literal = '("(?:[^"\\\\]|\\\\.)*")';
   const claimPattern = new RegExp(`!= ${literal} && .*new object\\[\\] \\{ ${literal}, ${literal}, UnityEngine\\.Time\\.realtimeSinceStartup \\+ ([\\d.]+)f \\}`, 's');
@@ -865,26 +970,277 @@ test('an expired claim is taken over', { timeout: 20000 }, async (t) => {
   assert.notEqual(fake.claims[fake.claims.length - 1].token, 'stale');
 });
 
-test('the lease covers every wait and command of its setup', () => {
+test('the lease covers every wait and command of its setup, each frame lockstep runs at its allowance', () => {
   const poll = commandTimeout('game_state');
   const press = commandTimeout('simulate_input', { action: 'start', duration: 200 });
-  const script = commandTimeout('execute_code') + commandTimeout('execute_script');
-  const swap = poll + 2 * commandTimeout('swap_bro') + commandTimeout('list_bros') + 15000;
+  const frames = (ms) => Math.round((ms * 30) / 1000) * LOCKSTEP_FRAME_ALLOWANCE_MS;
+  const wait = 60000 + poll + frames(500);
+  const script = commandTimeout('lockstep', { action: 'begin' }) + commandTimeout('execute_code') + commandTimeout('execute_script');
+  const swap = poll + 2 * commandTimeout('swap_bro') + commandTimeout('list_bros') + 15000 + frames(500)
+    + commandTimeout('execute_script') + commandTimeout('unload_script');
   const readinessPress = poll + 2 * press;
-  const dismissal = 60000 + 2 * poll + press;
+  const dismissal = wait + poll + press;
+  const levelLoad = commandTimeout('go_to_level') + commandTimeout('execute_code');
 
-  assert.equal(claimLeaseMs({ timeoutMs: 60000 }) - CLAIM_SLACK_MS, 60000 + poll + script + readinessPress + DEFAULT_SETTLE_MS,
-    'the readiness wait with a press and its settle, the class probe, then the script');
+  assert.equal(frames(DEFAULT_SETTLE_MS), 9000, 'a settle counts 100ms for each of its frames');
+  assert.equal(claimLeaseMs({ timeoutMs: 60000 }) - CLAIM_SLACK_MS, script + wait + readinessPress + frames(DEFAULT_SETTLE_MS),
+    'lockstep begun, the readiness wait with a press and its settle, the class probe, then the script');
   assert.equal(
     claimLeaseMs({ timeoutMs: 60000, level: { campaignIndex: 0, levelIndex: 1 }, settleMs: 1700, bro: 'Rambro', swapTimeoutMs: 15000 }) - CLAIM_SLACK_MS,
-    60000 + poll + script + commandTimeout('go_to_level') + dismissal + 60000 + poll + 1700 + dismissal + 1700 + swap,
-    'the level, a cutscene go_to_level named, its wait and settle, a later cutscene and the settle again, the swap, and a readiness wait that presses nothing',
+    script + wait + levelLoad + dismissal + wait + frames(1700) + dismissal + frames(1700) + swap,
+    'the seed and the level, a cutscene go_to_level named, its wait and settle, a later cutscene and the settle again, the swap, and a readiness wait that presses nothing',
   );
   assert.equal(
     claimLeaseMs({ timeoutMs: 60000, bro: 'Rambro', swapTimeoutMs: 15000 }) - CLAIM_SLACK_MS,
-    60000 + poll + script + readinessPress + DEFAULT_SETTLE_MS + dismissal + DEFAULT_SETTLE_MS + swap,
+    script + wait + readinessPress + frames(DEFAULT_SETTLE_MS) + dismissal + frames(DEFAULT_SETTLE_MS) + swap,
     'a cutscene dismissed before the swap, and one at the readiness wait with its settle',
   );
+});
+
+const describeLine = (request) => {
+  if (request.method === 'lockstep') return `lockstep ${request.params.action}${request.params.action === 'advance' ? ` ${request.params.frames}` : ''}`;
+  if (isLevelSeed(request)) return 'seed';
+  if (isLevelUnhook(request)) return 'unhook';
+  if (request.method === 'execute_code') {
+    if (request.params.code.startsWith(PROBE_MARK)) return 'probe';
+    return request.params.code.includes(', null);') ? 'release' : 'claim';
+  }
+  if (request.method === 'execute_script' || request.method === 'unload_script') {
+    const { name } = request.params;
+    return `${request.method} ${name === SCRIPT_NAME ? 'capture' : name === SPAWN_SEED_SCRIPT ? 'spawn hook' : name}`;
+  }
+  if (request.method === 'go_to_level') return `go_to_level ${request.params.campaignIndex}:${request.params.levelIndex}`;
+  return request.method;
+};
+
+async function heldGame(t, { at = slotState(RAMBRO_OBJECT), hold = null, answer = null, finish = true } = {}) {
+  const fake = fakeSlot();
+  const stub = await startGameStub((request, socket) => {
+    if (answer && answer(request, socket) === true) return;
+    if (fake.answer(request, socket) === true) return;
+    if (request.method === 'game_state') return reply(socket, request.id, typeof at === 'function' ? at() : at);
+    if (request.method === 'swap_bro') return reply(socket, request.id, { success: true, objectName: RAMBRO_OBJECT });
+    if (request.method === 'execute_script' && request.params.name === SCRIPT_NAME && finish) {
+      writeNow(path.join(request.params.args.outDir, 'capture.json'), JSON.stringify(fixtureCapture));
+      writeNow(path.join(request.params.args.outDir, 'done'), '');
+    }
+    reply(socket, request.id, { success: true });
+  }, { hold });
+  const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
+  t.after(async () => { client.disconnect(); await stub.close(); });
+  return { client, fake, stub, sent: () => stub.lines.map(describeLine) };
+}
+
+const level10 = { level: { campaignIndex: 1, levelIndex: 0 }, settleMs: 1000 };
+
+test('a level sweep runs its setup under lockstep, seeds the level load, and lets the game run once the capture script holds it', { timeout: 20000 }, async (t) => {
+  const { client, sent, fake } = await heldGame(t);
+  const timeouts = [];
+  const send = client.sendCommand.bind(client);
+  t.mock.method(client, 'sendCommand', (method, params, timeoutMs) => {
+    timeouts.push({ method, params, timeoutMs });
+    return send(method, params, timeoutMs);
+  });
+
+  const options = await captureOptionsFor(t, { ...level10, bro: 'Rambro' });
+  const result = await runCapture(options, client, { pollMs: 5 });
+  assert.equal(result.outcome.status, 'done');
+  assert.deepEqual(sent(), [
+    'ping', 'claim', 'lockstep begin', 'seed', 'go_to_level 1:0', 'game_state', 'lockstep advance 30', 'game_state',
+    'execute_script spawn hook', 'swap_bro', 'list_bros', 'game_state', 'unload_script spawn hook', 'probe',
+    'execute_script capture', 'lockstep run', 'unhook', 'lockstep end', 'unload_script capture',
+  ], 'held from before the load, the settle run as frames, freed once the script took over, the seeding and lockstep ended after the sentinel');
+  assert.equal(fake.slot, null);
+  const held = (method) => timeouts.find((entry) => entry.method === method);
+  for (const method of ['go_to_level', 'swap_bro']) {
+    assert.equal(held(method).timeoutMs, commandTimeout(method, held(method).params, { lockstep: true }), `${method} waits out the frames lockstep runs for it`);
+  }
+});
+
+test('a sweep against a mod without lockstep is refused before it changes anything, and a refused begin says why', { timeout: 20000 }, async (t) => {
+  let refusal = null;
+  const { client, sent, fake } = await heldGame(t, {
+    hold: (request, socket) => {
+      if (request.method !== 'lockstep') return false;
+      if (refusal) reply(socket, request.id, { success: false, error: refusal });
+      else socket.write(JSON.stringify({ id: request.id, success: false, error: 'Unknown method: lockstep' }) + '\n');
+      return true;
+    },
+  });
+
+  const options = await captureOptionsFor(t, { ...level10, bro: 'Rambro' });
+  await assert.rejects(runCapture(options, client, { pollMs: 5 }), (err) => /^The Unity Inspector Mod in this game lacks lockstep, which a sweep needs .*: update the mod\. This sweep changed nothing\.$/.test(err.message));
+  assert.deepEqual(sent(), ['ping', 'claim', 'lockstep begin', 'release'], 'no load, no swap, no script, the claim released');
+  assert.equal(fake.slot, null);
+  await assert.rejects(fs.access(options.out), 'the output directory is left alone');
+
+  refusal = 'lockstep is already begun by another connection (127.0.0.1:5000); it ends when that connection sends end or closes';
+  await assert.rejects(runCapture(options, client, { pollMs: 5 }), {
+    message: `Lockstep could not hold the game: lockstep begin was refused: ${refusal}. This sweep changed nothing.`,
+  });
+  assert.deepEqual(sent().slice(-2), ['lockstep begin', 'release']);
+});
+
+test('lockstep and the level seeding are released on every way a sweep ends but a game that is gone', { timeout: 30000 }, async (t) => {
+  let refuse = null;
+  let gone = false;
+  let ready = true;
+  const { client, sent } = await heldGame(t, {
+    at: () => (ready ? slotState(RAMBRO_OBJECT) : slotState(null)),
+    answer: (request, socket) => {
+      if (refuse !== request.method) return false;
+      reply(socket, request.id, { success: false, error: `${request.method} refused` });
+      return true;
+    },
+  });
+  let looks = 0;
+  const isRunning = async () => { looks++; return !gone; };
+  const tail = (start, count) => sent().slice(start).slice(-count);
+
+  let start = sent().length;
+  refuse = 'go_to_level';
+  await assert.rejects(runCapture(await captureOptionsFor(t, level10), client, { pollMs: 5 }), /go_to_level refused/);
+  assert.deepEqual(tail(start, 4), ['go_to_level 1:0', 'unhook', 'lockstep end', 'release'], 'a failed setup');
+
+  start = sent().length;
+  refuse = 'execute_script';
+  await assert.rejects(runCapture(await captureOptionsFor(t), client, { pollMs: 5 }), /execute_script refused/);
+  assert.deepEqual(tail(start, 4), ['execute_script capture', 'lockstep end', 'release', 'unload_script capture'], 'a capture script that would not start');
+  refuse = null;
+
+  start = sent().length;
+  ready = false;
+  const canceled = new AbortController();
+  const setup = runCapture(await captureOptionsFor(t, level10), client, { pollMs: 5, signal: canceled.signal });
+  await until(() => sent().slice(start).includes('go_to_level 1:0'));
+  canceled.abort();
+  await assert.rejects(setup, /capture_animations was canceled/);
+  assert.deepEqual(tail(start, 3), ['unhook', 'lockstep end', 'release'], 'a canceled setup');
+
+  start = sent().length;
+  const goneSetup = runCapture(await captureOptionsFor(t, level10), client, { pollMs: 5, isRunning });
+  await until(() => sent().slice(start).includes('go_to_level 1:0'));
+  const seenAlive = looks;
+  await until(() => looks > seenAlive);
+  gone = true;
+  await assert.rejects(goneSetup, GameGoneError);
+  assert.ok(!sent().slice(start).some((line) => ['unhook', 'lockstep end', 'release'].includes(line)), 'nothing goes to a game that is gone');
+  gone = false;
+  ready = true;
+});
+
+test('a sweep canceled or gone while its script runs ends lockstep and the seeding only in a game still there', { timeout: 30000 }, async (t) => {
+  let gone = false;
+  const { client, sent } = await heldGame(t, { finish: false });
+
+  let start = sent().length;
+  const canceled = new AbortController();
+  const sweep = runCapture(await captureOptionsFor(t, level10), client, { pollMs: 5, signal: canceled.signal });
+  await until(() => sent().slice(start).includes('lockstep run'));
+  canceled.abort();
+  await assert.rejects(sweep, /capture_animations was canceled/);
+  assert.deepEqual(sent().slice(start).slice(-4), ['lockstep run', 'unhook', 'lockstep end', 'unload_script capture'], 'a canceled sweep');
+
+  start = sent().length;
+  let looks = 0;
+  const goneSweep = runCapture(await captureOptionsFor(t, level10), client, { pollMs: 5, isRunning: async () => { looks++; return !gone; } });
+  await until(() => sent().slice(start).includes('lockstep run'));
+  const seenAlive = looks;
+  await until(() => looks > seenAlive);
+  gone = true;
+  assert.equal((await goneSweep).outcome.status, 'game-gone');
+  assert.deepEqual(sent().slice(start).slice(-2), ['execute_script capture', 'lockstep run'], 'nothing goes to a game that is gone');
+});
+
+test('a level sweep seeds and loads its level with no other load first, on that level or off any level', { timeout: 30000 }, async (t) => {
+  let at = { ...slotState(RAMBRO_OBJECT), campaignName: 'WM_Mission1(mouse)', levelIndex: 0 };
+  let loaded = null;
+  const { client, sent } = await heldGame(t, {
+    at: () => (loaded ? { ...at, campaignName: 'WM_Mission1(mouse)', levelIndex: loaded.levelIndex } : at),
+    answer: (request) => { if (request.method === 'go_to_level') loaded = request.params; },
+  });
+  const loads = (start) => {
+    loaded = null;
+    return sent().slice(start).filter((line) => /^(go_to_level|seed|list_campaigns|game_state)/.test(line)).slice(0, 2);
+  };
+
+  let start = sent().length;
+  await runCapture(await captureOptionsFor(t, level10), client, { pollMs: 5 });
+  assert.deepEqual(loads(start), ['seed', 'go_to_level 1:0'], 'on the sweep\'s level');
+
+  at = { ...at, campaignName: null, levelIndex: null };
+  start = sent().length;
+  await runCapture(await captureOptionsFor(t, level10), client, { pollMs: 5 });
+  assert.deepEqual(loads(start), ['seed', 'go_to_level 1:0'], 'off any level');
+});
+
+test('a server stopped mid-sweep takes the level seeding out and ends lockstep before it exits, and names the seeding when it stays', { timeout: 30000 }, async (t) => {
+  for (const refuse of [false, true]) {
+    let sweeping;
+    const started = new Promise((resolve) => { sweeping = resolve; });
+    const { stub } = await toolStub(t, (request) => {
+      if (request.method === 'execute_script' && request.params.name === SCRIPT_NAME) sweeping();
+      return false;
+    }, {
+      hold: (request, socket) => {
+        if (!refuse || !isLevelUnhook(request)) return false;
+        reply(socket, request.id, { success: false, error: 'refused' });
+        return true;
+      },
+    });
+
+    const out = path.join(await tempDir(t), 'out');
+    const sweep = callCapture({ out, level: '1:0', settle: 0, timeout: 20 });
+    await started;
+    await until(() => stub.lines.some((request) => request.method === 'lockstep' && request.params.action === 'run'));
+
+    const logged = [];
+    const quiet = t.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
+    let atExit = null;
+    await shutdownServer('SIGTERM', { exit: () => { atExit = stub.lines.map(describeLine); } });
+    quiet.mock.restore();
+
+    assert.deepEqual(atExit.slice(-4), ['lockstep run', 'unhook', 'unload_script capture', 'lockstep end'], 'the seeding out, the script unloaded, lockstep ended');
+    assert.equal(logged.some((line) => line.includes(`did not take out the level seeding`) && line.includes(LEVEL_SEED_UNHOOK_CODE)), refuse, logged.join('\n'));
+    writeNow(path.join(out, 'done'), '');
+    await sweep;
+  }
+});
+
+test('a cutscene under lockstep is pressed again once its frames have outlasted the press, whatever the real time', { timeout: 20000 }, async (t) => {
+  let presses = 0;
+  const { client, stub } = await heldGame(t, {
+    at: () => slotState(RAMBRO_OBJECT, { pauseState: presses < 2 ? 'CutscenePause' : 'UnPaused' }),
+    answer: (request, socket) => {
+      if (request.method !== 'simulate_input') return false;
+      presses++;
+      reply(socket, request.id, { success: true, framesRead: 1 });
+      return true;
+    },
+  });
+  const result = await runCapture(await captureOptionsFor(t), client, { pollMs: 500 });
+  assert.equal(result.outcome.status, 'done');
+  assert.equal(presses, 2);
+  const lines = stub.lines.map(describeLine);
+  const between = lines.slice(lines.indexOf('simulate_input') + 1, lines.lastIndexOf('simulate_input'));
+  const frames = between.filter((line) => line.startsWith('lockstep advance')).map((line) => Number(line.split(' ')[2]));
+  assert.deepEqual(frames, [15, 15, 15, 15, 15, 15], 'pressed again once 90 frames, 3 s of game time, had run');
+});
+
+test('waitForSweepable times its repeated cutscene press by the cutscene\'s clock when it has one', async () => {
+  let frameClock = 0;
+  let pause = 'CutscenePause';
+  const presses = [];
+  const client = {
+    sendCommand: async (method) => {
+      if (method === 'game_state') return slotState(RAMBRO_OBJECT, { pauseState: pause });
+      presses.push(frameClock);
+      if (presses.length === 2) pause = 'UnPaused';
+      return { success: true, framesRead: 1 };
+    },
+  };
+  await waitForSweepable({ client, timeoutMs: 10000, sleep: async () => { frameClock += 500; }, now: () => frameClock / 10, cutscene: { clock: () => frameClock } });
+  assert.deepEqual(presses, [0, CUTSCENE_REPRESS_MS], 'pressed again by the cutscene\'s clock, the real one a tenth as far along');
 });
 
 test('a server stopped during setup releases its claim before it exits', { timeout: 30000 }, async (t) => {
@@ -910,6 +1266,69 @@ test('a server stopped during setup releases its claim before it exits', { timeo
   assert.equal(fake.slot, null);
   await sweep;
 });
+
+test('a server stopped while the swapped-in bro\'s spawn is hooked takes the hook out before it exits', { timeout: 30000 }, async (t) => {
+  const fake = fakeSlot();
+  const { methods, seen } = await toolStub(t, (request, socket) => {
+    if (request.params?.name !== SPAWN_SEED_SCRIPT && fake.answer(request, socket) === true) return true;
+    if (request.method === 'game_state') {
+      reply(socket, request.id, liveSlots);
+      return true;
+    }
+    return false;
+  }, { spawnSeed: true });
+
+  const sweep = callCapture({ out: path.join(await tempDir(t), 'out'), bro: 'Rambro', timeout: 5 });
+  await until(() => methods().includes('swap_bro'));
+
+  const exits = [];
+  let seenAtExit = null;
+  await shutdownServer('SIGTERM', { exit: (code) => { exits.push(code); seenAtExit = seen.map((request) => `${request.method}${request.params?.name ? ` ${request.params.name}` : ''}`); } });
+
+  assert.deepEqual(exits, [0]);
+  assert.deepEqual(seenAtExit.filter((entry) => entry !== 'game_state'), [
+    'ping', 'execute_code', `execute_script ${SPAWN_SEED_SCRIPT}`, 'swap_bro', `unload_script ${SPAWN_SEED_SCRIPT}`, 'execute_code',
+  ], 'the hook out, then the claim released, and no teardown of a capture script never sent');
+  assert.equal(fake.slot, null);
+  await sweep;
+});
+
+for (const [how, refuse] of [['never answers', false], ['is refused', true]]) {
+  test(`a server stopped while the spawn is hooked names the hook to unload when its unload ${how}`, { timeout: 30000 }, async (t) => {
+    const fake = fakeSlot();
+    const { methods } = await toolStub(t, (request, socket) => {
+      if (request.method === 'unload_script' && request.params?.name === SPAWN_SEED_SCRIPT && refuse) {
+        reply(socket, request.id, { success: false, error: 'refused' });
+        return true;
+      }
+      if (request.params?.name !== SPAWN_SEED_SCRIPT && fake.answer(request, socket) === true) return true;
+      if (request.method === 'game_state') {
+        reply(socket, request.id, liveSlots);
+        return true;
+      }
+      return false;
+    }, { spawnSeed: true });
+
+    const sweep = callCapture({ out: path.join(await tempDir(t), 'out'), bro: 'Rambro', timeout: 5 });
+    await until(() => methods().includes('swap_bro'));
+
+    const send = unityClient.sendCommand;
+    const hung = t.mock.method(unityClient, 'sendCommand', (method, params, ...rest) => (
+      !refuse && method === 'unload_script' ? new Promise(() => {}) : send.call(unityClient, method, params, ...rest)
+    ));
+    const logged = [];
+    const quiet = t.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
+    const exits = [];
+    await shutdownServer('SIGTERM', { exit: (code) => exits.push(code) });
+    hung.mock.restore();
+    quiet.mock.restore();
+
+    assert.deepEqual(exits, [0]);
+    assert.ok(logged.some((line) => line.includes(`Unload the ${SPAWN_SEED_SCRIPT} script with unload_script`)), logged.join('\n'));
+    assert.ok(!logged.some((line) => /game may still be frozen/.test(line)), 'no capture script was loaded to unfreeze');
+    await sweep;
+  });
+}
 
 test('runCapture loads the level and waits for its player before swapping the bro', { timeout: 20000 }, async (t) => {
   const dir = await tempDir(t);
@@ -985,14 +1404,13 @@ test('runCapture settles between the level being ready and the bro swap', { time
       writeNow(path.join(outDir, 'done'), '');
     }
     reply(socket, request.id, { success: true });
-  });
+  }, { hold: (request) => { if (request.params?.action === 'advance') seen.push(`advance ${request.params.frames}`); } });
 
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  // Snapshot the requests sent so far with every sleep, so the settle can be placed in the sequence
   const sleeps = [];
-  const sleep = async (ms) => { sleeps.push({ ms, sent: [...seen] }); };
+  const sleep = async (ms) => { sleeps.push(ms); };
 
   await runCapture({
       bro: 'Drunken Broster',
@@ -1006,15 +1424,11 @@ test('runCapture settles between the level being ready and the bro swap', { time
       player: 0,
     }, client, { pollMs: 5, sleep });
 
-  const settles = sleeps.filter((call) => call.ms === 3000);
-  assert.equal(settles.length, 1, 'settled once, not once per poll');
-  assert.equal(settles[0].sent[settles[0].sent.length - 1], 'game_state', 'after the level reported its player');
-  assert.ok(!settles[0].sent.includes('swap_bro'), 'and before the swap');
-  assert.ok(!settles[0].sent.includes('execute_script'), 'and before the sweep');
+  assert.ok(!sleeps.includes(3000), 'the settle runs the game\'s frames, not a real-time sleep');
   assert.deepEqual(seen, [
-    'ping', 'execute_code', 'go_to_level', 'game_state', 'game_state', 'swap_bro', 'game_state',
+    'ping', 'execute_code', 'go_to_level', 'game_state', 'advance 90', 'game_state', 'swap_bro', 'game_state',
     'game_state', 'execute_script', 'unload_script',
-  ]);
+  ], 'settled once, after the level reported its player and before the swap');
 });
 
 test('the readiness wait follows the landed swap at once', { timeout: 20000 }, async (t) => {
@@ -1043,13 +1457,10 @@ test('the readiness wait follows the landed swap at once', { timeout: 20000 }, a
       writeNow(path.join(outDir, 'done'), '');
     }
     reply(socket, request.id, { success: true });
-  });
+  }, { hold: (request) => { if (request.params?.action === 'advance') seen.push(`advance ${request.params.frames}`); } });
 
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
-
-  const sleeps = [];
-  const sleep = async (ms) => { sleeps.push({ ms, sent: [...seen] }); };
 
   const result = await runCapture({
       bro: 'Drunken Broster',
@@ -1060,18 +1471,17 @@ test('the readiness wait follows the landed swap at once', { timeout: 20000 }, a
       gameOut: outDir,
       timeoutMs: 5000,
       player: 0,
-    }, client, { pollMs: 5, sleep });
+    }, client, { pollMs: 100, sleep: async () => {} });
 
   assert.deepEqual(result.outcome, { status: 'done' });
-  assert.deepEqual(seen, [
+  assert.deepEqual(seen.filter((entry) => !entry.startsWith('advance')), [
     'ping', 'execute_code', 'game_state', 'swap_bro', 'game_state', 'game_state',
     'game_state', 'execute_script', 'unload_script',
   ], 'one look before the swap, then polls until the name changes');
-
   assert.deepEqual(
-    sleeps.filter((call) => call.sent.includes('swap_bro')).map((call) => call.ms),
-    [5],
-    'one poll interval between the swap\'s two looks, and no wait between the swap landing and the readiness wait',
+    seen.slice(seen.indexOf('swap_bro'), seen.indexOf('execute_script')),
+    ['swap_bro', 'game_state', 'advance 3', 'game_state', 'game_state'],
+    'one poll interval\'s frames between the swap\'s two looks, and none between the swap landing and the readiness wait',
   );
 });
 
@@ -2841,20 +3251,24 @@ test('runCapture hands the script a backdrop and always sends the shared render 
   const backdrop = await nestedClass('PlainBackdrop');
   const crop = await nestedClass('SceneCrop');
   const claimRule = await nestedClass('LiveClaim');
+  const pool = await nestedClass('FreshPool');
+  const clock = await nestedClass('PhaseClock');
 
   await run({ backdrop: '#00FF00' });
   assert.equal(sentScript().args.backdrop, '#00FF00');
   assert.equal(await copiedBackdrop(), '#00FF00');
   const { source } = sentScript();
-  assert.deepEqual(SCRIPT_INCLUDES, ['PlainBackdrop', 'SceneCrop', 'LiveClaim']);
+  assert.deepEqual(SCRIPT_INCLUDES, ['PlainBackdrop', 'SceneCrop', 'LiveClaim', 'FreshPool', 'PhaseClock']);
   assert.ok(source.includes(backdrop), 'the shared render wrapped in a class');
   assert.ok(source.includes(crop), 'the shared crop wrapped in a class');
   assert.ok(source.includes(claimRule), 'the shared claim rule wrapped in a class');
+  assert.ok(source.includes(pool), 'the shared pool hold wrapped in a class');
+  assert.ok(source.includes(clock), 'the shared phase clock wrapped in a class');
   assert.doesNotMatch(source, /\/\/ #include/);
   assert.ok(source.indexOf(backdrop) > source.indexOf('public class AnimationCapture'), 'nested in the capture class');
-  assert.ok(source.endsWith(`${backdrop}\n${crop}\n${claimRule}\n}\n`), 'the classes close the capture class, in their include lines\' order');
+  assert.ok(source.endsWith(`${backdrop}\n${crop}\n${claimRule}\n${pool}\n${clock}\n}\n`), 'the classes close the capture class, in their include lines\' order');
   assert.equal(source.length, script.length - '    // #include PlainBackdrop'.length - '    // #include SceneCrop'.length - '    // #include LiveClaim'.length
-    + backdrop.length + crop.length + claimRule.length, 'only the include lines are replaced');
+    - '    // #include FreshPool'.length - '    // #include PhaseClock'.length + backdrop.length + crop.length + claimRule.length + pool.length + clock.length, 'only the include lines are replaced');
 
   seen.length = 0;
   await run({ backdrop: null });
@@ -3033,19 +3447,19 @@ test('buildReport still reports no verdict for a state with no expectation at al
 
 // Stands a stub game up and hands the server's own client to it. The handler answers with success
 // for anything the test does not answer itself.
-async function toolStub(t, answer, { probe = {} } = {}) {
+async function toolStub(t, answer, { probe = {}, spawnSeed = null, hold = null } = {}) {
   const seen = [];
   const stub = await startGameStub((request, socket) => {
     seen.push(request);
     if (answer && answer(request, socket) === true) return;
     reply(socket, request.id, { success: true });
-  }, { probe });
+  }, { probe, spawnSeed, hold });
   t.after(async () => {
     await stub.close();
     process.env.UNITY_INSPECTOR_PORT = NO_LISTENER_PORT;
   });
   pointServerAt(stub.port);
-  return { stub, seen, methods: () => seen.map((request) => request.method) };
+  return { stub, seen, methods: () => seen.map((request) => request.method), held: stub.held };
 }
 
 async function toolNamed(name) {
@@ -3484,12 +3898,10 @@ const liveSlots = {
   })),
 };
 
-async function finishingStub(t, outDir, { capture = fixtureCapture, answer = null } = {}) {
-  const stamps = [];
+async function finishingStub(t, outDir, { capture = fixtureCapture, answer = null, variant = null } = {}) {
   const swept = capture && capture.bro && typeof capture.bro.type === 'string' ? capture.bro.type : null;
-  const probe = swept && swept !== 'Rambro' ? { classes: [swept, 'BroBase', 'TestVanDammeAnim'] } : {};
+  const probe = { ...(swept && swept !== 'Rambro' ? { classes: [swept, 'BroBase', 'TestVanDammeAnim'] } : {}), ...(variant ? { variant } : {}) };
   const stub = await toolStub(t, (request, socket) => {
-    stamps.push({ method: request.method, at: Date.now() });
     if (answer && answer(request, socket) === true) return true;
     if (request.method === 'game_state') {
       reply(socket, request.id, liveSlots);
@@ -3506,7 +3918,7 @@ async function finishingStub(t, outDir, { capture = fixtureCapture, answer = nul
     assert.ok(sent.length > 0, 'no execute_script reached the game');
     return sent[sent.length - 1].params.args;
   };
-  return { ...stub, stamps, scriptArgs };
+  return { ...stub, scriptArgs };
 }
 
 async function sweepPayload(args) {
@@ -3537,6 +3949,25 @@ test('capture_animations sweeps the bundled base list alone when states is absen
     assert.deepEqual(payload.classLayers, [], 'no class layer is bundled for it');
     assert.deepEqual(payload.offsets, { gunSpriteHangingFrame: 6 }, 'and the offsets the bundled states read off it');
   }
+});
+
+test('capture_animations names the variant of a bro with several in the reply and report', { timeout: 30000 }, async (t) => {
+  const outDir = path.join(await tempDir(t), 'out');
+  await finishingStub(t, outDir, { variant: { index: 0, count: 4 } });
+  const payload = await sweepPayload({ out: outDir, timeout: 5 });
+  assert.equal(payload.status, 'done');
+  assert.equal(payload.variant, 0, 'the variant the probe read');
+  assert.match(payload.report, /^- Variant: 0 of 4$/m);
+  assert.match(await fs.readFile(path.join(outDir, REPORT_FILE), 'utf-8'), /^- Variant: 0 of 4$/m);
+});
+
+test('capture_animations gives no variant for a bro the probe reads none on', { timeout: 30000 }, async (t) => {
+  const outDir = path.join(await tempDir(t), 'out');
+  await finishingStub(t, outDir);
+  const payload = await sweepPayload({ out: outDir, timeout: 5 });
+  assert.equal(payload.status, 'done');
+  assert.ok(!('variant' in payload), JSON.stringify(Object.keys(payload)));
+  assert.doesNotMatch(payload.report, /^- Variant:/m);
 });
 
 test('capture_animations layers an absolute custom list over the bundled base, later layers winning in place', { timeout: 30000 }, async (t) => {
@@ -3583,17 +4014,15 @@ test('capture_animations refuses a states entry that is blank or not a string', 
 
 test('capture_animations loads the level, waits for its player and settles before the sweep', { timeout: 30000 }, async (t) => {
   const outDir = path.join(await tempDir(t), 'out');
-  const { seen, methods, stamps } = await finishingStub(t, outDir);
+  const { seen, methods, held } = await finishingStub(t, outDir);
 
   const payload = await sweepPayload({ out: outDir, level: '1:0', settle: 0.3, timeout: 5 });
   assert.equal(payload.status, 'done');
   assert.deepEqual(methods(), ['ping', 'execute_code', 'go_to_level', 'game_state', 'game_state', 'game_state', 'execute_script', 'unload_script'],
-    'the level wait, a look for a cutscene after the settle, the readiness wait');
+    'the level, the level wait, a look for a cutscene after the settle, the readiness wait');
   assert.deepEqual(seen.find((request) => request.method === 'go_to_level').params, { campaignIndex: 1, levelIndex: 0 });
-
-  const ready = stamps.find((stamp) => stamp.method === 'game_state').at;
-  const swept = stamps.find((stamp) => stamp.method === 'execute_script').at;
-  assert.ok(swept - ready >= 250, `the sweep started ${swept - ready}ms after the player was live, inside the settle`);
+  assert.deepEqual(held.filter((request) => request.params?.action === 'advance').map((request) => request.params.frames), [9],
+    'the settle runs its frames between the level wait and the look for a cutscene');
 });
 
 test('capture_animations fails with go_to_level\'s own range error and captures nothing', { timeout: 30000 }, async (t) => {
@@ -4331,14 +4760,15 @@ test('a sweep presses start past a cutscene pause and sweeps, and still refuses 
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const sleep = async (ms) => { if (ms > 5) seen.push(`sleep ${ms}`); };
   const options = { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 };
-  const run = await runCapture(options, client, { pollMs: 5, sleep });
+  const run = await runCapture(options, client, { pollMs: 5 });
   assert.equal(run.outcome.status, 'done');
   const press = { action: 'start', duration: 200, player: 0 };
+  const advances = stub.held.filter((request) => request.params?.action === 'advance').map((request) => request.params.frames);
   assert.deepEqual(seen.slice(2, seen.indexOf('execute_script') + 1), [
-    'game_state', 'simulate_input', press, 'game_state', `sleep ${DEFAULT_SETTLE_MS}`, 'game_state', 'execute_script',
-  ], 'one press, then the settle the pause held the game through, then a last look before the script');
+    'game_state', 'simulate_input', press, 'game_state', 'game_state', 'execute_script',
+  ], 'one press, then a last look before the script');
+  assert.deepEqual(advances, [framesOf(DEFAULT_SETTLE_MS)], 'the settle the pause held the game through runs its frames');
   assert.equal(run.summary.cutscenePresses, 1);
   assert.match(run.report, /^- Cutscene dismissed before the sweep: start pressed once$/m);
 
@@ -4354,6 +4784,7 @@ test('a sweep presses start past a cutscene pause and sweeps, and still refuses 
 
 async function cutsceneStub(t, outDir) {
   const game = { pauseOn: null, paused: false, swapped: false, swappedWhilePaused: false, seen: [], named: false };
+  const hold = (request) => { if (request.params?.action === 'advance') game.seen.push(`advance ${request.params.frames}`); };
   const stub = await startGameStub((request, socket) => {
     game.seen.push(request.method);
     if (request.method === game.pauseOn) game.paused = true;
@@ -4375,7 +4806,7 @@ async function cutsceneStub(t, outDir) {
     }
     if (request.method === 'execute_script') writeNow(path.join(outDir, 'done'), '');
     reply(socket, request.id, { success: true });
-  });
+  }, { hold });
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
   game.client = client;
@@ -4401,7 +4832,7 @@ test('a level sweep presses cutscenes past before the level wait and the swap, s
   const run = await runCapture(options, game.client, { pollMs: 5, sleep: game.sleep, isRunning: game.isRunning });
   assert.equal(run.outcome.status, 'done');
   assert.deepEqual(game.seen, [
-    'ping', 'execute_code', 'go_to_level', 'game_state', 'sleep 1700', 'game_state', 'simulate_input', 'game_state', 'sleep 1700',
+    'ping', 'execute_code', 'go_to_level', 'game_state', 'advance 51', 'game_state', 'simulate_input', 'game_state', 'advance 51',
     'game_state', 'swap_bro', 'game_state', 'game_state', 'execute_script', 'unload_script',
   ], 'the press, then the settle on the live game, then the swap');
   assert.equal(game.swappedWhilePaused, false);
@@ -4412,7 +4843,7 @@ test('a level sweep presses cutscenes past before the level wait and the swap, s
   const named = await runCapture(options, game.client, { pollMs: 5, sleep: game.sleep, isRunning: game.isRunning });
   assert.equal(named.outcome.status, 'done');
   assert.deepEqual(game.seen, [
-    'ping', 'execute_code', 'go_to_level', 'game_state', 'simulate_input', 'game_state', 'game_state', 'game_state', 'sleep 1700',
+    'ping', 'execute_code', 'go_to_level', 'game_state', 'simulate_input', 'game_state', 'game_state', 'game_state', 'advance 51',
     'game_state', 'swap_bro', 'game_state', 'game_state', 'execute_script', 'unload_script',
   ], 'a cutscene go_to_level names, its bro held off the level, is pressed past before the level wait and the settle');
   assert.equal(named.summary.cutscenePresses, 1);
@@ -4439,7 +4870,7 @@ test('without a level a cutscene is pressed past before the swap or at the readi
   game.reset('ping');
   assert.equal((await runCapture(options, game.client, { pollMs: 5, sleep: game.sleep, isRunning: game.isRunning })).outcome.status, 'done');
   assert.deepEqual(game.seen, [
-    'ping', 'execute_code', 'game_state', 'simulate_input', 'game_state', `sleep ${DEFAULT_SETTLE_MS}`,
+    'ping', 'execute_code', 'game_state', 'simulate_input', 'game_state', `advance ${framesOf(DEFAULT_SETTLE_MS)}`,
     'game_state', 'swap_bro', 'game_state', 'game_state', 'execute_script', 'unload_script',
   ], 'pressed and settled before the swap; settle is a level\'s and does not apply');
   assert.equal(game.swappedWhilePaused, false);
@@ -4448,7 +4879,7 @@ test('without a level a cutscene is pressed past before the swap or at the readi
   assert.equal((await runCapture(options, game.client, { pollMs: 5, sleep: game.sleep, isRunning: game.isRunning })).outcome.status, 'done');
   assert.deepEqual(game.seen, [
     'ping', 'execute_code', 'game_state', 'swap_bro', 'game_state', 'game_state', 'simulate_input', 'game_state',
-    `sleep ${DEFAULT_SETTLE_MS}`, 'game_state', 'execute_script', 'unload_script',
+    `advance ${framesOf(DEFAULT_SETTLE_MS)}`, 'game_state', 'execute_script', 'unload_script',
   ], 'pressed at the readiness wait, then the settle');
 });
 
@@ -4525,7 +4956,10 @@ test('a swap that leaves another bro in the slot is refused before it is swept',
     /Slot 0 holds "Rambro" after the swap to "Jason Brohees", so nothing was swept/,
   );
   assert.deepEqual(seen.find((request) => request.method === 'list_bros').params, { playerNum: 0 });
-  assert.ok(!seen.some((request) => request.method === 'execute_script'));
+  assert.ok(!seen.some((request) => request.method === 'execute_script' && request.params.name === SCRIPT_NAME));
+  assert.deepEqual(seen.filter((request) => request.params?.name === SPAWN_SEED_SCRIPT).map((request) => request.method),
+    ['execute_script', 'unload_script'], 'the refused setup takes the spawn hook out again');
+  assert.equal(seen.at(-1).method, 'execute_code', 'and then releases its claim');
 });
 
 test('confirmBro compares the roster name without regard to case, and says when list_bros cannot', async () => {

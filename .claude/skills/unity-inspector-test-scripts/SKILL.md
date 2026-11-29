@@ -37,11 +37,12 @@ Read the script format and every field in [scripts/README.md](https://github.com
 
 Use when a change to a bro, an ability or a movement is shown as a before and after video. The `record` key's fields are in the README's "Recording a Clip".
 
-1. Put everything the clip shows in the plan of the `simulate_input` step carrying `record`, a `sequence` or `tracks`: later steps run after the recording, and a server-timed step before it lands on a varying frame.
-2. Start each recording from the same state, a fresh launch of the game, since a block present only on a launch's first level load changes the bro's jump, and the first pause after a launch draws differently.
-3. Set `backdrop: "#404040"` when a bro is judged. Set `follow: false` when the clip must show displacement, such as a dash or a teleport, since a box following the bro on a plain backdrop shows a bro standing still.
-4. Call `run_test_script` once per build or setup with the same script and the same `record`, `clip` naming `<id>-before.mp4` for the first and `<id>-after.mp4` for the second, in a folder that exists.
-5. Read each reply's `clip`: `offscreenFrames` counts frames where the box ran past the screen's edge and `noCharacterFrames` frames where the player had no character; nothing counts the bro leaving the box, which a `follow: false` clip's sidecar `broX`/`broY` against the box show. A `realFps` below 30 or a long `longestFrameMs` means the run may differ from the other where the game reads real time. Fix the `box` or `offset` and rerun both clips when frames are flagged; rerun both when a run was slow.
+1. Put everything the clip shows in the plan of the `simulate_input` step carrying `record`, a `sequence` or `tracks`: later steps run after the recording. Run every setup command as an earlier step of the same script, not in a separate call.
+2. Take every recording of a build in one launch, each take's script naming its bro with `swap_bro` `nextSpawn` before the level load. Launch fresh only for a new build of a mod.
+3. Seed the level load: an `execute_code` step with `// #include LevelSeed` declares the class, and the step before the `go_to_level` that loads the level runs `LevelSeed.Set(n);`, the same `n` in both takes. Load with `go_to_level`, not `restart_level`.
+4. Set `backdrop: "#404040"` when a bro is judged. Set `follow: false` when the clip must show displacement, such as a dash or a teleport, since a box following the bro on a plain backdrop shows a bro standing still.
+5. Call `run_test_script` once per build or setup with the same script and the same `record`, `clip` naming `<id>-before.mp4` for the first and `<id>-after.mp4` for the second, in a folder that exists.
+6. Read each reply's `clip`: the two `levelSeed`s must be equal, else fix step 3's seeding in both scripts and rerun both clips; `offscreenFrames` counts frames where the box ran past the screen's edge and `noCharacterFrames` frames where the player had no character; nothing counts the bro leaving the box, which a `follow: false` clip's sidecar `broX`/`broY` against the box show. Fix the `box` or `offset` and rerun both clips when frames are flagged.
 
 ## Reading a run
 

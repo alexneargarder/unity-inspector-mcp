@@ -31,7 +31,8 @@ paths:
 `commandTimeout()` in `lib/unity-client.js`, keyed by mod command, is the mod's worst-case reply for the command plus 2s; a new mod command or a changed mod budget updates it.
 
 - 6s default (commands with no main-thread action, and `ping`); 12s for one main-thread action of 5s or less; `modify_component` 15s; `take_screenshot` 19s (with `backdrop` it goes as `execute_code`); `go_to_level` 70.25s; `restart_level` 74.25s; `swap_bro` 16.5s; `set_game_speed` 17.02s; `execute_code` 29s; `execute_script`, `compile_script` and `unload_script` 57s; connect 5s.
-- `simulate_input`: the plan's own time plus 250ms per press for its frame floors (at most 60s of that), plus 2s, floored at 6s and capped at 2³¹−1ms. The request is timed to that budget and each `input_plan` poll to the budget's remainder, at least 6s, counted from the request's write. The mod answers the request at once, gives the plan's result to the poll that finds it finished, and answers a request it could not parse with a null id.
+- `lockstep`: `begin` 72s and `advance` 72s plus 100ms a frame; `run` and `end` 12s. While a clip run's or a sweep's lockstep holds the game, `go_to_level`, `restart_level`, `swap_bro`, `set_game_speed`, `modify_component` and `take_screenshot` add 70s.
+- `simulate_input`: the plan's own time plus 250ms per press for its frame floors (at most 60s of that), plus 2s, floored at 6s and capped at 2³¹−1ms; while a clip run's or a sweep's lockstep holds the game, 192s, the mod running the plan's frames inside the request for up to 120s. The request is timed to that budget and each `input_plan` poll to the budget's remainder, at least 6s, counted from the request's write. Outside lockstep the mod answers the request at once; it gives the plan's result to the poll that finds it finished, and answers a request it could not parse with a null id.
 
 ## Cancellation
 

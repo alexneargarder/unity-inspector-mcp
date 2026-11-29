@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import path from 'path';
 
 import { CODE_MARK, listCode, logChunkCode, logSyncCode, readCode, removeDirCode, sentinelCode, statCode, writeCode } from '../../lib/remote-files.js';
+import { answerSweepHold } from './capture-probe.js';
 import { reply } from './stub-server.js';
 
 const BUILDERS = {
@@ -191,6 +192,7 @@ const ANSWERS = {
 // A stub-server handler answering execute_code from the fake filesystem, and every other command through `others`
 export function remoteFsHandler(remote, others = {}) {
   return async (request, socket) => {
+    if (!others.lockstep && answerSweepHold(request, socket)) return;
     if (request.method === 'execute_code') {
       let result;
       try {

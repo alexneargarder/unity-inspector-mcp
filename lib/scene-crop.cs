@@ -4,14 +4,10 @@
         public float Bottom;
         public float Width;
         public float Height;
-        public int ReadX;
-        public int ReadY;
-        public int ReadW;
-        public int ReadH;
 
         public bool OnScreen
         {
-            get { return ReadW > 0 && ReadH > 0 && Width > 0f && Height > 0f; }
+            get { return Width > 0f && Height > 0f && Left < Screen.width && Bottom < Screen.height && Left + Width > 0f && Bottom + Height > 0f; }
         }
     }
 
@@ -19,6 +15,10 @@
     private readonly Color32 backdropColor;
     private readonly Action<string> log;
     private RenderTexture texture;
+    private int readX;
+    private int readY;
+    private int readWidth;
+    private int readHeight;
 
     public SceneCrop(Camera backdropCamera, Color32 backdropColor, Action<string> log)
     {
@@ -39,10 +39,14 @@
         return center + character.TransformVector(local);
     }
 
+    private static Camera ViewCamera()
+    {
+        return Camera.main != null ? Camera.main : Camera.current;
+    }
+
     public static Box Project(Vector3 center, float halfWidth, float halfHeight)
     {
-        Camera cam = Camera.main;
-        if (cam == null) cam = Camera.current;
+        Camera cam = ViewCamera();
         if (cam == null) return null;
 
         Vector3 a = cam.WorldToScreenPoint(new Vector3(center.x - halfWidth, center.y - halfHeight, center.z));
@@ -53,17 +57,12 @@
         box.Bottom = Mathf.Min(a.y, b.y);
         box.Width = Mathf.Abs(b.x - a.x);
         box.Height = Mathf.Abs(b.y - a.y);
-
-        box.ReadX = Mathf.Clamp(Mathf.FloorToInt(box.Left), 0, Screen.width);
-        box.ReadY = Mathf.Clamp(Mathf.FloorToInt(box.Bottom), 0, Screen.height);
-        box.ReadW = Mathf.Clamp(Mathf.CeilToInt(box.Left + box.Width), 0, Screen.width) - box.ReadX;
-        box.ReadH = Mathf.Clamp(Mathf.CeilToInt(box.Bottom + box.Height), 0, Screen.height) - box.ReadY;
         return box;
     }
 
-    public Color32[] Read(Box box)
+    public Color32[] Read()
     {
-        return ReadRegion(texture, box.ReadX, box.ReadY, box.ReadW, box.ReadH);
+        return ReadRegion(texture, readX, readY, readWidth, readHeight);
     }
 
     public static Color32[] ReadRegion(RenderTexture target, int x, int y, int width, int height)
@@ -86,71 +85,141 @@
         }
     }
 
-    public static void Resample(Color32[] source, Box box, Color32[] pixels, int width, int height)
-    {
-        // Screen space and Texture2D space are both bottom-left origin, so the strip comes out upright
-        for (int y = 0; y < height; y++)
-        {
-            int sy = Mathf.FloorToInt(box.Bottom + (y + 0.5f) * box.Height / height) - box.ReadY;
-            if (sy < 0 || sy >= box.ReadH) continue;
-
-            for (int x = 0; x < width; x++)
-            {
-                int sx = Mathf.FloorToInt(box.Left + (x + 0.5f) * box.Width / width) - box.ReadX;
-                if (sx < 0 || sx >= box.ReadW) continue;
-                pixels[y * width + x] = source[sy * box.ReadW + sx];
-            }
-        }
-    }
-
     // ReadPixels off the backbuffer comes back as zeroed memory for seconds after a level load, and
     // whenever the window is not being presented at all, while the cameras themselves render fine.
     // So the sweep drives the render itself: every camera that draws to the screen is pointed at one
     // texture, in depth order, and each clears or composites into it exactly as it would on screen.
-    public int RenderScene(List<Renderer> hidden)
+    public int Render(Vector3 center, int width, int height, List<Renderer> hidden)
     {
-        texture = ScreenSizedTexture(texture);
-        if (backdropCamera != null) return PlainBackdrop.Render(texture, backdropCamera, backdropColor, hidden);
+        Camera view = ViewCamera();
+        if (view == null) return 0;
 
-        RenderTexture previousActive = RenderTexture.active;
+        float depth = view.WorldToViewportPoint(center).z;
+        Vector3 low = view.ViewportToWorldPoint(new Vector3(0f, 0f, depth));
+        Vector3 high = view.ViewportToWorldPoint(new Vector3(1f, 1f, depth));
+        // Whole units from the followed sprite's center keep its texel centers on pixel centers, so an odd width or height sits half a unit right or up
+        float left = center.x - width / 2;
+        float bottom = center.y - height / 2;
+        // The texture spans the screen too: image effects read the game's screen-sized buffers at the position they draw to
+        int spanX = Span(left, width, low.x, high.x, out readX);
+        int spanY = Span(bottom, height, low.y, high.y, out readY);
+        readWidth = width;
+        readHeight = height;
+
+        Vector3 a = view.WorldToViewportPoint(new Vector3(left - readX, bottom - readY, center.z));
+        Vector3 b = view.WorldToViewportPoint(new Vector3(left - readX + spanX, bottom - readY + spanY, center.z));
+        Matrix4x4 crop = Matrix4x4.identity;
+        crop.m00 = 1f / (b.x - a.x);
+        crop.m03 = (1f - a.x - b.x) / (b.x - a.x);
+        crop.m11 = 1f / (b.y - a.y);
+        crop.m13 = (1f - a.y - b.y) / (b.y - a.y);
+
+        texture = SizedTexture(texture, spanX, spanY);
+        List<Renderer> opaque = UnityEngine.Object.FindObjectsOfType<Renderer>().Where(r => r.enabled && r.gameObject.activeInHierarchy && r.sharedMaterial != null && r.sharedMaterial.renderQueue <= 2500).ToList();
+        int[] ownOrders = opaque.Select(r => r.sortingOrder).ToArray();
+        // Unity sorts the opaque queue by sorting layer and order, queue, the view depth's float exponent, shader, the low 12 bits of the material's instance id, then an order that follows the game's history
+        // A material made at run time has a negative instance id that follows that history too, so it ranks first
+        int[][] sortKeys = opaque.Select((r, i) => new[] { SortingLayer.GetLayerValueFromID(r.sortingLayerID), ownOrders[i], r.sharedMaterial.renderQueue, 0, r.sharedMaterial.shader.GetInstanceID(), r.sharedMaterial.GetInstanceID() < 0 ? -1 : r.sharedMaterial.GetInstanceID() & 0xFFF }).ToArray();
+        Camera.CameraCallback rank = cam =>
+        {
+            Vector3 eye = cam.transform.position, ahead = cam.transform.forward;
+            float[] depths = new float[opaque.Count];
+            List<int> seen = new List<int>();
+            for (int i = 0; i < opaque.Count; i++)
+            {
+                if (opaque[i] == null || (cam.cullingMask & (1 << opaque[i].gameObject.layer)) == 0) continue;
+                depths[i] = Vector3.Dot(opaque[i].bounds.center - eye, ahead);
+                sortKeys[i][3] = BitConverter.ToInt32(BitConverter.GetBytes(depths[i]), 0) >> 23;
+                seen.Add(i);
+            }
+            seen.Sort((x, y) =>
+            {
+                for (int k = 0; k < sortKeys[x].Length; k++)
+                {
+                    if (sortKeys[x][k] != sortKeys[y][k]) return sortKeys[x][k].CompareTo(sortKeys[y][k]);
+                }
+                Vector3 p = opaque[x].transform.position, q = opaque[y].transform.position;
+                int by = depths[y].CompareTo(depths[x]);
+                if (by == 0) by = p.x.CompareTo(q.x);
+                if (by == 0) by = p.y.CompareTo(q.y);
+                if (by == 0) by = string.CompareOrdinal(opaque[x].name, opaque[y].name);
+                return by != 0 ? by : string.CompareOrdinal(SiblingPath(opaque[x].transform), SiblingPath(opaque[y].transform));
+            });
+            for (int i = 0; i < seen.Count; i++) opaque[seen[i]].sortingOrder = i + 1;
+        };
+        Camera.onPreCull += rank;
         try
         {
-            RenderTexture.active = texture;
-            GL.Clear(true, true, Color.clear);
-        }
-        finally
-        {
-            RenderTexture.active = previousActive;
-        }
+            if (backdropCamera != null) return PlainBackdrop.Render(texture, backdropCamera, backdropColor, hidden, crop);
 
-        List<Camera> cameras = ScreenCameras();
-        for (int i = 0; i < cameras.Count; i++)
-        {
-            Camera cam = cameras[i];
+            RenderTexture previousActive = RenderTexture.active;
             try
             {
-                cam.targetTexture = texture;
-                cam.Render();
-            }
-            catch (Exception ex)
-            {
-                log("Could not render " + cam.name + ": " + ex.Message);
+                RenderTexture.active = texture;
+                GL.Clear(true, true, Color.clear);
             }
             finally
             {
-                // Every camera in the list drew to the screen, so the target it goes back to is none
-                cam.targetTexture = null;
+                RenderTexture.active = previousActive;
+            }
+
+            List<Camera> cameras = ScreenCameras();
+            for (int i = 0; i < cameras.Count; i++)
+            {
+                Camera cam = cameras[i];
+                Matrix4x4 projection = cam.projectionMatrix;
+                try
+                {
+                    cam.targetTexture = texture;
+                    cam.projectionMatrix = crop * projection;
+                    cam.Render();
+                }
+                catch (Exception ex)
+                {
+                    log("Could not render " + cam.name + ": " + ex.Message);
+                }
+                finally
+                {
+                    // Every camera in the list drew to the screen, so the target it goes back to is none
+                    cam.targetTexture = null;
+                    cam.ResetProjectionMatrix();
+                    if (cam.projectionMatrix != projection) cam.projectionMatrix = projection;
+                }
+            }
+            return cameras.Count;
+        }
+        finally
+        {
+            Camera.onPreCull -= rank;
+            for (int i = 0; i < opaque.Count; i++)
+            {
+                if (opaque[i] != null) opaque[i].sortingOrder = ownOrders[i];
             }
         }
-        return cameras.Count;
     }
 
-    private static RenderTexture ScreenSizedTexture(RenderTexture texture)
+    public static string SiblingPath(Transform t)
     {
-        if (texture != null && texture.width == Screen.width && texture.height == Screen.height) return texture;
+        string path = "";
+        for (Transform up = t; up != null; up = up.parent) path = up.GetSiblingIndex() + "/" + path;
+        return path;
+    }
+
+    // The screen's own span plus one keeps the size steady while the box moves about the screen
+    private static int Span(float start, int size, float screenStart, float screenEnd, out int pad)
+    {
+        // A value that is whole up to float error, as the screen's span is at 800x450, must not round up on some frames
+        pad = Mathf.Max(0, Mathf.CeilToInt(start - screenStart - 0.01f));
+        int covering = Mathf.CeilToInt(screenEnd - (start - pad) - 0.01f);
+        return Mathf.Max(pad + size, Mathf.Max(covering, Mathf.CeilToInt(screenEnd - screenStart - 0.01f) + 1));
+    }
+
+    private static RenderTexture SizedTexture(RenderTexture texture, int width, int height)
+    {
+        if (texture != null && texture.width == width && texture.height == height) return texture;
         ReleaseTexture(texture);
 
-        RenderTexture created = new RenderTexture(Mathf.Max(1, Screen.width), Mathf.Max(1, Screen.height), 24);
+        RenderTexture created = new RenderTexture(width, height, 24);
         created.Create();
         return created;
     }

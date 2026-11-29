@@ -33,6 +33,7 @@
 
 - **command** (required): the name of a game-side tool. Steps go straight to the game, so server-side tools such as `read_log` and `launch_game` can't be steps
 - **params** (optional): the tool's arguments, except that an `execute_script` step can give inline `source` and the `name` it loads under in place of `path`. `{{name}}` in a string is replaced by that arg, and a string that is only the placeholder takes the arg's own type
+- **Include lines** (in `params`): a `// #include PlainBackdrop`, `SceneCrop`, `LiveClaim`, `LevelSeed`, `FreshPool` or `PhaseClock` line in an `execute_code` step's `code` or an inline `source` is replaced by that class from `lib/`
 - **wait** (optional): milliseconds to wait after the step
 - **expect** (optional): `success` (boolean), `contains` and `notContains` (substrings of the result). The step passes when every check holds, so a step can be expected to fail
 - **until** (optional, needs `expect`): `{ "timeout": <seconds>, "interval": <seconds, default 1> }` re-sends the step until its `expect` holds or the timeout passes
@@ -52,18 +53,19 @@ The reply has `passed`, any `report`, the log errors the run caused and a previe
 Set `clip` to an absolute `.mp4` path and `run_test_script` records the plan of the step that carries `record`, as an H.264 clip at 30 frames a second of a box around the player's bro. That step has to be a `simulate_input` step, and its plan (usually a `sequence` or `tracks`) should hold everything you want in the clip. Placeholders only fill `params`, so the `record` values are used as written.
 
 - **seconds** (required): the clip's length, 1 to 30, in whole frames at 30 a second
-- **box** (default 24): half the box's size in world units, a number or `[halfWidth, halfHeight]`, each 1 to 256
-- **offset** (default `[0, 0]`): `[x, y]` in world units added to the box's center
+- **box** (default 24): half the box's size in world units, a number or `[halfWidth, halfHeight]`, each 1 to 256 and making a whole number of units across
+- **offset** (default `[0, 0]`): `[x, y]` in whole world units added to the box's center
 - **follow** (default `true`): the box follows the bro every frame, and `false` keeps it where it was on the first frame, which shows a dash or a teleport as movement across the box
 - **backdrop** (default `false`): `true`, `false` or a color as `#RRGGBB`, same as `take_screenshot`
-- **scale** (default 2): a whole number from 1 to 8, how much the encoded video is enlarged
 
 ```json
 { "command": "simulate_input", "params": { "sequence": [ { "action": "jump", "duration": 100 }, { "wait": 400 } ] },
   "record": { "seconds": 3, "box": 32, "backdrop": "#404040" } }
 ```
 
-Encoding needs ffmpeg with libx264, either `ffmpeg` on `PATH` or the program `UNITY_INSPECTOR_FFMPEG` points to. The reply's `clip` has the clip's pixel size and frame count, the real frame rate the game rendered at, and `sidecar`, the path to a per-frame record in the results folder.
+Two takes only show the same level when each one seeds a `go_to_level` load with the `LevelSeed` include; equal `clip.levelSeed` values show the seeding took.
+
+Each frame is the box at one pixel per world unit, enlarged 8 times in the video, or 4 times when the box is over 256 units on a side. Encoding needs ffmpeg with libx264, either `ffmpeg` on `PATH` or the program `UNITY_INSPECTOR_FFMPEG` points to. The reply's `clip` has the clip's pixel size and frame count, the real frame rate the game rendered at, and `sidecar`, the path to a per-frame record in the results folder.
 
 ## Scenarios for a Mod Change
 

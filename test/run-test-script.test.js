@@ -24,6 +24,7 @@ const {
   STEP_PREVIEW_MAX_CHARS, TEST_REPLY_MAX_CHARS, TEST_RESULTS_KEEP, REPORT_FIELD_MAX_CHARS,
 } = await import('../lib/script-library.js');
 const { testResultsDir } = await import('../lib/session-stores.js');
+const { LEVEL_SEED_HOOK_ID, LEVEL_SEED_UNHOOK_CODE, classSource } = await import('../lib/script-include.js');
 
 const { setProcReader } = await import('../lib/game-process.js');
 const { sessionFolder } = await import('../lib/instance.js');
@@ -192,6 +193,73 @@ test('a library script that does not exist fails the script before any command i
   assert.equal(run.passed, false);
   assert.match(run.error, /step 2: params\.path "no-such-script"/);
   assert.equal(requests.length, 0);
+});
+
+test('an include line in an execute_code or execute_script step\'s source is sent as the class it names, the record as written', async (t) => {
+  startRecording();
+  answer = (request, socket) => reply(socket, request.id, { success: true });
+  const declarations = 'public class Probe\n{\n    public static int Run() { return 1; }\n    // #include PlainBackdrop\n    // #include SceneCrop\n}\n';
+  const script = 'public static class Inline\n{\n    public static void Main() { }\n    // #include LiveClaim\n}\n';
+  const scriptPath = await writeScript(t, {
+    steps: [
+      { command: 'execute_code', params: { code: declarations } },
+      { command: 'execute_code', params: { code: 'return Probe.Run();' } },
+      { command: 'execute_script', params: { source: script, name: 'inline', compileOnly: true } },
+    ],
+    cleanup: [{ command: 'execute_script', params: { source: script, name: 'inline' } }],
+  });
+
+  const run = await runTestScript(scriptPath, client);
+  assert.equal(run.passed, true, JSON.stringify(run));
+
+  const head = 'public class Probe\n{\n    public static int Run() { return 1; }\n';
+  const included = `public static class Inline\n{\n    public static void Main() { }\n${classSource('LiveClaim')}\n}\n`;
+  assert.deepEqual(sent('execute_code').map((r) => r.params.code), [
+    `${head}${classSource('PlainBackdrop')}\n${classSource('SceneCrop')}\n}\n`,
+    'return Probe.Run();',
+  ]);
+  assert.deepEqual(sent('compile_script').map((r) => r.params), [{ source: included, name: 'inline' }]);
+  assert.deepEqual(sent('execute_script').map((r) => r.params), [{ source: included, name: 'inline' }], 'a cleanup step is expanded too');
+  assert.deepEqual(run.results[0].params, { code: declarations }, 'the record shows the step as written, not the classes');
+  assert.deepEqual(run.cleanup[0].params, { source: script, name: 'inline' });
+});
+
+test('a step source with no whole include line is sent unchanged', async (t) => {
+  startRecording();
+  answer = (request, socket) => reply(socket, request.id, { success: true });
+  const code = 'var crop = "// #include SceneCrop";\nreturn crop; // #include SceneCrop\n';
+  const source = 'public static class Plain\n{\n    public static void Main() { }\n}\n';
+  const scriptPath = await writeScript(t, {
+    steps: [
+      { command: 'execute_code', params: { code } },
+      { command: 'execute_script', params: { source, name: 'plain' } },
+    ],
+  });
+
+  const run = await runTestScript(scriptPath, client);
+  assert.equal(run.passed, true, JSON.stringify(run));
+  assert.deepEqual(sent('execute_code').map((r) => r.params), [{ code }]);
+  assert.deepEqual(sent('execute_script').map((r) => r.params), [{ source, name: 'plain' }]);
+});
+
+test('a bad include line in a step source fails the script before any command is sent, in the include rule\'s words', async (t) => {
+  const tail = (lines) => `public class Probe\n{\n    public static int Run() { return 1; }\n${lines}}\n`;
+  for (const [script, words] of [
+    [{ steps: [{ command: 'ping' }, { command: 'execute_code', params: { code: tail('    // #include Backdrop\n') } }] },
+      'step 2: The script includes "Backdrop", which is not one of PlainBackdrop, SceneCrop, LiveClaim, LevelSeed'],
+    [{ steps: [{ command: 'execute_script', params: { source: tail('    // #include LiveClaim\n    // #include LiveClaim\n'), name: 'probe' } }] },
+      'step 1: The script has more than one "// #include LiveClaim" line'],
+    [{ steps: [{ command: 'ping' }], cleanup: [{ command: 'execute_code', params: { code: `${tail('    // #include LiveClaim\n')}return Probe.Run();\n` } }] },
+      'cleanup step 1: The script has code after its "// #include LiveClaim" line: the include lines must close its class'],
+    [{ steps: [{ command: 'execute_code', params: { code: tail('    // #include SceneCrop\n    public static int Later;\n') } }] },
+      'step 1: The script has code after its "// #include SceneCrop" line: the include lines must close its class'],
+  ]) {
+    startRecording();
+    const run = await runTestScript(await writeScript(t, script), client);
+    assert.equal(run.passed, false);
+    assert.ok(run.error.includes(words), run.error);
+    assert.equal(requests.length, 0);
+  }
 });
 
 test('until re-sends the step every interval until its expect holds', async (t) => {
@@ -377,6 +445,103 @@ test('cleanup stops once the game dies under a cleanup step', async (t) => {
   assert.equal(run.cleanup.length, 1);
   assert.match(run.cleanupSkipped, /1 cleanup step\(s\) did not run/);
   assert.equal(run.passed, false);
+});
+
+const SEED_STEPS = [
+  { command: 'execute_code', params: { code: '// #include LevelSeed\n' } },
+  { command: 'execute_code', params: { code: 'LevelSeed.Set(777);' } },
+];
+const unhooks = () => requests.filter((r) => r.method === 'execute_code' && r.params.code === LEVEL_SEED_UNHOOK_CODE);
+
+test('a run naming LevelSeed removes its spawn hook after its cleanup, whether its steps passed or failed', async (t) => {
+  assert.match(LEVEL_SEED_UNHOOK_CODE, new RegExp(`UnpatchAll\\("${LEVEL_SEED_HOOK_ID.replace(/\./g, '\\.')}"\\)`));
+  for (const failing of [false, true]) {
+    startRecording();
+    answer = (request, socket) => {
+      if (failing && request.method === 'go_to_level') return fail(socket, request.id, 'Main thread timeout');
+      reply(socket, request.id, { success: true });
+    };
+    t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+    const scriptPath = await writeScript(t, {
+      steps: [...SEED_STEPS, { command: 'go_to_level', params: { levelIndex: 0 } }, { command: 'ping' }],
+      cleanup: [{ command: 'list_campaigns' }],
+    });
+
+    const run = await runTestScript(scriptPath, client, { isRunning: async () => true });
+    assert.equal(run.passed, !failing, JSON.stringify(run));
+    assert.equal(unhooks().length, 1);
+    assert.deepEqual(requests.slice(-2).map((r) => r.method), ['list_campaigns', 'execute_code'], 'the hook goes after the cleanup');
+    assert.equal(requests.at(-1).params.code, LEVEL_SEED_UNHOOK_CODE);
+    assert.equal(run.levelSeedHook, undefined);
+  }
+});
+
+test('a LevelSeed call alone, in a cleanup step or a path script, also removes the hook; a run never naming it sends nothing more', async (t) => {
+  const dir = await tempDir(t);
+  const seeder = path.join(dir, 'Seeder.cs');
+  await writeFile(seeder, 'public static class Seeder\n{\n    public static void Main() { LevelSeed.Set(3); }\n}\n', 'utf-8');
+  for (const [script, removes] of [
+    [{ steps: [{ command: 'execute_code', params: { code: 'LevelSeed.Set(5); return 1;' } }] }, true],
+    [{ steps: [{ command: 'ping' }], cleanup: [{ command: 'execute_code', params: { code: 'LevelSeed.Set(5);' } }] }, true],
+    [{ steps: [{ command: 'execute_script', params: { path: seeder } }] }, true],
+    [{ steps: [{ command: 'execute_code', params: { code: 'return "SeedLevel";' } }, { command: 'ping' }] }, false],
+  ]) {
+    startRecording();
+    answer = (request, socket) => reply(socket, request.id, { success: true });
+    const run = await runTestScript(await writeScript(t, script), client, { isRunning: async () => true });
+    assert.equal(run.passed, true, JSON.stringify(run));
+    assert.equal(unhooks().length, removes ? 1 : 0, JSON.stringify(script));
+  }
+});
+
+test('a canceled run naming LevelSeed still removes the hook, after its cleanup', { timeout: 20000 }, async (t) => {
+  startRecording();
+  const controller = new AbortController();
+  answer = (request, socket) => {
+    reply(socket, request.id, { success: true });
+    if (request.method === 'ping') setTimeout(() => controller.abort(), 100);
+  };
+  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+  const scriptPath = await writeScript(t, {
+    steps: [...SEED_STEPS, { command: 'ping', wait: 60000 }, { command: 'game_state' }],
+    cleanup: [{ command: 'list_campaigns' }],
+  });
+
+  const run = await runTestScript(scriptPath, client, { isRunning: async () => true, signal: controller.signal });
+  assert.match(run.canceled, /the run was canceled/);
+  assert.equal(sent('game_state').length, 0);
+  assert.deepEqual(requests.slice(-2).map((r) => r.method), ['list_campaigns', 'execute_code']);
+  assert.equal(unhooks().length, 1);
+});
+
+test('a run naming LevelSeed sends nothing to a game that died under it, and says when the removal failed', async (t) => {
+  startRecording();
+  answer = (request, socket) => {
+    if (request.method === 'go_to_level') return socket.destroy();
+    reply(socket, request.id, { success: true });
+  };
+  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+  let run = await runTestScript(await writeScript(t, {
+    steps: [...SEED_STEPS, { command: 'go_to_level', params: { levelIndex: 0 } }],
+  }), client, { isRunning: async () => false });
+  assert.match(run.results[2].error, /game likely crashed/);
+  assert.equal(unhooks().length, 0);
+  assert.equal(run.levelSeedHook, undefined);
+
+  for (const refuse of [
+    (request, socket) => reply(socket, request.id, { success: false, error: 'CS0246: Harmony not found' }),
+    (request, socket) => fail(socket, request.id, 'Main thread timeout'),
+  ]) {
+    startRecording();
+    answer = (request, socket) => {
+      if (request.method === 'execute_code' && request.params.code === LEVEL_SEED_UNHOOK_CODE) return refuse(request, socket);
+      reply(socket, request.id, { success: true });
+    };
+    run = await runTestScript(await writeScript(t, { steps: SEED_STEPS }), client, { isRunning: async () => true });
+    assert.equal(unhooks().length, 1);
+    assert.match(run.levelSeedHook, /^not removed: (CS0246: Harmony not found|Main thread timeout)$/);
+    assert.equal(run.passed, true, 'the steps\' verdict stands');
+  }
 });
 
 test('placeholders are filled from args and declared defaults, nested params included, keeping types', async (t) => {

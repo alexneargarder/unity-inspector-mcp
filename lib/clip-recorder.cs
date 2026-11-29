@@ -5,10 +5,8 @@
 // #args plan: The simulate_input arguments of the plan to record, as JSON
 // #args player: Player index whose character the box follows (default 0)
 // #args frames: Frames to record, at 30 a second
-// #args halfWidth: World-unit half-width of the box
-// #args halfHeight: World-unit half-height of the box
-// #args width: Pixel width of each frame
-// #args height: Pixel height of each frame
+// #args width: Width of the box in whole world units, and of each frame in pixels
+// #args height: Height of the box in whole world units, and of each frame in pixels
 // #args offsetX: World units added to the box center's x (default 0)
 // #args offsetY: World units added to the box center's y (default 0)
 // #args follow: "false" keeps the box where it was on the first recorded frame (default true)
@@ -18,6 +16,7 @@
 
 using System.Globalization;
 using System.IO;
+using System.Reflection.Emit;
 using System.Text;
 using Newtonsoft.Json.Linq;
 
@@ -31,17 +30,56 @@ public class ClipRecorder : MonoBehaviour
     private const string ErrorFile = "error";
     private const string UnloadedFile = "unloaded";
     private const string SidecarHeader = "frame\trealMs\tcenterX\tcenterY\tbroX\tbroY\tkeys\tflags";
+    private static readonly string[] RealClockReaders = {
+        "TestVanDammeAnim:Land:1", "TestVanDammeAnim:Jump:1", "Broden:CheckInput:2", "PathfindingController:FindPath:2", "Player:Update:1", "WeepingController:Update:1",
+        "Rogueforce.PerkSystem.Perks.ReviveWhenNotShooting:HasFired:1", "Rogueforce.PerkSystem.Perks.ReviveWhenNotShooting:CanRevive:1",
+    };
+    private static readonly string[] SharedServices = { "ParticleCollisionAnimator", "ParticleVapourTrailFollowAnimator", "HeroController", "WindController", "TriggerManager" };
+    private static readonly MethodInfo[] RealGetters = {
+        AccessTools.PropertyGetter(typeof(Time), "realtimeSinceStartup"), AccessTools.PropertyGetter(typeof(Time), "unscaledTime"), AccessTools.PropertyGetter(typeof(Time), "unscaledDeltaTime"),
+    };
+    private static readonly string[] RealClocks = { "RecordingRealtime", "RecordingUnscaledTime", "RecordingUnscaledDelta" };
+    // Every real clock value is a multiple of 1/512 s, exact in float below 2^15 s, so a difference of two never rounds by how long the game has run
+    private const double RealStep = 17.0 / 512;
+    private static double realBase;
+    private static double unscaledBase;
+    private static readonly FieldInfo RandomSlot = AccessTools.Field(typeof(NonDeterministicRandom), "random");
+    private static readonly string[] BackgroundMethods = { "Update", "LateUpdate", "FixedUpdate", "Start" };
+    private static readonly string[] HitMethods = { "Damage", "DamageOptional", "DamageInternal", "Death", "Collapse", "CollapseForced", "ActuallyCollapse", "DestroyBlockInternal", "Disturb", "CrumbleBridge" };
+    // Two steps of the crop texture's depth where it is 24-bit unorm, 5.96e-5 over the cameras' 0.3-1000 range: equal-depth cutout effects closer than one step tie
+    private const float TieStep = 1.2e-4f;
+    // Depth Cutout With ColouredImage blends at texel alpha x 2 x _TintColor alpha while writing depth, so below this tint alpha every texel it draws blends
+    private const float SeeThroughTint = 0.5f;
+    private const int PlanScope = 0;
+    private const int BackgroundScope = 1;
+    private const int SharedScope = 2;
+    private static readonly HashSet<int> background = new HashSet<int>();
+    private static readonly HashSet<int> shared = new HashSet<int>();
+    private static readonly HashSet<Type> patchedTypes = new HashSet<Type>();
+    private static readonly List<Type> sharedTypes = new List<Type>();
+    private static readonly Assembly ModAssembly = typeof(Unity_Inspector_Mod.InputSimulator).Assembly;
+    private static HarmonyMethod enterScope;
+    private static HarmonyMethod leaveScope;
+    private static int scope;
+    private static UnityEngine.Random.State backgroundState;
+    private static Randomf backgroundRandom;
+    private static UnityEngine.Random.State sharedState;
+    private static Randomf sharedRandom;
+    private static UnityEngine.Random.State planState;
+    private static Randomf planRandom;
+    private static readonly Dictionary<Renderer, int> planRenderers = new Dictionary<Renderer, int>();
+    private static readonly Dictionary<Renderer, Vector3> scenery = new Dictionary<Renderer, Vector3>();
+    private static int spawnCount;
 
-    // ScriptContext.Logger only carries the [Script:name] prefix while Main()/Unload() is running
+    // ScriptContext's Logger and Harmony are the script's own only while Main()/Unload() is running
     private static Action<string> cachedLogger;
+    private static Harmony harmony;
     private static ClipRecorder instance;
 
     private string outDir;
     private JObject plan;
     private int player;
     private int total;
-    private float halfWidth;
-    private float halfHeight;
     private int width;
     private int height;
     private Vector3 offset;
@@ -50,10 +88,11 @@ public class ClipRecorder : MonoBehaviour
     private Color32 fill;
     private string claim;
     private float hold;
+    private int levelSeed;
 
     private SceneCrop crop;
     private FileStream frames;
-    private Color32[] pixels;
+    private Color32[] filled;
     private byte[] rgb;
     private readonly StringBuilder sidecar = new StringBuilder();
 
@@ -63,6 +102,15 @@ public class ClipRecorder : MonoBehaviour
     private int savedVSyncCount;
     private UnityEngine.Random.State savedRandomState;
     private object savedRandom;
+    // The game's 0.0167 s fixed step runs 0.0333 s a frame, so one frame in 250 runs one step
+    private const float FixedLag = 0.9f;
+    private int alignStage;
+    private float alignTo;
+    private float savedFixedDeltaTime;
+    private float fixedLevelTime;
+    private int fixedFrame = -1;
+
+    private TestVanDammeAnim subject;
 
     private int planId = -1;
     private JObject planResult;
@@ -88,6 +136,7 @@ public class ClipRecorder : MonoBehaviour
     public static void Main()
     {
         cachedLogger = ScriptContext.Logger;
+        harmony = ScriptContext.Harmony;
         string outDir = ScriptContext.GetArg("outDir", "");
         ClipRecorder created = null;
         try
@@ -108,10 +157,7 @@ public class ClipRecorder : MonoBehaviour
             int total = ParseInt(ScriptContext.GetArg("frames", "0"), 0);
             int width = ParseInt(ScriptContext.GetArg("width", "0"), 0);
             int height = ParseInt(ScriptContext.GetArg("height", "0"), 0);
-            float halfWidth = ParseFloat(ScriptContext.GetArg("halfWidth", "0"), 0f);
-            float halfHeight = ParseFloat(ScriptContext.GetArg("halfHeight", "0"), 0f);
-            if (total < 1 || width < 1 || height < 1 || halfWidth <= 0f || halfHeight <= 0f)
-                throw new Exception("frames, width, height, halfWidth and halfHeight must all be positive");
+            if (total < 1 || width < 1 || height < 1) throw new Exception("frames, width and height must all be positive");
             string backdrop = ScriptContext.GetArg("backdrop", "");
             Color32 fill = backdrop == "" ? new Color32(0, 0, 0, 255) : PlainBackdrop.ParseColor(backdrop);
             if (Character(player) == null) throw new Exception("player " + player + " has no character");
@@ -129,15 +175,14 @@ public class ClipRecorder : MonoBehaviour
             instance.total = total;
             instance.width = width;
             instance.height = height;
-            instance.halfWidth = halfWidth;
-            instance.halfHeight = halfHeight;
             instance.offset = new Vector3(ParseFloat(ScriptContext.GetArg("offsetX", "0"), 0f), ParseFloat(ScriptContext.GetArg("offsetY", "0"), 0f), 0f);
             instance.follow = ScriptContext.GetArg("follow", "true") != "false";
             instance.backdropOn = backdrop != "";
             instance.fill = fill;
             instance.claim = claim;
             instance.hold = ParseFloat(ScriptContext.GetArg("hold", "0"), 0f);
-            instance.pixels = new Color32[width * height];
+            instance.filled = new Color32[width * height];
+            for (int i = 0; i < instance.filled.Length; i++) instance.filled[i] = fill;
             instance.rgb = new byte[width * height * 3];
             Camera backdropCamera = null;
             if (instance.backdropOn)
@@ -160,6 +205,15 @@ public class ClipRecorder : MonoBehaviour
             {
                 instance.keyStates = null;
                 Log("The sidecar's keys column reads ? since the input driver's key states could not be read: " + keysError.Message);
+            }
+            PhaseClock.Patch(harmony, Log);
+            PhaseClock.PatchReaders(harmony, RealClockReaders, ReadsRealTime, new HarmonyMethod(AccessTools.Method(typeof(ClipRecorder), "RealClockTranspiler")), "real time", Log);
+            sharedTypes.Clear();
+            foreach (string name in SharedServices)
+            {
+                Type type = typeof(InvulnerabilityFlash).Assembly.GetType(name);
+                if (type == null) Log("Left " + name + " on the background random stream: the game has no such type");
+                else sharedTypes.Add(type);
             }
             instance.frames = new FileStream(Path.Combine(outDir, FramesFile), FileMode.Create, FileAccess.Write, FileShare.Read);
             LiveClaim.Take(go, outDir);
@@ -211,24 +265,90 @@ public class ClipRecorder : MonoBehaviour
         // The input driver drains new plans in its Update, so a plan started at the end of a frame begins on the next one
         try
         {
-            FieldInfo randomField = AccessTools.Field(typeof(NonDeterministicRandom), "random");
             savedCaptureFramerate = Time.captureFramerate;
             savedTargetFrameRate = Application.targetFrameRate;
             savedVSyncCount = QualitySettings.vSyncCount;
+            levelSeed = global::Networking.Networking.RandomSeed;
             savedRandomState = UnityEngine.Random.state;
-            savedRandom = randomField.GetValue(null);
+            savedRandom = RandomSlot.GetValue(null);
             clockHeld = true;
             Time.captureFramerate = Rate;
             Application.targetFrameRate = Rate;
             QualitySettings.vSyncCount = 0;
-            UnityEngine.Random.InitState(Seed);
-            randomField.SetValue(null, new Randomf(Seed));
-            if (Character(player) == null)
+            UnityEngine.Random.InitState(Seed + 1);
+            backgroundState = UnityEngine.Random.state;
+            backgroundRandom = new Randomf(Seed + 1);
+            SeedPlanFrame(0);
+            TestVanDammeAnim recorded = Character(player);
+            if (recorded == null)
             {
                 Fail("player " + player + " has no character, so nothing was recorded");
             }
             else
             {
+                enterScope = new HarmonyMethod(AccessTools.Method(typeof(ClipRecorder), "EnterScope"));
+                leaveScope = new HarmonyMethod(AccessTools.Method(typeof(ClipRecorder), "LeaveScope"));
+                foreach (MonoBehaviour behavior in UnityEngine.Object.FindObjectsOfType<MonoBehaviour>())
+                {
+                    Join(behavior, sharedTypes.Any(t => t.IsInstanceOfType(behavior)) ? shared : background);
+                }
+                foreach (Renderer drawn in UnityEngine.Object.FindObjectsOfType<Renderer>()) scenery[drawn] = drawn.transform.position;
+                KeepOnPlan(recorded.gameObject, false);
+                subject = recorded;
+                try
+                {
+                    HarmonyMethod hit = new HarmonyMethod(AccessTools.Method(typeof(ClipRecorder), "HitByPlan"));
+                    foreach (Type type in typeof(Block).Assembly.GetTypes())
+                    {
+                        if (!typeof(Block).IsAssignableFrom(type) && !typeof(Doodad).IsAssignableFrom(type) || type.ContainsGenericParameters) continue;
+                        foreach (MethodInfo method in type.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                        {
+                            if (Array.IndexOf(HitMethods, method.Name) < 0) continue;
+                            try
+                            {
+                                if (method.GetMethodBody() != null) harmony.Patch(method, prefix: hit);
+                            }
+                            catch (Exception ex)
+                            {
+                                Log("Could not move what the plan hits through " + type + "." + method.Name + " onto the plan's random stream: " + ex.Message);
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("Could not follow the plan's hits on blocks and doodads: " + ex.Message);
+                }
+                try
+                {
+                    MethodInfo spawn = AccessTools.Method(typeof(EffectsController), "InstantiateEffect", new[] { typeof(UnityEngine.Object), typeof(Vector3), typeof(Quaternion) });
+                    harmony.Patch(spawn, postfix: new HarmonyMethod(AccessTools.Method(typeof(ClipRecorder), "PlanSpawn")));
+                }
+                catch (Exception ex)
+                {
+                    Log("Could not follow the plan's effect spawns: " + ex.Message);
+                }
+                try
+                {
+                    FreshPool.Patch(harmony, () => PhaseClock.On);
+                }
+                catch (Exception ex)
+                {
+                    Log("Could not keep the plan's pooled effects fresh: " + ex.Message);
+                }
+                HarmonyMethod created = new HarmonyMethod(AccessTools.Method(typeof(ClipRecorder), "Created"));
+                foreach (Type[] overload in LevelSeed.InstantiateOverloads)
+                {
+                    try
+                    {
+                        harmony.Patch(AccessTools.Method(typeof(UnityEngine.Object), "Instantiate", overload), postfix: created);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log("Could not follow the objects created through Instantiate(" + string.Join(", ", overload.Select(t => t.Name).ToArray()) + "): " + ex.Message);
+                    }
+                }
+
                 JObject reply = Unity_Inspector_Mod.InputSimulator.StartPlan(plan, this) as JObject;
                 JToken pending = reply == null ? null : reply["pending"];
                 if (pending == null || pending.Type != JTokenType.Boolean || !(bool)pending)
@@ -239,6 +359,20 @@ public class ClipRecorder : MonoBehaviour
                 else
                 {
                     planId = (int)reply["planId"];
+                    realBase = System.Math.Ceiling(Time.realtimeSinceStartup * 512.0) / 512.0;
+                    unscaledBase = System.Math.Ceiling(Time.unscaledTime * 512.0) / 512.0;
+                    PhaseClock.Start(Time.frameCount + 1);
+                    // Unity runs fixed steps, and the Invoke calls due in them, by where the fixed clock stands against the frame's, which the game's history leaves anywhere
+                    if (Time.timeScale <= 0f) Log("Left the fixed step where the game had it: the game is paused");
+                    else
+                    {
+                        float step = Time.fixedDeltaTime;
+                        float frame = Time.timeScale / Rate;
+                        savedFixedDeltaTime = step;
+                        alignTo = Time.timeSinceLevelLoad + frame - step * FixedLag;
+                        alignStage = 1;
+                        Time.fixedDeltaTime = (Time.time - Time.fixedTime + frame - step * FixedLag) / 2f;
+                    }
                     started = true;
                     realStart = Time.realtimeSinceStartup;
                 }
@@ -254,6 +388,26 @@ public class ClipRecorder : MonoBehaviour
             yield return end;
             try
             {
+                if (Time.frameCount == PhaseClock.From && savedFixedDeltaTime > 0f)
+                {
+                    float lag = Time.timeSinceLevelLoad - fixedLevelTime;
+                    if (!(alignStage == 0 && fixedFrame == Time.frameCount && Mathf.Abs(lag - savedFixedDeltaTime * FixedLag) < 1e-4f))
+                    {
+                        if (alignStage != 0) Time.fixedDeltaTime = savedFixedDeltaTime;
+                        alignStage = 0;
+                        Log("The fixed step trails the plan's first frame by " + Number(lag * 1000f) + " ms, not " + Number(savedFixedDeltaTime * FixedLag * 1000f) + " ms: takes may run fixed steps and Invoke calls on different frames");
+                    }
+                }
+                if (PhaseClock.On)
+                {
+                    TestVanDammeAnim now = Character(player);
+                    if (now != subject)
+                    {
+                        subject = now;
+                        if (now != null) KeepOnPlan(now.gameObject, false);
+                    }
+                }
+
                 if (recorded < total)
                 {
                     TestVanDammeAnim hero = Character(player);
@@ -266,14 +420,93 @@ public class ClipRecorder : MonoBehaviour
                     }
                     if (hero == null) noCharacter++;
 
-                    for (int i = 0; i < pixels.Length; i++) pixels[i] = fill;
-                    SceneCrop.Box area = SceneCrop.Project(center, halfWidth, halfHeight);
+                    Color32[] pixels = filled;
+                    SceneCrop.Box area = SceneCrop.Project(center, width * 0.5f, height * 0.5f);
                     bool partOff = area == null || !area.OnScreen || area.Left < 0f || area.Bottom < 0f
                                    || area.Left + area.Width > Screen.width || area.Bottom + area.Height > Screen.height;
                     if (area != null && area.OnScreen)
                     {
-                        crop.RenderScene(backdropOn ? PlainBackdrop.HiddenRenderers() : null);
-                        SceneCrop.Resample(crop.Read(area), area, pixels, width, height);
+                        // Opaque-queue renderers at one depth draw in an order that follows the game's history
+                        List<KeyValuePair<Transform, Vector3>> moved = new List<KeyValuePair<Transform, Vector3>>();
+                        try
+                        {
+                            List<Bounds> stacked = new List<Bounds>();
+                            List<int> ranks = new List<int>();
+                            Func<Bounds, Func<int, bool>, int> stack = (bounds, shares) =>
+                            {
+                                int rank = 0;
+                                for (int k = 0; k < stacked.Count; k++)
+                                {
+                                    Bounds other = stacked[k];
+                                    if (ranks[k] >= rank && shares(k) && bounds.min.x < other.max.x && other.min.x < bounds.max.x && bounds.min.y < other.max.y && other.min.y < bounds.max.y) rank = ranks[k] + 1;
+                                }
+                                stacked.Add(bounds);
+                                ranks.Add(rank);
+                                return rank;
+                            };
+                            Dictionary<Transform, int> shifts = new Dictionary<Transform, int>();
+                            foreach (Renderer drawn in planRenderers.Where(e => e.Key != null && e.Key.enabled && e.Key.gameObject.activeInHierarchy).OrderBy(e => e.Value).Select(e => e.Key))
+                            {
+                                if (SeeThrough(drawn)) continue;
+                                int rank = stack(drawn.bounds, k => true);
+                                int had;
+                                if (!shifts.TryGetValue(drawn.transform, out had) || rank > had) shifts[drawn.transform] = rank;
+                            }
+                            // Flat renderers alive before the plan at one depth draw in an order that differs between takes
+                            int[] seenBy = new int[32];
+                            Camera[] cameras = Camera.allCameras.Where(c => c.targetTexture == null).ToArray();
+                            for (int c = 0; c < cameras.Length && c < 32; c++)
+                            {
+                                for (int layer = 0; layer < 32; layer++)
+                                {
+                                    if ((cameras[c].cullingMask & (1 << layer)) != 0) seenBy[layer] |= 1 << c;
+                                }
+                            }
+                            float boxLeft = center.x - width * 0.5f, boxRight = center.x + width * 0.5f, boxBottom = center.y - height * 0.5f, boxTop = center.y + height * 0.5f;
+                            foreach (IGrouping<float, KeyValuePair<Renderer, Vector3>> level in scenery.Where(e =>
+                            {
+                                if (e.Key == null || !e.Key.enabled || !e.Key.gameObject.activeInHierarchy || seenBy[e.Key.gameObject.layer] == 0) return false;
+                                Bounds b = e.Key.bounds;
+                                return b.min.z == b.max.z && b.min.x < boxRight && b.max.x > boxLeft && b.min.y < boxTop && b.max.y > boxBottom && !SeeThrough(e.Key);
+                            }).GroupBy(e => e.Key.bounds.min.z))
+                            {
+                                List<Renderer> tied = level.OrderBy(e => e.Value.x).ThenBy(e => e.Value.y).ThenBy(e => e.Key.name, StringComparer.Ordinal).ThenBy(e => SceneCrop.SiblingPath(e.Key.transform), StringComparer.Ordinal).Select(e => e.Key).ToList();
+                                if (tied.Count < 2) continue;
+                                stacked.Clear();
+                                ranks.Clear();
+                                foreach (Renderer drawn in tied)
+                                {
+                                    int rank = stack(drawn.bounds, k => (seenBy[drawn.gameObject.layer] & seenBy[tied[k].gameObject.layer]) != 0);
+                                    if (rank > 0) shifts[drawn.transform] = -rank;
+                                }
+                            }
+                            // A moved transform carries its children, so each moves only by what its nearest moved ancestor has not already given it
+                            Dictionary<Transform, int> given = new Dictionary<Transform, int>();
+                            foreach (KeyValuePair<Transform, int> shift in shifts.OrderBy(s =>
+                            {
+                                int depth = 0;
+                                for (Transform above = s.Key.parent; above != null; above = above.parent) depth++;
+                                return depth;
+                            }))
+                            {
+                                int inherited = 0;
+                                for (Transform up = shift.Key.parent; up != null; up = up.parent)
+                                {
+                                    if (given.TryGetValue(up, out inherited)) break;
+                                }
+                                given[shift.Key] = shift.Value;
+                                if (shift.Value == inherited) continue;
+                                moved.Add(new KeyValuePair<Transform, Vector3>(shift.Key, shift.Key.localPosition));
+                                shift.Key.position -= new Vector3(0f, 0f, (shift.Value - inherited) * TieStep);
+                            }
+                            crop.Render(center, width, height, backdropOn ? PlainBackdrop.HiddenRenderers() : null);
+                        }
+                        finally
+                        {
+                            // Setting a parented transform's world position rounds its local position
+                            foreach (KeyValuePair<Transform, Vector3> put in moved) put.Key.localPosition = put.Value;
+                        }
+                        pixels = crop.Read();
                     }
                     if (partOff) offscreen++;
 
@@ -309,6 +542,12 @@ public class ClipRecorder : MonoBehaviour
                     recorded++;
                 }
 
+                if (PhaseClock.On)
+                {
+                    PhaseClock.now += (double)Time.timeScale / Rate;
+                    SeedPlanFrame(Time.frameCount + 1 - PhaseClock.From);
+                }
+
                 if (planResult == null)
                 {
                     JObject status = Unity_Inspector_Mod.InputSimulator.PlanStatus(new JObject { ["planId"] = planId }) as JObject;
@@ -331,6 +570,7 @@ public class ClipRecorder : MonoBehaviour
                         ["height"] = height,
                         ["noCharacter"] = noCharacter,
                         ["offscreen"] = offscreen,
+                        ["levelSeed"] = levelSeed,
                     };
                     WriteSentinel(outDir, DoneFile, done.ToString(Newtonsoft.Json.Formatting.None));
                     LiveClaim.Hold(gameObject, claim, outDir, hold);
@@ -357,13 +597,217 @@ public class ClipRecorder : MonoBehaviour
 
     private void RestoreClockAndRandom()
     {
+        PhaseClock.Stop();
+        background.Clear();
+        shared.Clear();
+        patchedTypes.Clear();
+        planRenderers.Clear();
+        scenery.Clear();
+        FreshPool.Release(Log);
+        if (alignStage != 0)
+        {
+            alignStage = 0;
+            Time.fixedDeltaTime = savedFixedDeltaTime;
+        }
         if (!clockHeld) return;
         clockHeld = false;
-        Time.captureFramerate = savedCaptureFramerate;
+        if (Time.captureFramerate == Rate) Time.captureFramerate = savedCaptureFramerate;
         Application.targetFrameRate = savedTargetFrameRate;
         QualitySettings.vSyncCount = savedVSyncCount;
         UnityEngine.Random.state = savedRandomState;
-        AccessTools.Field(typeof(NonDeterministicRandom), "random").SetValue(null, savedRandom);
+        RandomSlot.SetValue(null, savedRandom);
+    }
+
+    // Time.timeSinceLevelLoad reads the fixed clock in a fixed step and holds precision that Time.time and Time.fixedTime lose to the game's uptime
+    private void FixedUpdate()
+    {
+        if (alignStage == 1)
+        {
+            alignStage = 2;
+            float rest = alignTo - Time.timeSinceLevelLoad;
+            if (rest > 1e-4f) Time.fixedDeltaTime = rest;
+        }
+        else if (alignStage == 2)
+        {
+            alignStage = 0;
+            Time.fixedDeltaTime = savedFixedDeltaTime;
+        }
+        fixedLevelTime = Time.timeSinceLevelLoad;
+        fixedFrame = Time.frameCount;
+    }
+
+    public static float RecordingRealtime()
+    {
+        return PhaseClock.Running ? (float)(realBase + (Time.frameCount - PhaseClock.From) * RealStep) : Time.realtimeSinceStartup;
+    }
+
+    public static float RecordingUnscaledTime()
+    {
+        return PhaseClock.Running ? (float)(unscaledBase + (Time.frameCount - PhaseClock.From) * RealStep) : Time.unscaledTime;
+    }
+
+    public static float RecordingUnscaledDelta()
+    {
+        return PhaseClock.Running ? (float)RealStep : Time.unscaledDeltaTime;
+    }
+
+    private static void SeedPlanFrame(int frame)
+    {
+        int sharedSeed = FrameSeed(~(uint)frame);
+        UnityEngine.Random.InitState(sharedSeed);
+        sharedState = UnityEngine.Random.state;
+        sharedRandom = new Randomf(sharedSeed);
+        int seed = FrameSeed((uint)frame);
+        UnityEngine.Random.InitState(seed);
+        RandomSlot.SetValue(null, new Randomf(seed));
+    }
+
+    private static int FrameSeed(uint frame)
+    {
+        return unchecked((int)((frame + 1u) * 2654435761u ^ (uint)Seed));
+    }
+
+    private static void EnterScope(MonoBehaviour __instance, out int __state)
+    {
+        __state = PlanScope;
+        if (!PhaseClock.On || scope != PlanScope) return;
+        int id = __instance.GetInstanceID();
+        if (background.Contains(id)) __state = BackgroundScope;
+        else if (shared.Contains(id)) __state = SharedScope;
+        else return;
+        scope = __state;
+        planState = UnityEngine.Random.state;
+        planRandom = RandomSlot.GetValue(null) as Randomf;
+        UnityEngine.Random.state = scope == BackgroundScope ? backgroundState : sharedState;
+        RandomSlot.SetValue(null, scope == BackgroundScope ? backgroundRandom : sharedRandom);
+    }
+
+    // Harmony rethrows past a void finalizer with the exception's stack trace intact
+    private static void LeaveScope(int __state)
+    {
+        if (__state == PlanScope) return;
+        scope = PlanScope;
+        if (!PhaseClock.On) return;
+        if (__state == BackgroundScope) backgroundState = UnityEngine.Random.state;
+        else sharedState = UnityEngine.Random.state;
+        UnityEngine.Random.state = planState;
+        RandomSlot.SetValue(null, planRandom);
+    }
+
+    private static void PlanSpawn(UnityEngine.Object __result)
+    {
+        if (!PhaseClock.On) return;
+        GameObject effect = ObjectOf(__result);
+        if (effect == null) return;
+        if (scope == BackgroundScope)
+        {
+            Join(effect, background);
+            foreach (Renderer drawn in effect.GetComponentsInChildren<Renderer>(true)) planRenderers.Remove(drawn);
+            return;
+        }
+        KeepOnPlan(effect, false);
+        if (scope == SharedScope) Join(effect, shared);
+        Rank(effect);
+    }
+
+    private static void Created(UnityEngine.Object __result)
+    {
+        if (!PhaseClock.On) return;
+        GameObject created = ObjectOf(__result);
+        // A respawned or swapped-in bro runs Start and LateUpdate in the frame that creates him
+        if (created == null || created.GetComponent<BroBase>() != null) return;
+        if (scope == BackgroundScope)
+        {
+            Join(created, background);
+            return;
+        }
+        if (scope == SharedScope) Join(created, shared);
+        Rank(created);
+    }
+
+    private static void Rank(GameObject created)
+    {
+        foreach (Renderer drawn in created.GetComponentsInChildren<Renderer>(true))
+        {
+            if (!planRenderers.ContainsKey(drawn)) planRenderers[drawn] = spawnCount++;
+        }
+    }
+
+    // A pre-plan block or doodad that plan or shared code hits runs its follow-up (a delayed collapse above, a fall) in its own updates, which would draw from the background pair
+    private static void HitByPlan(MonoBehaviour __instance)
+    {
+        if (!PhaseClock.On || scope == BackgroundScope) return;
+        int id = __instance.GetInstanceID();
+        if (background.Contains(id) || shared.Contains(id)) KeepOnPlan(__instance.gameObject, true);
+    }
+
+    private static void KeepOnPlan(GameObject kept, bool blocksOnly)
+    {
+        foreach (MonoBehaviour behavior in kept.GetComponentsInChildren<MonoBehaviour>(true))
+        {
+            if (behavior == null || blocksOnly && behavior.GetComponent<Block>() == null && behavior.GetComponent<Doodad>() == null) continue;
+            background.Remove(behavior.GetInstanceID());
+            shared.Remove(behavior.GetInstanceID());
+        }
+    }
+
+    private static GameObject ObjectOf(UnityEngine.Object result)
+    {
+        Component component = result as Component;
+        return component != null ? component.gameObject : result as GameObject;
+    }
+
+    private static void Join(GameObject joined, HashSet<int> stream)
+    {
+        foreach (MonoBehaviour behavior in joined.GetComponentsInChildren<MonoBehaviour>(true))
+        {
+            if (behavior != null) Join(behavior, stream);
+        }
+    }
+
+    private static void Join(MonoBehaviour behavior, HashSet<int> stream)
+    {
+        stream.Add(behavior.GetInstanceID());
+        for (Type type = behavior.GetType(); type != typeof(MonoBehaviour) && patchedTypes.Add(type); type = type.BaseType)
+        {
+            if (type.IsGenericType || type.Assembly is AssemblyBuilder || type.Assembly == ModAssembly || type.Assembly.GetName().Name.StartsWith("UnityEngine")) continue;
+            foreach (MethodInfo method in type.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            {
+                if (Array.IndexOf(BackgroundMethods, method.Name) < 0) continue;
+                try
+                {
+                    if (method.GetParameters().Length == 0 && method.GetMethodBody() != null) harmony.Patch(method, prefix: enterScope, finalizer: leaveScope);
+                }
+                catch (Exception ex)
+                {
+                    Log("Could not put " + type + "." + method.Name + " on the recorder's random streams: " + ex.Message);
+                }
+            }
+        }
+    }
+
+    // At equal depth a see-through renderer that writes depth shows one layer where it overlaps its own material
+    private static bool SeeThrough(Renderer drawn)
+    {
+        Material[] materials = drawn.sharedMaterials;
+        return materials.Length > 0 && materials.All(m => m != null && m.shader != null && m.shader.name == "Unlit/Depth Cutout With ColouredImage"
+                                                         && m.HasProperty("_TintColor") && m.GetColor("_TintColor").a < SeeThroughTint);
+    }
+
+    private static bool ReadsRealTime(CodeInstruction instruction)
+    {
+        return (instruction.opcode == OpCodes.Call || instruction.opcode == OpCodes.Callvirt) && Array.IndexOf(RealGetters, instruction.operand as MethodInfo) >= 0;
+    }
+
+    private static IEnumerable<CodeInstruction> RealClockTranspiler(IEnumerable<CodeInstruction> instructions)
+    {
+        List<CodeInstruction> list = new List<CodeInstruction>(instructions);
+        foreach (CodeInstruction instruction in list)
+        {
+            int getter = ReadsRealTime(instruction) ? Array.IndexOf(RealGetters, instruction.operand as MethodInfo) : -1;
+            if (getter >= 0) instruction.operand = AccessTools.Method(typeof(ClipRecorder), RealClocks[getter]);
+        }
+        return list;
     }
 
     private void CancelPlan()
@@ -439,4 +883,7 @@ public class ClipRecorder : MonoBehaviour
     // #include PlainBackdrop
     // #include SceneCrop
     // #include LiveClaim
+    // #include LevelSeed
+    // #include FreshPool
+    // #include PhaseClock
 }

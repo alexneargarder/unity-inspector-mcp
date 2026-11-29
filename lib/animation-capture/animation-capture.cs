@@ -23,6 +23,7 @@ public class AnimationCapture : MonoBehaviour
     private const string StartupFailure = "animation-capture startup failed: ";
     private const int MaxChangeFrameDepth = 16;
     private const int RecallFrames = 10;
+    private static readonly FieldInfo RandomSlot = AccessTools.Field(typeof(NonDeterministicRandom), "random");
 
     // ScriptContext.Logger only carries the [Script:name] prefix while Main()/Unload() is running
     private static Action<string> cachedLogger;
@@ -119,6 +120,8 @@ public class AnimationCapture : MonoBehaviour
     private string fatal;
     private float savedTimeScale = 1f;
     private bool timeScaleHeld;
+    private UnityEngine.Random.State savedRandomState;
+    private object savedRandom;
     private TestVanDammeAnim facingHeldOn;
     private float savedFacing;
     private readonly List<BoondockBro> heldCompanions = new List<BoondockBro>();
@@ -308,7 +311,18 @@ public class AnimationCapture : MonoBehaviour
             LiveClaim.Take(go, outDir);
 
             SuppressBubbles();
+            // The flash tints by Time.time, which the held clock stops, so one random phase of it would scale every texel of the strips
+            Patch(AccessTools.DeclaredMethod(typeof(InvulnerabilityFlash), "LateUpdate"),
+                AccessTools.Method(typeof(AnimationCapture), "SkipDuringSweep"), "InvulnerabilityFlash.LateUpdate");
             TrackEffectRequests();
+            try
+            {
+                FreshPool.Patch(ScriptContext.Harmony, SweepLive);
+            }
+            catch (Exception ex)
+            {
+                Log("Could not keep the sweep's pooled effects fresh: " + ex.Message);
+            }
             TrackCellWrites();
             GuardFrozenClock(hero);
             if (suppress) SuppressSideEffects(hero);
@@ -317,6 +331,8 @@ public class AnimationCapture : MonoBehaviour
                 RecordSideEffects();
                 Log("Side-effect suppression is off: the swept animations will fire for real");
             }
+            PhaseClock.Patch(ScriptContext.Harmony, Log);
+            PhaseClock.Start(Time.frameCount);
             instance.Begin();
 
             Log("Capturing " + stateList.Count + " states from " + hero.GetType().Name + " into " + outDir);
@@ -374,7 +390,7 @@ public class AnimationCapture : MonoBehaviour
     private void Abort()
     {
         finished = true;
-        ReleaseTimeScale();
+        ReleaseClock();
         ReleaseFacing();
         RestoreOverlays();
         ReleaseBubbles();
@@ -654,7 +670,7 @@ public class AnimationCapture : MonoBehaviour
 
         bool interrupted = !instance.finished;
         instance.finished = true;
-        instance.ReleaseTimeScale();
+        instance.ReleaseClock();
         if (interrupted) instance.RestoreBro();
         instance.RunAfter(null);
         instance.DestroyProvided();
@@ -678,6 +694,8 @@ public class AnimationCapture : MonoBehaviour
         // The sweep freezes the clock itself. A caller that already froze the game would otherwise
         // have us "restore" 0 and leave it frozen, so treat a stopped clock as normal speed.
         savedTimeScale = Time.timeScale > 0f ? Time.timeScale : 1f;
+        savedRandomState = UnityEngine.Random.state;
+        savedRandom = RandomSlot.GetValue(null);
         timeScaleHeld = true;
         Time.timeScale = 0f;
         sweepScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetHashCode();
@@ -685,6 +703,19 @@ public class AnimationCapture : MonoBehaviour
         HideOverlays();
         HoldBubbles();
         HoldFacing();
+        MethodInfo endFlash = AccessTools.DeclaredMethod(typeof(InvulnerabilityFlash), "OnDisable");
+        if (endFlash == null) Log("Not ending the invulnerability flash: no InvulnerabilityFlash.OnDisable on this build");
+        else
+        {
+            InvulnerabilityFlash[] flashes = UnityEngine.Object.FindObjectsOfType<InvulnerabilityFlash>();
+            // OnDisable puts the sheet's own tint back on a flash that was showing
+            for (int i = 0; i < flashes.Length; i++) endFlash.Invoke(flashes[i], null);
+        }
+        // A BroMaker hero's sheet materials are shared across spawns and get Color.gray only when an invulnerability ends, which the held clock never reaches
+        // Until then they keep a new material's 0.5 tint alpha, which blends part-transparent texels at half their alpha
+        FieldInfo trackTint = AccessTools.Field(character.GetType(), "trackInvulnerabilityTint");
+        MethodInfo resetTint = AccessTools.Method(character.GetType(), "ResetTintColors", Type.EmptyTypes);
+        if (trackTint != null && trackTint.FieldType == typeof(bool) && resetTint != null && (bool)trackTint.GetValue(character)) resetTint.Invoke(character, null);
         SnapshotBro();
 
         cropCenter = Vec(SceneCrop.CropCenterOf(character.transform, GetSprite()));
@@ -1189,6 +1220,7 @@ public class AnimationCapture : MonoBehaviour
     // that copies one field into another reads the state's values and not the bro's own.
     private void EnterState()
     {
+        SeedRandom(-1);
         try
         {
             ApplySetup();
@@ -1273,6 +1305,7 @@ public class AnimationCapture : MonoBehaviour
             gunWrite = null;
             writePhase = "capture";
 
+            SeedRandom(index);
             ApplySetup();
             SetField(currentStepField, currentValues[index]);
             character.ForceChangeFrame();
@@ -1300,6 +1333,16 @@ public class AnimationCapture : MonoBehaviour
             stateError = Describe("state '" + currentName + "' step " + index, ex);
             return false;
         }
+    }
+
+    // Every other behaviour draws between frames in an order and number the game's history sets
+    private void SeedRandom(int step)
+    {
+        uint hash = 2166136261;
+        for (int i = 0; i < currentName.Length; i++) hash = (hash ^ currentName[i]) * 16777619;
+        int seed = (int)((hash ^ (uint)step) * 16777619);
+        UnityEngine.Random.InitState(seed);
+        RandomSlot.SetValue(null, new Randomf(seed));
     }
 
     private bool RecordStep(int index)
@@ -1597,7 +1640,7 @@ public class AnimationCapture : MonoBehaviour
     {
         // First, and before anything that could throw: a later restore failing must never be able
         // to leave the game frozen
-        ReleaseTimeScale();
+        ReleaseClock();
         ReleaseFacing();
         RestoreOverlays();
         ReleaseBubbles();
@@ -2696,10 +2739,9 @@ public class AnimationCapture : MonoBehaviour
             offscreen = false;
 
             List<Renderer> hidden = backdropOn ? PlainBackdrop.HiddenRenderers() : null;
-            if (sceneCrop.RenderScene(hidden) == 0) NoteNoCamera();
-            Color32[] source = sceneCrop.Read(area);
-            contributionFailure = CheckContribution(source, area, hidden);
-            SceneCrop.Resample(source, area, pixels, cellPx, cellPx);
+            if (sceneCrop.Render(center, cellPx, cellPx, hidden) == 0) NoteNoCamera();
+            pixels = sceneCrop.Read();
+            contributionFailure = CheckContribution(pixels, center, hidden);
         }
 
         if (AnyWritten(pixels)) stateSawWritten = true;
@@ -2709,7 +2751,7 @@ public class AnimationCapture : MonoBehaviour
         return cell;
     }
 
-    private string CheckContribution(Color32[] withCharacter, SceneCrop.Box area, List<Renderer> hidden)
+    private string CheckContribution(Color32[] withCharacter, Vector3 center, List<Renderer> hidden)
     {
         Renderer[] renderers = character.GetComponentsInChildren<Renderer>(false);
         List<Renderer> disabled = new List<Renderer>();
@@ -2729,8 +2771,8 @@ public class AnimationCapture : MonoBehaviour
 
             if (disabled.Count == 0) return "the character has no enabled renderer";
 
-            if (contributionCrop.RenderScene(hidden) == 0) NoteNoCamera();
-            withoutCharacter = contributionCrop.Read(area);
+            if (contributionCrop.Render(center, cellPx, cellPx, hidden) == 0) NoteNoCamera();
+            withoutCharacter = contributionCrop.Read();
         }
         finally
         {
@@ -2990,10 +3032,14 @@ public class AnimationCapture : MonoBehaviour
         facingHeldOn = null;
     }
 
-    private void ReleaseTimeScale()
+    private void ReleaseClock()
     {
+        PhaseClock.Stop();
+        FreshPool.Release(Log);
         if (!timeScaleHeld) return;
         Time.timeScale = savedTimeScale;
+        UnityEngine.Random.state = savedRandomState;
+        RandomSlot.SetValue(null, savedRandom);
         timeScaleHeld = false;
     }
 
@@ -3074,4 +3120,6 @@ public class AnimationCapture : MonoBehaviour
     // #include PlainBackdrop
     // #include SceneCrop
     // #include LiveClaim
+    // #include FreshPool
+    // #include PhaseClock
 }

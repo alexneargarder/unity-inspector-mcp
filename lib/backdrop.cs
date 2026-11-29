@@ -245,7 +245,7 @@
         return a.depth.CompareTo(b.depth);
     }
 
-    public static int Render(RenderTexture target, Camera temp, Color32 color, List<Renderer> hidden)
+    public static int Render(RenderTexture target, Camera temp, Color32 color, List<Renderer> hidden, Matrix4x4 crop)
     {
         List<Renderer> disabled = new List<Renderer>();
         List<Camera> cameras;
@@ -279,6 +279,7 @@
                 // The game's ground, background, foliage and sky cameras clear nothing and share one depth buffer
                 if (temp.clearFlags != CameraClearFlags.Nothing) temp.clearFlags = CameraClearFlags.Depth;
                 temp.targetTexture = target;
+                temp.projectionMatrix = crop * cameras[i].projectionMatrix;
                 temp.Render();
             }
         }
@@ -289,6 +290,7 @@
                 if (disabled[i] != null) disabled[i].enabled = true;
             }
             temp.targetTexture = null;
+            temp.ResetProjectionMatrix();
         }
         return cameras.Count;
     }
@@ -308,7 +310,7 @@
         {
             target.Create();
             temp = CreateCamera();
-            if (Render(target, temp, color, HiddenRenderers()) == 0) throw new Exception("no screen camera to render");
+            if (Render(target, temp, color, HiddenRenderers(), Matrix4x4.identity) == 0) throw new Exception("no screen camera to render");
 
             image = new Texture2D(width, height, TextureFormat.RGB24, false);
             RenderTexture.active = target;

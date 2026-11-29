@@ -244,6 +244,8 @@ test('the class probe resolves the bro and its fields the way the capture script
   assert.match(code, /AccessTools\.Field\(type, name\);\n.*AccessTools\.Field\(type, "_" \+ name\);/);
   assert.match(code, /t != typeof\(UnityEngine\.MonoBehaviour\); t = t\.BaseType/);
   assert.doesNotMatch(code, /\benum\b|<[A-Z]\w*>/, 'no enum or generic declaration in execute_code');
+  assert.match(code, /type\.GetProperty\("CurrentVariant"\);[\s\S]*type\.GetProperty\("Info"\);[\s\S]*GetField\("VariantCount"\);[\s\S]*\(int\)count\.GetValue\(info\) > 1\)/,
+    'the variant is read only off a BroMaker bro with more than one');
 
   const script = await fs.readFile(SCRIPT_PATH, 'utf-8');
   assert.match(script, /Player slot = HeroController\.players\[player\];[\s\S]*?return slot\.character;/, 'the script still takes the slot\'s character');
