@@ -24,6 +24,8 @@ public class AnimationCapture : MonoBehaviour
     private const int MaxChangeFrameDepth = 16;
     private const int RecallFrames = 10;
     private static readonly FieldInfo RandomSlot = AccessTools.Field(typeof(NonDeterministicRandom), "random");
+    // Brostbuster draws its proton sparks from a System.Random of its own, seeded from the clock at launch
+    private static readonly FieldInfo BrostbusterRandom = AccessTools.Field(AccessTools.TypeByName("Brostbuster.Brostbuster"), "rnd");
 
     // ScriptContext.Logger only carries the [Script:name] prefix while Main()/Unload() is running
     private static Action<string> cachedLogger;
@@ -122,6 +124,7 @@ public class AnimationCapture : MonoBehaviour
     private bool timeScaleHeld;
     private UnityEngine.Random.State savedRandomState;
     private object savedRandom;
+    private object savedBrostbusterRandom;
     private TestVanDammeAnim facingHeldOn;
     private float savedFacing;
     private readonly List<BoondockBro> heldCompanions = new List<BoondockBro>();
@@ -322,6 +325,11 @@ public class AnimationCapture : MonoBehaviour
             catch (Exception ex)
             {
                 Log("Could not keep the sweep's pooled effects fresh: " + ex.Message);
+            }
+            HarmonyMethod seedParticles = new HarmonyMethod(AccessTools.Method(typeof(AnimationCapture), "SeedMadeParticles"));
+            foreach (Type[] overload in LevelSeed.InstantiateOverloads)
+            {
+                Patch(AccessTools.Method(typeof(UnityEngine.Object), "Instantiate", overload), null, seedParticles, "Object.Instantiate/" + overload.Length);
             }
             TrackCellWrites();
             GuardFrozenClock(hero);
@@ -550,6 +558,11 @@ public class AnimationCapture : MonoBehaviour
         __result.EffectDie();
     }
 
+    private static void SeedMadeParticles(UnityEngine.Object __result)
+    {
+        if (SweepLive()) LevelSeed.SeedParticles(__result, system => unchecked((uint)UnityEngine.Random.Range(int.MinValue, int.MaxValue)));
+    }
+
     private static void PatchOverloads(Type type, string name, HarmonyMethod prefix, HarmonyMethod[] postfixes)
     {
         MethodInfo[] methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
@@ -696,10 +709,12 @@ public class AnimationCapture : MonoBehaviour
         savedTimeScale = Time.timeScale > 0f ? Time.timeScale : 1f;
         savedRandomState = UnityEngine.Random.state;
         savedRandom = RandomSlot.GetValue(null);
+        if (BrostbusterRandom != null) savedBrostbusterRandom = BrostbusterRandom.GetValue(null);
         timeScaleHeld = true;
         Time.timeScale = 0f;
         sweepScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetHashCode();
         sweepMap = Map.Instance;
+        LevelSeed.HoldParticles(0);
         HideOverlays();
         HoldBubbles();
         HoldFacing();
@@ -1343,6 +1358,7 @@ public class AnimationCapture : MonoBehaviour
         int seed = (int)((hash ^ (uint)step) * 16777619);
         UnityEngine.Random.InitState(seed);
         RandomSlot.SetValue(null, new Randomf(seed));
+        if (BrostbusterRandom != null) BrostbusterRandom.SetValue(null, new System.Random(seed));
     }
 
     private bool RecordStep(int index)
@@ -3036,10 +3052,12 @@ public class AnimationCapture : MonoBehaviour
     {
         PhaseClock.Stop();
         FreshPool.Release(Log);
+        LevelSeed.ReleaseParticles();
         if (!timeScaleHeld) return;
         Time.timeScale = savedTimeScale;
         UnityEngine.Random.state = savedRandomState;
         RandomSlot.SetValue(null, savedRandom);
+        if (BrostbusterRandom != null) BrostbusterRandom.SetValue(null, savedBrostbusterRandom);
         timeScaleHeld = false;
     }
 
@@ -3122,4 +3140,5 @@ public class AnimationCapture : MonoBehaviour
     // #include LiveClaim
     // #include FreshPool
     // #include PhaseClock
+    // #include LevelSeed
 }

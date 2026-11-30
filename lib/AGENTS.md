@@ -34,11 +34,15 @@
 
 `LevelSeed` (`level-seed.cs`) makes two loads of a level, and the spawns on them, draw the same.
 
-- **`Set(seed)`**: the `Map.Awake` prefix clears Utility Mod's replay key on the first load after `Set`, so Utility Mod replays its saved level edits on a load of the level it last replayed, and empties the effect pools' banks. Never do either in `Set`. `ScriptContext.Harmony` is null in `execute_code` declarations, so `Set` patches through its own `Harmony` under `HookId`; `HookId` is `LEVEL_SEED_HOOK_ID` (`script-include.js`): change both together.
+- **`Set(seed)`**: the `Map.Awake` prefix clears Utility Mod's replay key on the first load after `Set`, so Utility Mod replays its saved level edits on a load of the level it last replayed, empties the effect pools' banks, and puts back the statics no level load resets. Never make any of the prefix's resets in `Set`. `ScriptContext.Harmony` is null in `execute_code` declarations, so `Set` patches through its own `Harmony` under `HookId`; `HookId` is `LEVEL_SEED_HOOK_ID` (`script-include.js`): change both together.
+- **The prefix**: resolve in `Set` every member the prefix reads or writes.
+- **Held state**: `Set` never overwrites a filled restore slot. `RestoreSlot` is `LEVEL_SEED_RESTORE_SLOT`: change both together.
+- **The run start**: `Set` never pins or resets what the run's steps set before it. A new reset of what a script sets on purpose before `Set` goes in `Hold()` under `pin`, or compares with the run-start value; one of what play changes stays in the prefix, unconditional.
 - **`SeedSpawns`**: a spawn's seeded draws never move the game's stream. With `byPosition`, a swapped-in bro draws the same whatever bro the level started with; the sweep's class-alone keys hold only while its spawn hook loads after the level start.
 - **`IntervalReaders`**: an entry's stored times must live on objects the level load creates.
-- **`InstantiateOverloads`** is the one list of `Object.Instantiate` overloads the hook and the recorder patch. Never patch a closed generic `Instantiate<T>`, in this list or elsewhere.
-- **Removal**: the hook `Set` installs comes out through `LEVEL_SEED_UNHOOK_CODE` at the end of every run that installed it, a game gone excepted.
+- **`InstantiateOverloads`** is the one list of `Object.Instantiate` overloads every `Instantiate` patch takes. Never patch a closed generic `Instantiate<T>`, in this list or elsewhere.
+- **Particles**: seed a particle system only on its scene instance. A seeded load's seeds come from keys. Seed only through `Reseed`. Every `HoldParticles` is undone by `ReleaseParticles` on each path that puts the clock back.
+- **Removal**: the hook `Set` installs comes out through `LEVEL_SEED_UNHOOK_CODE` at the end of every run that installed it, a game gone excepted. Never remove it by `UnpatchAll(HookId)` alone.
 
 ## The backdrop render
 

@@ -17,7 +17,7 @@ const stub = await startStubServer((request, socket) => {
 
 process.env.UNITY_INSPECTOR_PORT = String(stub.port);
 
-const { handleToolCall, targetLogPaths } = await import('../index.js');
+const { handleToolCall, shutdownServer, targetLogPaths } = await import('../index.js');
 const { UnityInspectorClient } = await import('../lib/unity-client.js');
 const {
   runTestScript, compactTestScriptReply, RESULTS_SESSION_IDLE_MS, CSHARP_SCRIPTS_DIR, UMM_FLUSH_WAIT_MS,
@@ -25,6 +25,7 @@ const {
 } = await import('../lib/script-library.js');
 const { testResultsDir } = await import('../lib/session-stores.js');
 const { LEVEL_SEED_HOOK_ID, LEVEL_SEED_UNHOOK_CODE, classSource } = await import('../lib/script-include.js');
+const HOLD_CODE = `${classSource('LevelSeed')}\nLevelSeed.Hold();`;
 
 const { setProcReader } = await import('../lib/game-process.js');
 const { sessionFolder } = await import('../lib/instance.js');
@@ -473,6 +474,71 @@ test('a run naming LevelSeed removes its spawn hook after its cleanup, whether i
     assert.deepEqual(requests.slice(-2).map((r) => r.method), ['list_campaigns', 'execute_code'], 'the hook goes after the cleanup');
     assert.equal(requests.at(-1).params.code, LEVEL_SEED_UNHOOK_CODE);
     assert.equal(run.levelSeedHook, undefined);
+  }
+});
+
+const seedLine = (r) => (r.method !== 'execute_code' ? r.method
+  : r.params.code === HOLD_CODE ? 'hold' : r.params.code === LEVEL_SEED_UNHOOK_CODE ? 'unhook' : 'execute_code');
+
+test('a run naming LevelSeed holds the run-start state before its first step; a run never naming it sends no hold', async (t) => {
+  startRecording();
+  answer = (request, socket) => reply(socket, request.id, { success: true });
+  const run = await runTestScript(await writeScript(t, {
+    steps: [{ command: 'ping' }, ...SEED_STEPS, { command: 'go_to_level', params: { levelIndex: 0 } }],
+    cleanup: [{ command: 'list_campaigns' }],
+  }), client, { isRunning: async () => true });
+  assert.equal(run.passed, true, JSON.stringify(run));
+  assert.deepEqual(requests.map(seedLine), ['hold', 'ping', 'execute_code', 'execute_code', 'go_to_level', 'list_campaigns', 'unhook']);
+
+  startRecording();
+  const plain = await runTestScript(await writeScript(t, { steps: [{ command: 'ping' }], cleanup: [{ command: 'list_campaigns' }] }), client, { isRunning: async () => true });
+  assert.equal(plain.passed, true);
+  assert.deepEqual(requests.map(seedLine), ['ping', 'list_campaigns']);
+});
+
+test('a hold that fails runs no step, then runs the cleanup and removes the hook', async (t) => {
+  startRecording();
+  answer = (request, socket) => {
+    if (request.method === 'execute_code' && request.params.code === HOLD_CODE) return reply(socket, request.id, { success: false, error: 'CS0117: no selGridInt' });
+    reply(socket, request.id, { success: true });
+  };
+  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+  const run = await runTestScript(await writeScript(t, { steps: [{ command: 'ping' }, ...SEED_STEPS], cleanup: [{ command: 'list_campaigns' }] }), client, { isRunning: async () => true });
+  assert.equal(run.passed, false);
+  assert.equal(run.error, 'No step was run, since the level seed could not hold the game\'s state at the run\'s start: CS0117: no selGridInt');
+  assert.equal(run.completedSteps, 0);
+  assert.deepEqual(requests.map(seedLine), ['hold', 'list_campaigns', 'unhook']);
+});
+
+test('a server stopped mid-run takes out the level seeding of a run naming LevelSeed, and names the seeding when it stays', { timeout: 20000 }, async (t) => {
+  for (const refuse of [false, true]) {
+    startRecording();
+    let hung = null;
+    answer = (request, socket) => {
+      if (request.method === 'game_state') {
+        hung = () => reply(socket, request.id, { success: true });
+        return;
+      }
+      if (refuse && request.method === 'execute_code' && request.params.code === LEVEL_SEED_UNHOOK_CODE) return reply(socket, request.id, { success: false, error: 'refused' });
+      reply(socket, request.id, { success: true });
+    };
+    t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+    const scriptPath = await writeScript(t, { steps: [...SEED_STEPS, { command: 'game_state' }] });
+    const running = handleToolCall({ params: { name: 'run_test_script', arguments: { script: scriptPath } } });
+    while (!hung) await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const logged = [];
+    const quiet = t.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
+    let atExit = null;
+    await shutdownServer('SIGTERM', { exit: () => { atExit = requests.map(seedLine); } });
+    quiet.mock.restore();
+
+    assert.deepEqual(atExit.slice(0, 5), ['hold', 'execute_code', 'execute_code', 'game_state', 'unhook'], 'the step in flight dropped, then the seeding out before the exit');
+    const warned = logged.some((line) => line.includes(`teardown of test script ${scriptPath} did not take out the level seeding`)
+      && line.includes('holds progress with saves skipped') && line.includes(LEVEL_SEED_UNHOOK_CODE));
+    assert.equal(warned, refuse, logged.join('\n'));
+    hung();
+    await running;
   }
 });
 

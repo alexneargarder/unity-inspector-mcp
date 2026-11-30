@@ -68,7 +68,7 @@ import {
   teardownGame,
   waitForSweepable,
 } from '../lib/animation-capture.js';
-import { INCLUDE_SOURCES, LEVEL_SEED_UNHOOK_CODE, includeClasses } from '../lib/script-include.js';
+import { INCLUDE_SOURCES, LEVEL_SEED_UNHOOK_CODE, classSource, includeClasses } from '../lib/script-include.js';
 import { LOCKSTEP_FRAME_ALLOWANCE_MS, UnityInspectorClient, commandTimeout } from '../lib/unity-client.js';
 import { framesOf } from '../lib/lockstep.js';
 import { CSHARP_SCRIPTS_DIR, SCRIPTS_DIR, listCSharpScripts } from '../lib/script-library.js';
@@ -1172,6 +1172,17 @@ test('a level sweep seeds and loads its level with no other load first, on that 
   start = sent().length;
   await runCapture(await captureOptionsFor(t, level10), client, { pollMs: 5 });
   assert.deepEqual(loads(start), ['seed', 'go_to_level 1:0'], 'off any level');
+});
+
+test('a level sweep naming no bro holds the run start without pinning the selection, so the selected bro is swept, and one naming a bro pins it', { timeout: 30000 }, async (t) => {
+  const { client, stub } = await heldGame(t);
+  const seedCode = () => stub.lines.filter(isLevelSeed).map((request) => request.params.code.slice(classSource('LevelSeed').length));
+
+  await runCapture(await captureOptionsFor(t, level10), client, { pollMs: 5 });
+  assert.deepEqual(seedCode(), ['\nLevelSeed.Hold(false);\nLevelSeed.Set(1);'], 'the unpinned hold fills the slot, so Set keeps the selection');
+
+  await runCapture(await captureOptionsFor(t, { ...level10, bro: 'Rambro' }), client, { pollMs: 5 });
+  assert.equal(seedCode()[1], '\nLevelSeed.Set(1);', 'Set holds and pins itself, before the sweep\'s own swap');
 });
 
 test('a server stopped mid-sweep takes the level seeding out and ends lockstep before it exits, and names the seeding when it stays', { timeout: 30000 }, async (t) => {
@@ -3253,22 +3264,25 @@ test('runCapture hands the script a backdrop and always sends the shared render 
   const claimRule = await nestedClass('LiveClaim');
   const pool = await nestedClass('FreshPool');
   const clock = await nestedClass('PhaseClock');
+  const seed = await nestedClass('LevelSeed');
 
   await run({ backdrop: '#00FF00' });
   assert.equal(sentScript().args.backdrop, '#00FF00');
   assert.equal(await copiedBackdrop(), '#00FF00');
   const { source } = sentScript();
-  assert.deepEqual(SCRIPT_INCLUDES, ['PlainBackdrop', 'SceneCrop', 'LiveClaim', 'FreshPool', 'PhaseClock']);
+  assert.deepEqual(SCRIPT_INCLUDES, ['PlainBackdrop', 'SceneCrop', 'LiveClaim', 'FreshPool', 'PhaseClock', 'LevelSeed']);
   assert.ok(source.includes(backdrop), 'the shared render wrapped in a class');
   assert.ok(source.includes(crop), 'the shared crop wrapped in a class');
   assert.ok(source.includes(claimRule), 'the shared claim rule wrapped in a class');
   assert.ok(source.includes(pool), 'the shared pool hold wrapped in a class');
   assert.ok(source.includes(clock), 'the shared phase clock wrapped in a class');
+  assert.ok(source.includes(seed), 'the shared level and particle seeding wrapped in a class');
   assert.doesNotMatch(source, /\/\/ #include/);
   assert.ok(source.indexOf(backdrop) > source.indexOf('public class AnimationCapture'), 'nested in the capture class');
-  assert.ok(source.endsWith(`${backdrop}\n${crop}\n${claimRule}\n${pool}\n${clock}\n}\n`), 'the classes close the capture class, in their include lines\' order');
+  assert.ok(source.endsWith(`${backdrop}\n${crop}\n${claimRule}\n${pool}\n${clock}\n${seed}\n}\n`), 'the classes close the capture class, in their include lines\' order');
   assert.equal(source.length, script.length - '    // #include PlainBackdrop'.length - '    // #include SceneCrop'.length - '    // #include LiveClaim'.length
-    - '    // #include FreshPool'.length - '    // #include PhaseClock'.length + backdrop.length + crop.length + claimRule.length + pool.length + clock.length, 'only the include lines are replaced');
+    - '    // #include FreshPool'.length - '    // #include PhaseClock'.length - '    // #include LevelSeed'.length
+    + backdrop.length + crop.length + claimRule.length + pool.length + clock.length + seed.length, 'only the include lines are replaced');
 
   seen.length = 0;
   await run({ backdrop: null });

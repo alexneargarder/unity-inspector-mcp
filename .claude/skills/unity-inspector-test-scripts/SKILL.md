@@ -37,7 +37,7 @@ Read the script format and every field in [scripts/README.md](https://github.com
 Use when a change to a bro, an ability or a movement is shown as a before and after video. The `record` key's fields are in the README's "Recording a Clip".
 
 1. Put everything the clip shows in the plan of the `simulate_input` step carrying `record`, a `sequence` or `tracks`: later steps run after the recording. Run every setup command as an earlier step of the same script, not in a separate call.
-2. Take every recording of a build in one launch, each take's script naming its bro with `swap_bro` `nextSpawn` before the level load. Launch fresh only for a new build of a mod.
+2. Take every recording of a build in one launch, each take's script naming its bro with `swap_bro` `nextSpawn` before the level load. Launch fresh only for a new build of a mod. Record both takes of a pair on the same machine.
 3. Seed the level load: an `execute_code` step with `// #include LevelSeed` declares the class, and the step before the `go_to_level` that loads the level runs `LevelSeed.Set(n);`, the same `n` in both takes. Load with `go_to_level`, not `restart_level`.
 4. Set `backdrop: "#404040"` when a bro is judged. Set `follow: false` when the clip must show displacement, such as a dash or a teleport, since a box following the bro on a plain backdrop shows a bro standing still.
 5. Call `run_test_script` once per build or setup with the same script and the same `record`, `clip` naming `<id>-before.mp4` for the first and `<id>-after.mp4` for the second, in a folder that exists.

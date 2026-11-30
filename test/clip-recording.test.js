@@ -319,7 +319,7 @@ test('without clip, record is ignored and the step runs as a plain simulate_inpu
 });
 
 test('a recording claims the game, clears what earlier runs left, runs the recorder, fetches its files and encodes the clip', async (t) => {
-  const game = await clipGame(t, { loaded: ['record-clip-999-deadbeef', 'some-other-script'] });
+  const game = await clipGame(t, { loaded: ['record-clip-999-deadbeef'] });
   const { remote } = game;
   const pidDir = path.posix.join(game.root, String(remote.processId));
   remote.write(path.posix.join(pidDir, 'dead-run/frames.rgb'), 'left by a server that died');
@@ -337,7 +337,7 @@ test('a recording claims the game, clears what earlier runs left, runs the recor
   const methods = game.methods();
   assert.ok(!methods.includes('simulate_input') && !methods.includes('input_plan'), 'the server neither sends the marked step nor polls its plan');
   const sent = game.steps();
-  assert.deepEqual(sent.slice(0, 2), ['begin', 'ping'], 'lockstep holds the game before the first step');
+  assert.deepEqual(sent.slice(0, 3), ['begin', 'list_active_scripts', 'ping'], 'lockstep holds the game, then the run lists the loaded scripts before the first step');
   const script = sent.indexOf('execute_script');
   assert.equal(sent[script + 1], `advance ${30 + RECORDER_LEAD_FRAMES}`, 'the recorder\'s frames are advanced once it is loaded');
   assert.equal(sent[script + 2], 'execute_code', 'the sentinel is read once they have run');
@@ -365,7 +365,6 @@ test('a recording claims the game, clears what earlier runs left, runs the recor
   assert.ok(Number(args.hold) > 60, 'the finished recorder holds the game past the fetch budget');
 
   assert.deepEqual(game.unloads, ['record-clip-999-deadbeef', name], 'the dead server\'s recorder, then this run\'s');
-  assert.ok(game.scripts.has('some-other-script'), 'other scripts are left loaded');
   assert.deepEqual(game.slot.history.map((step) => step.why), ['claim', 'unload', 'script', 'finish', 'lease', 'unload', 'release']);
   assert.deepEqual(game.filesUnder(pidDir), [], 'the dead run\'s folder and this run\'s are removed');
   assert.ok(remote.files.has(path.posix.join(game.root, '4100/fresh-run/frames.rgb')), 'another game\'s recent run is kept');
@@ -529,7 +528,7 @@ test('a recording refused by another run\'s claim starts nothing and releases no
   game.slot.entry = { kind: 'sweep', out: '/game/cache/capture-animations/7310/other' };
   const outcome = await recordRun(t, game);
   assert.match(outcome.run.results[0].error, /another animation-capture sweep or clip recording, into \/game\/cache\/capture-animations\/7310\/other, holds this game/);
-  assert.deepEqual(game.steps().filter((method) => method !== 'execute_code'), ['begin', 'end'], 'no script was run or unloaded');
+  assert.deepEqual(game.steps().filter((method) => method !== 'execute_code'), ['begin', 'list_active_scripts', 'end'], 'no script was run or unloaded');
   assert.deepEqual(game.slot.entry, { kind: 'sweep', out: '/game/cache/capture-animations/7310/other' }, 'the other run keeps the game');
   assert.deepEqual(await recordTemps(), []);
 });
@@ -550,14 +549,14 @@ test('a clip run holds the game before its first step and ends lockstep before c
   const ok = await recordRun(t, passing, { steps: [{ command: 'ping' }, markedStep()], cleanup: [{ command: 'game_state' }] });
   assert.equal(ok.run.passed, true, JSON.stringify(ok.run));
   const sent = passing.steps();
-  assert.deepEqual(sent.slice(0, 2), ['begin', 'ping']);
+  assert.deepEqual(sent.slice(0, 3), ['begin', 'list_active_scripts', 'ping']);
   assert.deepEqual(sent.slice(-2), ['end', 'game_state'], 'lockstep ends before the cleanup steps');
   assert.equal(ok.run.lockstep, undefined);
 
   const failing = await clipGame(t);
   const failed = await recordRun(t, failing, { steps: [{ command: 'ping', expect: { contains: ['never there'] } }, markedStep()], cleanup: [{ command: 'game_state' }] });
   assert.equal(failed.run.passed, false);
-  assert.deepEqual(failing.steps(), ['begin', 'ping', 'end', 'game_state']);
+  assert.deepEqual(failing.steps(), ['begin', 'list_active_scripts', 'ping', 'end', 'game_state']);
 });
 
 test('a clip run canceled while lockstep holds the game ends lockstep before its cleanup', async (t) => {
@@ -572,7 +571,7 @@ test('a clip run canceled while lockstep holds the game ends lockstep before its
     steps: [{ command: 'ping', wait: 1000 }, markedStep()], cleanup: [{ command: 'game_state' }], options: { signal: controller.signal },
   }));
   assert.match(run.canceled, /after 1 of 2 steps/);
-  assert.deepEqual(game.steps(), ['begin', 'ping', 'advance 30', 'end', 'game_state']);
+  assert.deepEqual(game.steps(), ['begin', 'list_active_scripts', 'ping', 'advance 30', 'end', 'game_state']);
 });
 
 test('a clip run against a mod without lockstep fails before any step, saying the mod lacks it', async (t) => {
@@ -589,7 +588,50 @@ test('a clip run against a mod without lockstep fails before any step, saying th
   });
   const refused = await recordRun(t, owned, { steps: [{ command: 'ping' }, markedStep()] });
   assert.match(refused.run.error, /^Nothing was run, since lockstep could not hold the game: lockstep begin was refused: lockstep is already begun by another connection/);
-  assert.deepEqual(owned.steps(), ['begin']);
+  assert.deepEqual(owned.steps(), ['begin'], 'a game another connection holds is not listed, so no other session\'s script is named');
+});
+
+test('a clip run refuses a loaded script it does not load, once lockstep holds the game, and ends lockstep, but not a leftover recorder or a script its own steps load', async (t) => {
+  const dir = await tempDir(t);
+  const helper = path.join(dir, 'helper-script.cs');
+  await fs.writeFile(helper, 'public static class HelperScript { public static void Main() { } }\n');
+  const steps = [
+    { command: 'ping', expect: { contains: ['never there'] } },
+    { command: 'execute_script', params: { path: helper } },
+    { command: 'execute_script', params: { source: 'public static class InlineHelper { }', name: 'inline-helper' } },
+    { command: 'execute_script', params: { source: 'public static class Compiled { }', name: 'compiled-only', compileOnly: true } },
+    markedStep(),
+  ];
+  const own = await clipGame(t, { loaded: ['record-clip-999-deadbeef', 'helper-script', 'inline-helper'] });
+  const ran = await recordRun(t, own, { steps });
+  assert.equal(ran.run.error, undefined, JSON.stringify(ran.run));
+  assert.deepEqual(own.steps(), ['begin', 'list_active_scripts', 'ping', 'end'], 'scripts its own steps load and a dead server\'s recorder pass');
+
+  const other = await clipGame(t, { loaded: ['record-clip-999-deadbeef', 'helper-script', 'watch-field', 'compiled-only'] });
+  const refused = await recordRun(t, other, { steps });
+  assert.equal(refused.run.passed, false);
+  assert.equal(refused.run.error, 'Nothing was run: the scripts "watch-field", "compiled-only" are loaded and this run does not load them, '
+    + 'and a loaded script\'s patches and objects can change what the clip records. Unload each with unload_script, then run again.');
+  assert.deepEqual(other.steps(), ['begin', 'list_active_scripts', 'end'], 'nothing else reached the game');
+  assert.equal(refused.run.lockstep, undefined);
+
+  const one = await clipGame(t, { loaded: ['watch-field'] });
+  assert.match((await recordRun(t, one)).run.error, /^Nothing was run: the script "watch-field" is loaded and this run does not load it, .* Unload it with unload_script/);
+
+  const unlisted = await clipGame(t, {
+    others: { list_active_scripts: (request, socket) => socket.write(JSON.stringify({ id: request.id, success: false, error: 'the listing broke' }) + '\n') },
+  });
+  const blind = await recordRun(t, unlisted);
+  assert.match(blind.run.error, /^Nothing was run, since the loaded scripts could not be listed: .*the listing broke/);
+  assert.deepEqual(unlisted.steps(), ['begin', 'list_active_scripts', 'end']);
+
+  const stuck = await clipGame(t, {
+    loaded: ['watch-field'],
+    lockstep: (request, socket) => reply(socket, request.id, request.params.action === 'end' ? { success: false, error: 'the end broke' } : { success: true, frame: 1 }),
+  });
+  const kept = await recordRun(t, stuck);
+  assert.match(kept.run.error, /^Nothing was run: the script "watch-field" is loaded/);
+  assert.match(kept.run.lockstep, /^not ended: .*the end broke/, 'a refusal whose end fails says lockstep is left');
 });
 
 test('under lockstep a wait advances its frames, split at the mod\'s cap, and a wait after the recording sleeps', async (t) => {
@@ -647,8 +689,8 @@ test('under lockstep an until step advances its interval\'s frames between attem
   assert.equal(third.success, true);
   assert.equal(third.attempts, 3);
   assert.equal(third.frames, 60);
-  assert.deepEqual(game.steps().slice(0, 16), [
-    'begin', 'ping', 'advance 15', 'ping', 'advance 15', 'ping', 'advance 15', 'ping', 'advance 15', 'ping',
+  assert.deepEqual(game.steps().slice(0, 17), [
+    'begin', 'list_active_scripts', 'ping', 'advance 15', 'ping', 'advance 15', 'ping', 'advance 15', 'ping', 'advance 15', 'ping',
     'game_state', 'advance 30', 'game_state', 'advance 30', 'game_state', 'simulate_input',
   ]);
   const input = calls.find((call) => call.method === 'simulate_input');

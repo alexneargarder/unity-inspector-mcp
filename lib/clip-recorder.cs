@@ -44,6 +44,8 @@ public class ClipRecorder : MonoBehaviour
     private static double realBase;
     private static double unscaledBase;
     private static readonly FieldInfo RandomSlot = AccessTools.Field(typeof(NonDeterministicRandom), "random");
+    // Brostbuster draws its proton sparks from a System.Random of its own, seeded from the clock at launch
+    private static readonly FieldInfo BrostbusterRandom = AccessTools.Field(AccessTools.TypeByName("Brostbuster.Brostbuster"), "rnd");
     private static readonly string[] BackgroundMethods = { "Update", "LateUpdate", "FixedUpdate", "Start" };
     private static readonly string[] HitMethods = { "Damage", "DamageOptional", "DamageInternal", "Death", "Collapse", "CollapseForced", "ActuallyCollapse", "DestroyBlockInternal", "Disturb", "CrumbleBridge" };
     // Two steps of the crop texture's depth where it is 24-bit unorm, 5.96e-5 over the cameras' 0.3-1000 range: equal-depth cutout effects closer than one step tie
@@ -102,6 +104,7 @@ public class ClipRecorder : MonoBehaviour
     private int savedVSyncCount;
     private UnityEngine.Random.State savedRandomState;
     private object savedRandom;
+    private object savedBrostbusterRandom;
     // The game's 0.0167 s fixed step runs 0.0333 s a frame, so one frame in 250 runs one step
     private const float FixedLag = 0.9f;
     private int alignStage;
@@ -271,6 +274,7 @@ public class ClipRecorder : MonoBehaviour
             levelSeed = global::Networking.Networking.RandomSeed;
             savedRandomState = UnityEngine.Random.state;
             savedRandom = RandomSlot.GetValue(null);
+            if (BrostbusterRandom != null) savedBrostbusterRandom = BrostbusterRandom.GetValue(null);
             clockHeld = true;
             Time.captureFramerate = Rate;
             Application.targetFrameRate = Rate;
@@ -349,6 +353,7 @@ public class ClipRecorder : MonoBehaviour
                     }
                 }
 
+                LevelSeed.HoldParticles(Seed);
                 JObject reply = Unity_Inspector_Mod.InputSimulator.StartPlan(plan, this) as JObject;
                 JToken pending = reply == null ? null : reply["pending"];
                 if (pending == null || pending.Type != JTokenType.Boolean || !(bool)pending)
@@ -604,6 +609,7 @@ public class ClipRecorder : MonoBehaviour
         planRenderers.Clear();
         scenery.Clear();
         FreshPool.Release(Log);
+        LevelSeed.ReleaseParticles();
         if (alignStage != 0)
         {
             alignStage = 0;
@@ -616,6 +622,7 @@ public class ClipRecorder : MonoBehaviour
         QualitySettings.vSyncCount = savedVSyncCount;
         UnityEngine.Random.state = savedRandomState;
         RandomSlot.SetValue(null, savedRandom);
+        if (BrostbusterRandom != null) BrostbusterRandom.SetValue(null, savedBrostbusterRandom);
     }
 
     // Time.timeSinceLevelLoad reads the fixed clock in a fixed step and holds precision that Time.time and Time.fixedTime lose to the game's uptime
@@ -660,6 +667,7 @@ public class ClipRecorder : MonoBehaviour
         int seed = FrameSeed((uint)frame);
         UnityEngine.Random.InitState(seed);
         RandomSlot.SetValue(null, new Randomf(seed));
+        if (BrostbusterRandom != null) BrostbusterRandom.SetValue(null, new System.Random(seed));
     }
 
     private static int FrameSeed(uint frame)
@@ -714,8 +722,10 @@ public class ClipRecorder : MonoBehaviour
     {
         if (!PhaseClock.On) return;
         GameObject created = ObjectOf(__result);
+        if (created == null) return;
+        LevelSeed.SeedParticles(created, system => unchecked((uint)UnityEngine.Random.Range(int.MinValue, int.MaxValue)));
         // A respawned or swapped-in bro runs Start and LateUpdate in the frame that creates him
-        if (created == null || created.GetComponent<BroBase>() != null) return;
+        if (created.GetComponent<BroBase>() != null) return;
         if (scope == BackgroundScope)
         {
             Join(created, background);

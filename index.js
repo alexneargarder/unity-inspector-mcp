@@ -3641,12 +3641,18 @@ async function stopGame(args, order) {
 export const SHUTDOWN_TEARDOWN_COMMAND_MS = 800;
 export const SHUTDOWN_TEARDOWN_BUDGET_MS = 2000;
 
+const levelSeedLeft = (teardown) => (
+  `The ${teardown} did not take out the level seeding, which seeds every later level load and spawn and holds progress with saves skipped. ` +
+  `Run execute_code with: ${LEVEL_SEED_UNHOOK_CODE}`
+);
+
 // A sweep holds the clock at zero with the capture script's patches installed, so a server that just
 // exits under one leaves the game frozen.
 export async function shutdownServer(signal, { exit = (code) => process.exit(code) } = {}) {
   console.error(`Shutting down Unity Inspector MCP server (${signal})...`);
 
   const sweep = activeSweep;
+  const seededRuns = [...activeTestScripts].filter((run) => run.levelSeed);
   const watched = creationWatch;
   let timer = null;
   const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(true), SHUTDOWN_TEARDOWN_BUDGET_MS); });
@@ -3655,40 +3661,48 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
     ? claimInstanceWhenCreated(watched, expired).catch(() => null)
     : Promise.resolve(null);
   if (sweep) sweep.stopping = true;
-  if (sweep && (sweep.claim || sweep.scriptName || sweep.spawnSeed || sweep.levelSeed || sweep.lockstep)) {
+  const sweepTeardown = sweep && (sweep.claim || sweep.scriptName || sweep.spawnSeed || sweep.levelSeed || sweep.lockstep);
+  if (sweepTeardown || seededRuns.length > 0) {
     let hookRemoved = false;
     let seedRemoved = false;
+    let runSeedRemoved = false;
     const teardown = (async () => {
-      if (sweep.spawnSeed) await removeSpawnSeed(sweep.client, SHUTDOWN_TEARDOWN_COMMAND_MS).then(() => { hookRemoved = true; }, () => {});
-      if (sweep.levelSeed) {
-        await sweep.client.sendCommand('execute_code', { code: LEVEL_SEED_UNHOOK_CODE }, SHUTDOWN_TEARDOWN_COMMAND_MS)
-          .then((reply) => { seedRemoved = reply?.success !== false; }, () => {});
+      if (sweepTeardown) {
+        if (sweep.spawnSeed) await removeSpawnSeed(sweep.client, SHUTDOWN_TEARDOWN_COMMAND_MS).then(() => { hookRemoved = true; }, () => {});
+        if (sweep.levelSeed) {
+          await sweep.client.sendCommand('execute_code', { code: LEVEL_SEED_UNHOOK_CODE }, SHUTDOWN_TEARDOWN_COMMAND_MS)
+            .then((reply) => { seedRemoved = reply?.success !== false; }, () => {});
+        }
+        if (sweep.claim) await releaseClaim(sweep.client, sweep.claim, SHUTDOWN_TEARDOWN_COMMAND_MS);
+        if (sweep.scriptName) {
+          await teardownGame(sweep.client, {
+            timeoutMs: SHUTDOWN_TEARDOWN_COMMAND_MS,
+            name: sweep.scriptName,
+            speed: sweep.restoreSpeed,
+          });
+        }
+        if (sweep.lockstep) await sweep.client.sendCommand('lockstep', { action: 'end' }, SHUTDOWN_TEARDOWN_COMMAND_MS).catch(() => {});
       }
-      if (sweep.claim) await releaseClaim(sweep.client, sweep.claim, SHUTDOWN_TEARDOWN_COMMAND_MS);
-      if (sweep.scriptName) {
-        await teardownGame(sweep.client, {
-          timeoutMs: SHUTDOWN_TEARDOWN_COMMAND_MS,
-          name: sweep.scriptName,
-          speed: sweep.restoreSpeed,
-        });
+      if (seededRuns.length > 0) {
+        // The client sends one command at a time, so a step still in flight would hold the removal past the budget
+        if (unityClient.inFlightCommands().length > 0) unityClient.disconnect('The MCP server shut down before this command was answered');
+        await unityClient.sendCommand('execute_code', { code: LEVEL_SEED_UNHOOK_CODE }, SHUTDOWN_TEARDOWN_COMMAND_MS)
+          .then((reply) => { runSeedRemoved = reply?.success !== false; }, () => {});
       }
-      if (sweep.lockstep) await sweep.client.sendCommand('lockstep', { action: 'end' }, SHUTDOWN_TEARDOWN_COMMAND_MS).catch(() => {});
     })().then(() => false, () => false);
 
     const overran = await Promise.race([teardown, expired]);
-    if (sweep.spawnSeed && !hookRemoved) {
+    if (sweepTeardown && sweep.spawnSeed && !hookRemoved) {
       console.error(
         `The capture teardown did not take out the spawn hook, which seeds every later bro spawn and pins each CustomHero's variant to 0. ` +
         `Unload the ${sweep.spawnSeed} script with unload_script.`
       );
     }
-    if (sweep.levelSeed && !seedRemoved) {
-      console.error(
-        `The capture teardown did not take out the level seeding, which seeds every later level load and spawn. ` +
-        `Run execute_code with: ${LEVEL_SEED_UNHOOK_CODE}`
-      );
+    if (sweepTeardown && sweep.levelSeed && !seedRemoved) console.error(levelSeedLeft('capture teardown'));
+    if (seededRuns.length > 0 && !runSeedRemoved) {
+      console.error(levelSeedLeft(`teardown of test script ${seededRuns.map((run) => run.script).join(', ')}`));
     }
-    if (overran && sweep.scriptName) {
+    if (overran && sweepTeardown && sweep.scriptName) {
       console.error(
         `The capture teardown did not finish in time — the game may still be frozen. Unload the ` +
         `${sweep.scriptName} script with unload_script, and set_game_speed ${sweep.restoreSpeed ?? 1} if it stays frozen.`
@@ -4178,7 +4192,7 @@ async function callTool(request, signal) {
         if (!script) {
           throw new Error("Script name or path is required");
         }
-        const running = { script };
+        const running = { script, levelSeed: false };
         const config = activeConfig();
         const resultsFile = testResultsFile(script);
         activeTestScripts.add(running);
@@ -4200,6 +4214,7 @@ async function callTool(request, signal) {
                 : {}),
               toolArguments: toolArguments(),
               signal,
+              running,
             }),
             { script, resultsFile },
           ));
