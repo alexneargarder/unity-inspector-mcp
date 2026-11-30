@@ -24,7 +24,7 @@ MCP client --stdio/MCP--> wrapper.js --stdio--> index.js --TCP:9999--> Unity Ins
 
 ## Docs and tool descriptions
 
-- **The README is not a manual**: one line or one short paragraph per setting, tool or install step. What a launcher or the build files must do in depth goes in `docs/` (user-facing, linked from the README in one line) or the `AGENTS.md` and `.claude/rules/` files (agent-facing); decide which before adding more than a sentence to the README.
+- **The README is not a manual**: one line or one short paragraph per entry. Anything needing more depth goes in `docs/` (user-facing, linked from the README in one line) or the `AGENTS.md` and `.claude/rules/` files (agent-facing); decide which before adding more than a sentence to the README.
 - **The tool list is sent on every session start.** A description says what the tool does and what each argument means, in a few sentences; edge cases go in the `AGENTS.md` files, the rules files or `docs/`. A description over about 600 characters needs a reason; `test/tool-list.test.js` caps each tool's JSON at 2,020 characters and the list at 18,500. Prefer a library script under `scripts/csharp/` to a new tool for a one-off procedure.
 - Repo docs (`AGENTS.md` files, READMEs, tool descriptions) state the current contract only: no other project's defects, transitional caveats or fixes in progress.
 - **The `AGENTS.md` and `.claude/rules/` files hold only what an agent changing the code would otherwise get wrong**: rules a change must follow, behavior and budgets it must keep, and runtime gotchas the code can't show; never how the code works step by step, why it is built that way, or what the code or another doc already states.
