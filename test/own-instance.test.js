@@ -419,3 +419,26 @@ test('own-instance mode outlives a restart of the server process with the same e
   await stillOwnInstance();
   assert.equal(existsSync(userLaunchMarker), false);
 });
+
+test('a stop_game { remove: true } of an instance already removed asks the launcher nothing and records it gone, and the next launch clears that record', { timeout: 60000, skip: !isLinux }, async (t) => {
+  await placedGame(t);
+  const marker = path.join(LAUNCH_RECORDS_SCRATCH, `${INSTANCE}.gone`);
+  const instanceVerbs = async () => (await launcherCalls()).filter((line) => line.startsWith(`instance ${INSTANCE} `));
+
+  assert.equal(payload(await call('launch_game')).success, true);
+  const first = payload(await call('stop_game', { remove: true }));
+  assert.equal(first.removed, true, first.message);
+  assert.deepEqual(await instanceVerbs(), [`instance ${INSTANCE} launch`, `instance ${INSTANCE} stop`, `instance ${INSTANCE} remove`]);
+  assert.equal(await fs.readFile(marker, 'utf8'), `${instanceDir}\n`);
+
+  const again = payload(await call('stop_game', { remove: true }));
+  assert.equal(again.success, true, again.message);
+  assert.equal(again.removed, true, again.message);
+  assert.equal(again.message, `Instance ${INSTANCE} is already gone: ${instanceDir} does not exist and no game or launch of it is running, ` +
+    'so the configured launcher was not asked to stop or remove it.');
+  assert.equal((await instanceVerbs()).length, 3, 'the launcher was asked to stop or remove an instance already gone');
+  assert.equal(await fs.readFile(marker, 'utf8'), `${instanceDir}\n`);
+
+  assert.equal(payload(await call('launch_game')).success, true);
+  assert.equal(existsSync(marker), false, 'the launch left the instance recorded as gone');
+});

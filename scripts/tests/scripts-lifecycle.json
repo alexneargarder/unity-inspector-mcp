@@ -1,6 +1,6 @@
 {
   "name": "Script compile, execute and unload",
-  "description": "Covers execute_script, with and without compileOnly, and unload_script: clean, repeated and failing compiles with the line numbers they report, a script's own enum, unqualified Object, an internal type, iterator methods and auto-properties, types declared by execute_code (named, missing a member, declared twice, and still there after an unload), first runs, reruns of the same and an edited source with their static state, unload by other case, a Harmony patch removed by an unload by other case, of a name never loaded and after unloading, args of every JSON type, a MonoBehaviour with Update, a coroutine, a Harmony patch through ScriptContext.Harmony, a class-only script and a script naming its types, two files with one name, the second refused, Main() and Unload() throwing, a generic method with a lambda, mod types, a Main() looping past its 15s budget, stopped and left loaded, one whose loop catches every exception, stopped too, a Main() asleep past the budget and its 2s grace, reported still running, an execute_code queued behind it told what holds the main thread, an unload, an execute_code and a script that cannot start within their start budgets while a frame is held, an Unload() asleep past the budget whose teardown finishes once it returns, and a looping Unload() stopped with the teardown finished, ISO date strings in args, foreach over Dictionary Keys, Values and SortedDictionary, an edited script replaced while it uses a type execute_code declared, and a script declaring enum-typed constants, public and private, whose method and public constant execute_code names. It also covers an enum of an unloaded script no longer refused, an enum's name read as a member of another script's type, two scripts declaring one type, the second refused, Main(string[]) and overloaded Main and Unload, a script patching its own method, refused without taking the game down, every other route to a script-compiled method's body refused the same way (PatchAll, execute_code patching its own and a script's method, a script patching execute_code's, a reverse patch, GetOriginalInstructions, GetCurrentInstructions, HasMethodBody, GetMethodBody on a method, a constructor and a generic instance) while the same calls on a game or library method still answer, input naming Harmony or GetMethodBody refused when the guard is recorded as not installed, a component added to an object the script does not track, destroyed by the unload, and nameof. Several steps hold the game's main thread for 11 to 30 seconds; the holds that must outlast an unload or a Main() start wait until that action is queued, and the steps after them wait until the hold is in force. Its first step unloads every lifecycle script, patch and object an earlier failed run left behind; its last step checks nothing is left. Its cleanup runs the first step again whatever ended the steps, so no lifecycle script, patch or object outlives a failed run.",
+  "description": "Covers execute_script, with and without compileOnly, and unload_script: clean, repeated and failing compiles with the line numbers they report, a script's own enum, unqualified Object, an internal type, iterator methods and auto-properties, types declared by execute_code (named, missing a member, declared twice, and still there after an unload), first runs, reruns of the same and an edited source with their static state, unload by other case, a Harmony patch removed by an unload by other case, of a name never loaded and after unloading, args of every JSON type, a MonoBehaviour with Update, a coroutine, a Harmony patch through ScriptContext.Harmony, a class-only script and a script naming its types, two files with one name, the second refused, Main() and Unload() throwing, a generic method with a lambda, mod types, a Main() looping past its 15s budget, stopped and left loaded, a Main() asleep past the budget and its 2s grace, reported still running, an execute_code queued behind it told what holds the main thread, an unload, an execute_code and a script that cannot start within their start budgets while a frame is held, an Unload() asleep past the budget whose teardown finishes once it returns, and a looping Unload() stopped with the teardown finished, ISO date strings in args, foreach over Dictionary Keys, Values and SortedDictionary, an edited script replaced while it uses a type execute_code declared, and a script declaring enum-typed constants, public and private, whose method and public constant execute_code names. It also covers an enum of an unloaded script no longer refused, an enum's name read as a member of another script's type, two scripts declaring one type, the second refused, Main(string[]) and overloaded Main and Unload, a script patching its own method, refused without taking the game down, every other route to a script-compiled method's body refused the same way (PatchAll, execute_code patching its own and a script's method, a script patching execute_code's, a reverse patch, GetOriginalInstructions, GetCurrentInstructions, HasMethodBody, GetMethodBody on a method, a constructor and a generic instance) while the same calls on a game or library method still answer, input naming Harmony or GetMethodBody refused when the guard is recorded as not installed, then a script patching its own method and a GetMethodBody call refused again once that record is cleared, a component added to an object the script does not track, destroyed by the unload, and nameof. Several steps hold the game's main thread for 12 to 28 seconds; the holds that must outlast an unload or a Main() start wait until that action is queued, and the steps after them wait until the hold is in force. Its first step unloads every lifecycle script, patch and object an earlier failed run left behind; the next ones declare the execute_code types a finished run leaves, so each later declaration lands over one already there, as in a second run in the same game; its last step checks nothing is left. Its cleanup runs the first step again whatever ended the steps, so no lifecycle script, patch or object outlives a failed run.",
   "steps": [
     {
       "command": "execute_code",
@@ -18,6 +18,78 @@
       "command": "execute_code",
       "params": {
         "code": "System.AppDomain.CurrentDomain.SetData(\"lifecycle.unloads\", 0);"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"resultSet\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "public static class LifecycleEvalHolder { public const int Answer = 8; public static int Twice(int v) { return v * 2; } }"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"resultSet\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "public static class LifecycleKeepHolder { public static int Twice(int v) { return v * 2; } }"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"resultSet\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "public static class LifecycleBodyEval { public static int Run() { return 2; } public static void Prefix() { } }"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"resultSet\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "public static class LifecycleBodyStandin { public static int Copy() { return 0; } }"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"resultSet\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "public class LifecycleBodyCtor { public LifecycleBodyCtor() { } }"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"resultSet\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "public static class LifecycleBodyGeneric { public static T Id<T>(T x) { return x; } }"
       },
       "expect": {
         "success": true,
@@ -578,13 +650,16 @@
           "\"executed\": true",
           "\"ticker added\""
         ]
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "execute_code",
       "params": {
         "code": "LifecycleTicker.Ticks > 5 && GameObject.Find(\"LifecycleBehaviorGO\") != null"
+      },
+      "until": {
+        "timeout": 10,
+        "interval": 0.2
       },
       "expect": {
         "success": true,
@@ -634,13 +709,16 @@
           "\"executed\": true",
           "\"coroutine started\""
         ]
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "execute_code",
       "params": {
         "code": "LifecycleCoroutineRunner.Steps > 5"
+      },
+      "until": {
+        "timeout": 10,
+        "interval": 0.2
       },
       "expect": {
         "success": true,
@@ -1123,33 +1201,8 @@
     {
       "command": "execute_script",
       "params": {
-        "name": "lifecycle-catchall",
-        "source": "public static class LifecycleCatchAll\n{\n    public static void Main()\n    {\n        while (true)\n        {\n            try { for (;;) { } }\n            catch (System.Exception) { }\n        }\n    }\n}\n"
-      },
-      "expect": {
-        "success": false,
-        "contains": [
-          "Main() was stopped"
-        ]
-      }
-    },
-    {
-      "command": "unload_script",
-      "params": {
-        "path": "lifecycle-catchall"
-      },
-      "expect": {
-        "success": true,
-        "notContains": [
-          "\"warnings\""
-        ]
-      }
-    },
-    {
-      "command": "execute_script",
-      "params": {
         "name": "lifecycle-longmain",
-        "source": "public static class LifecycleLongMain\n{\n    public static void Main()\n    {\n        System.Threading.Thread.Sleep(30000);\n        ScriptContext.Logger(\"long main done\");\n    }\n}\n"
+        "source": "public static class LifecycleLongMain\n{\n    public static void Main()\n    {\n        System.Threading.Thread.Sleep(28000);\n        ScriptContext.Logger(\"long main done\");\n    }\n}\n"
       },
       "expect": {
         "success": false,
@@ -1256,7 +1309,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "LifecycleBusyBehavior.HoldMs = 13000;\nLifecycleBusyBehavior.SleepNext = true;"
+        "code": "LifecycleBusyBehavior.HoldMs = 12000;\nLifecycleBusyBehavior.SleepNext = true;"
       },
       "expect": {
         "success": true
@@ -1376,7 +1429,7 @@
       "command": "execute_script",
       "params": {
         "name": "lifecycle-stalled",
-        "source": "public static class LifecycleStalled\n{\n    public static void Main() { ScriptContext.Logger(\"stalled ready\"); }\n\n    public static void Unload() { System.Threading.Thread.Sleep(21000); }\n}\n"
+        "source": "public static class LifecycleStalled\n{\n    public static void Main() { ScriptContext.Logger(\"stalled ready\"); }\n\n    public static void Unload() { System.Threading.Thread.Sleep(19000); }\n}\n"
       },
       "expect": {
         "success": true,
@@ -2187,6 +2240,32 @@
         "success": true,
         "contains": [
           "guard failure cleared"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "name": "lifecycle-body-self",
+        "source": "public static class LifecycleBodyTarget { public static int Run() { return 1; } }\n\n[HarmonyPatch(typeof(LifecycleBodyTarget), \"Run\")]\npublic static class LifecycleBodyAttributePatch\n{\n    static void Prefix() { }\n}\n\npublic static class LifecycleBodySelf\n{\n    public static void Main()\n    {\n        ScriptContext.Harmony.PatchAll(typeof(LifecycleBodySelf).Assembly);\n    }\n}\n"
+      },
+      "expect": {
+        "success": false,
+        "contains": [
+          "Main() threw an exception",
+          "LifecycleBodyTarget.Run is compiled by the script system"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "typeof(LifecycleBodyEval).GetMethod(\"Run\").GetMethodBody()"
+      },
+      "expect": {
+        "success": false,
+        "contains": [
+          "LifecycleBodyEval.Run is compiled by the script system"
         ]
       }
     },

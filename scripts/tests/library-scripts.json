@@ -279,7 +279,6 @@
       "params": {
         "code": "if (PauseController.instance == null) return \"no PauseController\";\nPauseController.instance.TogglePause();\nreturn \"pause \" + PauseController.pauseStatus;"
       },
-      "wait": 1000,
       "expect": {
         "success": true,
         "contains": [
@@ -292,6 +291,10 @@
       "params": {
         "code": "var w = Resources.FindObjectsOfTypeAll<FieldWatcher>().FirstOrDefault(x => x != null && x.gameObject.scene.IsValid());\nreturn w == null ? \"no watcher\" : \"watcher active=\" + w.gameObject.activeInHierarchy + \" tag=\" + w.gameObject.tag + \" pause=\" + PauseController.pauseStatus;"
       },
+      "until": {
+        "timeout": 5,
+        "interval": 0.2
+      },
       "expect": {
         "success": true,
         "contains": [
@@ -302,20 +305,11 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "PauseController.SetPause(PauseStatus.UnPaused);\nreturn \"asked to unpause\";"
+        "code": "PauseController.SetPause(PauseStatus.UnPaused);\nreturn \"pause \" + PauseController.pauseStatus;"
       },
-      "wait": 1000,
-      "expect": {
-        "success": true,
-        "contains": [
-          "asked to unpause"
-        ]
-      }
-    },
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "return \"pause \" + PauseController.pauseStatus;"
+      "until": {
+        "timeout": 10,
+        "interval": 0.2
       },
       "expect": {
         "success": true,

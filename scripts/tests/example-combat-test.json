@@ -42,8 +42,7 @@
       "params": {
         "action": "right",
         "duration": 1500
-      },
-      "wait": 500
+      }
     },
     {
       "command": "simulate_input",
@@ -51,8 +50,7 @@
         "action": "fire",
         "count": 5,
         "interval": 200
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "simulate_input",

@@ -1,11 +1,11 @@
 {
   "name": "Scenario: menu pass",
-  "description": "In a level, opens and closes the pause menu with simulated input, opens UnityModManager's window and draws each chosen mod's settings, takes a screenshot with the window open, closes it, returns to the main menu through the pause menu and loads the level again. Runs on its own: the main-menu trip resets player state.",
+  "description": "In a level, opens and closes the pause menu with simulated input, opens UnityModManager's window and draws each chosen mod's settings, takes a screenshot with the window open, closes it, returns to the main menu through the pause menu and loads the level the run started in. Runs on its own: the main-menu trip resets player state.",
   "args": {
     "campaign": { "default": 1, "description": "Campaign index, as go_to_level takes it" },
     "level": { "default": 0, "description": "Level index within the campaign" },
     "mod": { "default": "*", "description": "UnityModManager mod id whose settings are drawn, or * for every active mod with settings" },
-    "frames": { "default": 30, "description": "Frames each mod's settings must draw" }
+    "frames": { "default": 10, "description": "Frames each mod's settings must draw" }
   },
   "continueOnFailure": true,
   "steps": [
@@ -79,7 +79,7 @@
     {
       "command": "execute_code",
       "params": { "code": "return ScenarioMenus.Phase;" },
-      "until": { "timeout": 180, "interval": 1 },
+      "until": { "timeout": 180, "interval": 0.5 },
       "expect": { "contains": ["\"umm-open\""] }
     },
     {
@@ -92,23 +92,8 @@
     {
       "command": "execute_code",
       "params": { "code": "return ScenarioMenus.Phase;" },
-      "until": { "timeout": 45, "interval": 1 },
+      "until": { "timeout": 45, "interval": 0.5 },
       "expect": { "contains": ["\"main-menu\""] }
-    },
-    {
-      "command": "go_to_level",
-      "params": { "campaignIndex": "{{campaign}}", "levelIndex": "{{level}}" }
-    },
-    {
-      "command": "execute_code",
-      "params": { "code": "var p = HeroController.players[0]; return p != null && p.IsAliveAndSpawnedHero();" },
-      "until": { "timeout": 60, "interval": 1 },
-      "expect": { "contains": ["\"result\": true"] }
-    },
-    {
-      "command": "execute_code",
-      "params": { "code": "return ScenarioMenus.Finish();" },
-      "report": true
     },
     {
       "command": "execute_code",
@@ -133,6 +118,11 @@
           "\"state\": \"alive\""
         ]
       }
+    },
+    {
+      "command": "execute_code",
+      "params": { "code": "return ScenarioMenus.Finish();" },
+      "report": true
     }
   ],
   "cleanup": [

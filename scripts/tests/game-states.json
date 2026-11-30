@@ -1,6 +1,6 @@
 {
   "name": "Scene-dependent tools across game states",
-  "description": "Probes the scene-dependent tools in a level, while a level loads, at the main menu, on the world map and at a finished level. While a level loads and on the world map player 0 is still playing with no Player of its own, so it is listed as joined. From the main menu it also presses fire through Start, Continue Campaign, the save slot and Play Offline to the join screen, where it reads game_state, a fire joins player 0 on controller 4 and it reads game_state and inspect_player again, the slot being listed as joined; with the start countdown reset, a fire for player 1 then joins the second slot through controller 5, the lowest gamepad controller no joined slot owns, game_state counts two players, and player 1 drops out again before the countdown ends, so the game starts with player 0 alone as before; then it returns to the main menu so the next level load puts player 0 back on controller 0. Loading is reached by requesting a level load, once the bro of the level before it is alive, past the start-up its blocks and effects run in their first frames, without waiting for it, and checking that the LoadingScreen scene is up; the world map by loading it, polling every tenth of a second until it is up, and probing within the second or so campaign 0 stays there before it moves on to the next briefing. Game speed 0 cannot hold the world map, since freezing the game while it loads crashed it, so a world-map probe that fails is a timing miss, not a tool fault. The finished level is held with game speed 0 and its outcome held off, so finishing it writes nothing to the save, and the last step checks the territory's start level is the one the run found. Needs campaign 0, Swap Bros Mod and BroMakerLib. Its first step presses cancel until a frame reads it, so a run started during the loading screen waits that out; the next steps undo whatever an earlier run left changed and wait until the scene has stood unchanged for 4 s, outside the loading screen and, in a level, with the level built and not moving on, so a run started during a load, or from the world map as it moves on, records the level the game settles in; its last steps restore the speed and the Swap Bros selection and reload the level it started in. Its cleanup runs the restore again whatever ended the steps: pause, speed, the second player, IronBro, the lock and the Swap Bros selection, then reloads the level it started in.",
+  "description": "Probes the scene-dependent tools in a level, while a level loads, at the main menu, on the world map and at a finished level. While a level loads and on the world map player 0 is still playing with no Player of its own, so it is listed as joined. From the main menu it also presses fire through Start, Continue Campaign, the save slot and Play Offline to the join screen, where it reads game_state, a fire joins player 0 on controller 4 and it reads game_state and inspect_player again, the slot being listed as joined; with the start countdown reset, a fire for player 1 then joins the second slot through controller 5, the lowest gamepad controller no joined slot owns, game_state counts two players, and player 1 drops out again before the countdown ends, leaving player 0 alone as before; then it returns from the join screen to the main menu so the next level load puts player 0 back on controller 0. Loading is reached by requesting a level load, once the bro of the level before it is alive, past the start-up its blocks and effects run in their first frames, without waiting for it, and checking that the LoadingScreen scene is up; the world map by loading it with Utility Mod's enabled flag, a static no save writes, off in memory, since its helicopter skip moves the world map on to the next briefing within two seconds, polling every tenth of a second until it is up, probing it, and putting the flag back while the world map is still up. The finished level is held with game speed 0 and its outcome held off, so finishing it writes nothing to the save, and the last step checks the territory's start level is the one the run found. Needs campaign 0, Swap Bros Mod and BroMakerLib. Its first step presses cancel until a frame reads it, so a run started during the loading screen waits that out; the next steps undo whatever an earlier run left changed and wait until the scene has stood unchanged for 4 s, outside the loading screen and, in a level, with the level built and not moving on, so a run started during a load, or from the world map as it moves on, records the level the game settles in; its last steps restore the speed and the Swap Bros selection and reload the level it started in. Its cleanup runs the restore again whatever ended the steps: pause, speed, the second player, IronBro, the lock, Utility Mod's enabled flag and the Swap Bros selection, then reloads the level it started in.",
   "steps": [
     {
       "command": "simulate_input",
@@ -13,13 +13,12 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nstring log = \"\";\ntry { if (PauseController.pauseStatus != PauseStatus.UnPaused) { PauseController.SetPause(PauseStatus.UnPaused); log += \"unpaused \"; } } catch (System.Exception ex) { log += \"unpause failed: \" + ex.Message + \" \"; }\nif (UnityEngine.Time.timeScale != 1f) { UnityEngine.Time.timeScale = 1f; log += \"speed1 \"; }\ntry { if (d.GetData(\"uimtest.joined\") != null && HeroController.IsPlaying(1)) { HeroController.Dropout(1, false); log += \"dropped1 \"; } } catch (System.Exception ex) { log += \"dropout failed: \" + ex.Message + \" \"; }\nd.SetData(\"uimtest.joined\", null);\nvar hc = d.GetData(\"uimtest.ironbro\") as string;\nd.SetData(\"uimtest.ironbro\", null);\ntry {\n  var save = GameState.Instance.currentWorldmapSave;\n  if (hc != null && save != null) {\n    var parts = hc.Split(':');\n    save.worldMapIsHardcoreCampaign = parts[0] == \"1\";\n    save.hardcoreLives = int.Parse(parts[1]);\n    save.hardcoreModeAvailableBros.Clear();\n    foreach (var n in parts[2].Split(',')) if (n.Length > 0) save.hardcoreModeAvailableBros.Add((HeroType)System.Enum.Parse(typeof(HeroType), n));\n    log += \"ironbro-restored \";\n  }\n} catch (System.Exception ex) { log += \"ironbro restore failed: \" + ex.Message + \" \"; }\nvar lk = d.GetData(\"uimtest.lock\") as string;\nd.SetData(\"uimtest.lock\", null);\ntry {\n  if (lk != null) {\n    var fl = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;\n    var t = System.Type.GetType(\"BroMakerLib.Unlocks.BroUnlockManager, BroMakerLib\");\n    var pd = t.GetField(\"progressData\", fl).GetValue(null);\n    var states = pd.GetType().GetProperty(\"BroStates\").GetValue(pd, null) as System.Collections.IDictionary;\n    var st = states[lk];\n    st.GetType().GetProperty(\"IsUnlocked\").SetValue(st, true, null);\n    st.GetType().GetProperty(\"UnlockedDate\").SetValue(st, d.GetData(\"uimtest.lock.date\"), null);\n    var names = t.GetProperty(\"UnlockedBroNames\", fl).GetValue(null, null) as System.Collections.Generic.List<string>;\n    var bros = t.GetProperty(\"UnlockedBros\", fl).GetValue(null, null) as System.Collections.IList;\n    int ni = (int)d.GetData(\"uimtest.lock.ni\"); if (ni < 0 || ni > names.Count) ni = names.Count;\n    if (!names.Contains(lk)) names.Insert(ni, lk);\n    var hero = d.GetData(\"uimtest.lock.hero\");\n    int hi = (int)d.GetData(\"uimtest.lock.hi\"); if (hi < 0 || hi > bros.Count) hi = bros.Count;\n    if (hero != null && !bros.Contains(hero)) bros.Insert(hi, hero);\n    typeof(BroMakerLib.Storages.BroSpawnManager).GetMethod(\"BroStatusChanged\", fl).Invoke(null, null);\n    log += \"unlocked \" + lk + \" \";\n  }\n} catch (System.Exception ex) { log += \"unlock failed: \" + ex.Message + \" \"; }\nvar sw = d.GetData(\"uimtest.swap\") as string;\nd.SetData(\"uimtest.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); set.selGridInt[i] = ix < 0 ? 0 : ix; }\n    log += \"swap-settings-restored \";\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\nreturn log.Length == 0 ? \"nothing to restore\" : log;"
+        "code": "var d = System.AppDomain.CurrentDomain;\nstring log = \"\";\ntry { if (PauseController.pauseStatus != PauseStatus.UnPaused) { PauseController.SetPause(PauseStatus.UnPaused); log += \"unpaused \"; } } catch (System.Exception ex) { log += \"unpause failed: \" + ex.Message + \" \"; }\nif (UnityEngine.Time.timeScale != 1f) { UnityEngine.Time.timeScale = 1f; log += \"speed1 \"; }\ntry { if (d.GetData(\"uimtest.joined\") != null && HeroController.IsPlaying(1)) { HeroController.Dropout(1, false); log += \"dropped1 \"; } } catch (System.Exception ex) { log += \"dropout failed: \" + ex.Message + \" \"; }\nd.SetData(\"uimtest.joined\", null);\nvar hc = d.GetData(\"uimtest.ironbro\") as string;\nd.SetData(\"uimtest.ironbro\", null);\ntry {\n  var save = GameState.Instance.currentWorldmapSave;\n  if (hc != null && save != null) {\n    var parts = hc.Split(':');\n    save.worldMapIsHardcoreCampaign = parts[0] == \"1\";\n    save.hardcoreLives = int.Parse(parts[1]);\n    save.hardcoreModeAvailableBros.Clear();\n    foreach (var n in parts[2].Split(',')) if (n.Length > 0) save.hardcoreModeAvailableBros.Add((HeroType)System.Enum.Parse(typeof(HeroType), n));\n    log += \"ironbro-restored \";\n  }\n} catch (System.Exception ex) { log += \"ironbro restore failed: \" + ex.Message + \" \"; }\nvar lk = d.GetData(\"uimtest.lock\") as string;\nd.SetData(\"uimtest.lock\", null);\ntry {\n  if (lk != null) {\n    var fl = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;\n    var t = System.Type.GetType(\"BroMakerLib.Unlocks.BroUnlockManager, BroMakerLib\");\n    var pd = t.GetField(\"progressData\", fl).GetValue(null);\n    var states = pd.GetType().GetProperty(\"BroStates\").GetValue(pd, null) as System.Collections.IDictionary;\n    var st = states[lk];\n    st.GetType().GetProperty(\"IsUnlocked\").SetValue(st, true, null);\n    st.GetType().GetProperty(\"UnlockedDate\").SetValue(st, d.GetData(\"uimtest.lock.date\"), null);\n    var names = t.GetProperty(\"UnlockedBroNames\", fl).GetValue(null, null) as System.Collections.Generic.List<string>;\n    var bros = t.GetProperty(\"UnlockedBros\", fl).GetValue(null, null) as System.Collections.IList;\n    int ni = (int)d.GetData(\"uimtest.lock.ni\"); if (ni < 0 || ni > names.Count) ni = names.Count;\n    if (!names.Contains(lk)) names.Insert(ni, lk);\n    var hero = d.GetData(\"uimtest.lock.hero\");\n    int hi = (int)d.GetData(\"uimtest.lock.hi\"); if (hi < 0 || hi > bros.Count) hi = bros.Count;\n    if (hero != null && !bros.Contains(hero)) bros.Insert(hi, hero);\n    typeof(BroMakerLib.Storages.BroSpawnManager).GetMethod(\"BroStatusChanged\", fl).Invoke(null, null);\n    log += \"unlocked \" + lk + \" \";\n  }\n} catch (System.Exception ex) { log += \"unlock failed: \" + ex.Message + \" \"; }\nvar umr = d.GetData(\"uimtest.gs.umenabled\") as string;\nd.SetData(\"uimtest.gs.umenabled\", null);\ntry {\n  if (umr != null) {\n    System.Type umt = null;\n    foreach (var a in System.AppDomain.CurrentDomain.GetAssemblies()) if (a.GetName().Name == \"Utility Mod\") umt = a.GetType(\"Utility_Mod.Main\");\n    umt.GetField(\"enabled\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).SetValue(null, umr == \"True\");\n    log += \"utility-mod-enabled-restored \";\n  }\n} catch (System.Exception ex) { log += \"utility mod enabled restore failed: \" + ex.Message + \" \"; }\nvar sw = d.GetData(\"uimtest.swap\") as string;\nd.SetData(\"uimtest.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); set.selGridInt[i] = ix < 0 ? 0 : ix; }\n    log += \"swap-settings-restored \";\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\nreturn log.Length == 0 ? \"nothing to restore\" : log;"
       },
       "expect": {
         "success": true,
@@ -59,7 +58,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = (d.GetData(\"uimtest.level\") as string) ?? \"0|1\";\n\nvar p = rec.Split('|');\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nif (d.GetData(\"uimtest.startlevel\") == null) {\n  var save = GameState.Instance == null ? null : GameState.Instance.currentWorldmapSave;\n  var wp = save == null ? null : save.currentWorldMapProgress;\n  var tp = wp == null || string.IsNullOrEmpty(wp.currentTerritoryName) ? null : wp.GetTerritoryProgress(wp.currentTerritoryName);\n  if (tp != null) d.SetData(\"uimtest.startlevel\", wp.currentTerritoryName + \"|\" + tp.startLevel);\n}\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" startLevel=\" + (d.GetData(\"uimtest.startlevel\") ?? \"unrecorded\") + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);"
+        "code": "var d = System.AppDomain.CurrentDomain;\nd.SetData(\"uimtest.mapid\", Map.Instance == null ? 0 : Map.Instance.GetInstanceID());\nvar rec = (d.GetData(\"uimtest.level\") as string) ?? \"0|1\";\n\nvar p = rec.Split('|');\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nif (d.GetData(\"uimtest.startlevel\") == null) {\n  var save = GameState.Instance == null ? null : GameState.Instance.currentWorldmapSave;\n  var wp = save == null ? null : save.currentWorldMapProgress;\n  var tp = wp == null || string.IsNullOrEmpty(wp.currentTerritoryName) ? null : wp.GetTerritoryProgress(wp.currentTerritoryName);\n  if (tp != null) d.SetData(\"uimtest.startlevel\", wp.currentTerritoryName + \"|\" + tp.startLevel);\n}\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" startLevel=\" + (d.GetData(\"uimtest.startlevel\") ?? \"unrecorded\") + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);"
       },
       "expect": {
         "success": true,
@@ -69,8 +68,23 @@
         "notContains": [
           "startLevel=unrecorded"
         ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar was = d.GetData(\"uimtest.mapid\");\nif (Map.Instance == null || (was != null && Map.Instance.GetInstanceID() == (int)was)) return \"waiting: the level before the load is still up\";\nvar why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting: \" + why;\nd.SetData(\"uimtest.mapid\", null);\nreturn \"new level in play\";"
       },
-      "wait": 10000
+      "until": {
+        "timeout": 60,
+        "interval": 0.5
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "new level in play"
+        ]
+      }
     },
     {
       "command": "game_state",
@@ -193,8 +207,7 @@
         "contains": [
           "\"networked\": true"
         ]
-      },
-      "wait": 500
+      }
     },
     {
       "command": "execute_code",
@@ -471,28 +484,6 @@
       }
     },
     {
-      "command": "execute_code",
-      "params": {
-        "code": "\"waited\""
-      },
-      "expect": {
-        "success": true
-      },
-      "wait": 6000
-    },
-    {
-      "command": "game_state",
-      "until": {
-        "timeout": 60,
-        "interval": 1
-      },
-      "expect": {
-        "contains": [
-          "\"state\": \"alive\""
-        ]
-      }
-    },
-    {
       "command": "game_state",
       "params": {},
       "expect": {
@@ -705,7 +696,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nif (m != null) System.AppDomain.CurrentDomain.SetData(\"uimtest.menu\", m.Index);\nreturn m == null ? \"no main menu\" : \"menu index \" + m.Index + \" active=\" + m.MenuActive;"
+        "code": "var m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nif (m != null) System.AppDomain.CurrentDomain.SetData(\"uimtest.menu\", m.Index);\nreturn m == null ? \"no main menu\" : \"menu index \" + m.Index + \" active=\" + m.MenuActive + \" input \" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.2f ? \"open\" : \"closed\");"
       },
       "until": {
         "timeout": 60,
@@ -715,10 +706,10 @@
         "success": true,
         "contains": [
           "menu index",
-          "active=True"
+          "active=True",
+          "input open"
         ]
-      },
-      "wait": 500
+      }
     },
     {
       "command": "simulate_input",
@@ -730,18 +721,22 @@
         "contains": [
           "no level is being played"
         ]
-      },
-      "wait": 800
+      }
     },
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nint before = (int)d.GetData(\"uimtest.menu\");\nd.SetData(\"uimtest.menu\", null);\nreturn m.Index != before ? \"menu moved from \" + before + \" to \" + m.Index : \"menu still at \" + m.Index;"
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nint before = (int)d.GetData(\"uimtest.menu\");\nif (m.Index == before) return \"menu still at \" + m.Index;\nif (UnityEngine.Time.time - Menu.LastInputTime < 0.2f) return \"menu moved from \" + before + \" to \" + m.Index + \", input closed\";\nd.SetData(\"uimtest.menu\", null);\nreturn \"menu moved from \" + before + \" to \" + m.Index + \", input open\";"
+      },
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
       },
       "expect": {
         "success": true,
         "contains": [
-          "menu moved"
+          "menu moved",
+          "input open"
         ]
       }
     },
@@ -752,19 +747,23 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 800
+      }
     },
     {
       "command": "execute_code",
       "params": {
-        "code": "var m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nstring p = \"\";\nfor (int i = 0; i < 4; i++) if (HeroController.IsPlaying(i)) p += i;\nreturn (m == null ? \"no main menu\" : \"menu index \" + m.Index + \" active=\" + m.MenuActive) + (p.Length == 0 ? \" nobody playing\" : \" playing \" + p);"
+        "code": "var m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nstring p = \"\";\nfor (int i = 0; i < 4; i++) if (HeroController.IsPlaying(i)) p += i;\nreturn (m == null ? \"no main menu\" : \"menu index \" + m.Index + \" active=\" + m.MenuActive) + (p.Length == 0 ? \" nobody playing\" : \" playing \" + p) + \" input \" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.05f ? \"open\" : \"closed\");"
+      },
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
       },
       "expect": {
         "success": true,
         "contains": [
           "menu index 0 active=True",
-          "nobody playing"
+          "nobody playing",
+          "input open"
         ]
       }
     },
@@ -775,8 +774,23 @@
       },
       "expect": {
         "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var w = UnityEngine.Object.FindObjectOfType<WorldMapOrArcadeMenu>();\nreturn \"campaign menu active=\" + (w != null && w.MenuActive) + \" menu input ready=\" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.05f);"
       },
-      "wait": 1500
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "campaign menu active=True menu input ready=True"
+        ]
+      }
     },
     {
       "command": "simulate_input",
@@ -785,8 +799,23 @@
       },
       "expect": {
         "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var s = SaveSlotsMenu.instance;\nreturn \"save slots open=\" + (s != null && (bool)typeof(SaveSlotsMenu).GetField(\"open\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(s));"
       },
-      "wait": 1500
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "save slots open=True"
+        ]
+      }
     },
     {
       "command": "simulate_input",
@@ -795,8 +824,23 @@
       },
       "expect": {
         "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var m = OnlineOrOfflineMenu.instance;\nif (m == null) return \"no online menu\";\nvar f = typeof(OnlineOrOfflineMenu).GetField(\"isOpen\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\nreturn \"online menu open=\" + f.GetValue(m);"
       },
-      "wait": 1500
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "online menu open=True"
+        ]
+      }
     },
     {
       "command": "simulate_input",
@@ -847,13 +891,16 @@
           "\"player\": 0",
           "controller 4"
         ]
-      },
-      "wait": 500
+      }
     },
     {
       "command": "execute_code",
       "params": {
         "code": "string p = \"\";\nfor (int i = 0; i < 4; i++) if (HeroController.IsPlaying(i)) p += i;\nreturn p == \"0\" ? \"only player 0 joined, on controller \" + HeroController.playerControllerIDs[0] : (p.Length == 0 ? \"nobody joined\" : \"players \" + p + \" joined\");"
+      },
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
       },
       "expect": {
         "success": true,
@@ -914,12 +961,15 @@
           "\"player\": 1",
           "player 1 is not playing, so the press came from controller 5, the lowest gamepad controller no joined player owns; the game gives a joining controller the next free player slot"
         ]
-      },
-      "wait": 300
+      }
     },
     {
       "command": "game_state",
       "params": {},
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
+      },
       "expect": {
         "contains": [
           "\"scene\": \"newJoin\"",
@@ -943,16 +993,6 @@
           "failed"
         ]
       }
-    },
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "\"waited\""
-      },
-      "expect": {
-        "success": true
-      },
-      "wait": 10000
     },
     {
       "command": "execute_code",
@@ -995,28 +1035,6 @@
       }
     },
     {
-      "command": "execute_code",
-      "params": {
-        "code": "\"waited\""
-      },
-      "expect": {
-        "success": true
-      },
-      "wait": 6000
-    },
-    {
-      "command": "game_state",
-      "until": {
-        "timeout": 60,
-        "interval": 1
-      },
-      "expect": {
-        "contains": [
-          "\"state\": \"alive\""
-        ]
-      }
-    },
-    {
       "command": "game_state",
       "params": {},
       "expect": {
@@ -1045,12 +1063,12 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "GameState.LoadLevel(LevelSelectionController.WorldMapScene);"
+        "code": "var d = System.AppDomain.CurrentDomain;\nSystem.Type um = null;\nforeach (var a in System.AppDomain.CurrentDomain.GetAssemblies()) if (a.GetName().Name == \"Utility Mod\") um = a.GetType(\"Utility_Mod.Main\");\nvar umf = um == null ? null : um.GetField(\"enabled\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);\nstring held = \"no Utility Mod\";\nif (umf != null) {\n  if (d.GetData(\"uimtest.gs.umenabled\") == null) d.SetData(\"uimtest.gs.umenabled\", umf.GetValue(null).ToString());\n  umf.SetValue(null, false);\n  held = \"Utility Mod off\";\n}\nGameState.LoadLevel(LevelSelectionController.WorldMapScene);\nreturn \"loading the world map, \" + held;"
       },
       "expect": {
         "success": true,
         "contains": [
-          "\"resultSet\": false"
+          "loading the world map, "
         ]
       }
     },
@@ -1116,6 +1134,18 @@
       }
     },
     {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = d.GetData(\"uimtest.gs.umenabled\") as string;\nd.SetData(\"uimtest.gs.umenabled\", null);\nSystem.Type um = null;\nforeach (var a in System.AppDomain.CurrentDomain.GetAssemblies()) if (a.GetName().Name == \"Utility Mod\") um = a.GetType(\"Utility_Mod.Main\");\nvar umf = um == null ? null : um.GetField(\"enabled\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);\nif (umf != null && rec != null) umf.SetValue(null, rec == \"True\");\nreturn \"Utility Mod enabled=\" + (umf == null ? \"absent\" : umf.GetValue(null).ToString()) + \", scene \" + UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "scene WorldMap3D"
+        ]
+      }
+    },
+    {
       "command": "go_to_level",
       "params": {
         "campaignIndex": 0,
@@ -1125,28 +1155,6 @@
         "success": true,
         "contains": [
           "Level 2"
-        ]
-      }
-    },
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "\"waited\""
-      },
-      "expect": {
-        "success": true
-      },
-      "wait": 6000
-    },
-    {
-      "command": "game_state",
-      "until": {
-        "timeout": 60,
-        "interval": 1
-      },
-      "expect": {
-        "contains": [
-          "\"state\": \"alive\""
         ]
       }
     },
@@ -1193,13 +1201,12 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nstring log = \"\";\ntry { if (PauseController.pauseStatus != PauseStatus.UnPaused) { PauseController.SetPause(PauseStatus.UnPaused); log += \"unpaused \"; } } catch (System.Exception ex) { log += \"unpause failed: \" + ex.Message + \" \"; }\nif (UnityEngine.Time.timeScale != 1f) { UnityEngine.Time.timeScale = 1f; log += \"speed1 \"; }\ntry { if (d.GetData(\"uimtest.joined\") != null && HeroController.IsPlaying(1)) { HeroController.Dropout(1, false); log += \"dropped1 \"; } } catch (System.Exception ex) { log += \"dropout failed: \" + ex.Message + \" \"; }\nd.SetData(\"uimtest.joined\", null);\nvar hc = d.GetData(\"uimtest.ironbro\") as string;\nd.SetData(\"uimtest.ironbro\", null);\ntry {\n  var save = GameState.Instance.currentWorldmapSave;\n  if (hc != null && save != null) {\n    var parts = hc.Split(':');\n    save.worldMapIsHardcoreCampaign = parts[0] == \"1\";\n    save.hardcoreLives = int.Parse(parts[1]);\n    save.hardcoreModeAvailableBros.Clear();\n    foreach (var n in parts[2].Split(',')) if (n.Length > 0) save.hardcoreModeAvailableBros.Add((HeroType)System.Enum.Parse(typeof(HeroType), n));\n    log += \"ironbro-restored \";\n  }\n} catch (System.Exception ex) { log += \"ironbro restore failed: \" + ex.Message + \" \"; }\nvar lk = d.GetData(\"uimtest.lock\") as string;\nd.SetData(\"uimtest.lock\", null);\ntry {\n  if (lk != null) {\n    var fl = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;\n    var t = System.Type.GetType(\"BroMakerLib.Unlocks.BroUnlockManager, BroMakerLib\");\n    var pd = t.GetField(\"progressData\", fl).GetValue(null);\n    var states = pd.GetType().GetProperty(\"BroStates\").GetValue(pd, null) as System.Collections.IDictionary;\n    var st = states[lk];\n    st.GetType().GetProperty(\"IsUnlocked\").SetValue(st, true, null);\n    st.GetType().GetProperty(\"UnlockedDate\").SetValue(st, d.GetData(\"uimtest.lock.date\"), null);\n    var names = t.GetProperty(\"UnlockedBroNames\", fl).GetValue(null, null) as System.Collections.Generic.List<string>;\n    var bros = t.GetProperty(\"UnlockedBros\", fl).GetValue(null, null) as System.Collections.IList;\n    int ni = (int)d.GetData(\"uimtest.lock.ni\"); if (ni < 0 || ni > names.Count) ni = names.Count;\n    if (!names.Contains(lk)) names.Insert(ni, lk);\n    var hero = d.GetData(\"uimtest.lock.hero\");\n    int hi = (int)d.GetData(\"uimtest.lock.hi\"); if (hi < 0 || hi > bros.Count) hi = bros.Count;\n    if (hero != null && !bros.Contains(hero)) bros.Insert(hi, hero);\n    typeof(BroMakerLib.Storages.BroSpawnManager).GetMethod(\"BroStatusChanged\", fl).Invoke(null, null);\n    log += \"unlocked \" + lk + \" \";\n  }\n} catch (System.Exception ex) { log += \"unlock failed: \" + ex.Message + \" \"; }\nvar sw = d.GetData(\"uimtest.swap\") as string;\nd.SetData(\"uimtest.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); set.selGridInt[i] = ix < 0 ? 0 : ix; }\n    log += \"swap-settings-restored \";\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\nreturn log.Length == 0 ? \"nothing to restore\" : log;"
+        "code": "var d = System.AppDomain.CurrentDomain;\nstring log = \"\";\ntry { if (PauseController.pauseStatus != PauseStatus.UnPaused) { PauseController.SetPause(PauseStatus.UnPaused); log += \"unpaused \"; } } catch (System.Exception ex) { log += \"unpause failed: \" + ex.Message + \" \"; }\nif (UnityEngine.Time.timeScale != 1f) { UnityEngine.Time.timeScale = 1f; log += \"speed1 \"; }\ntry { if (d.GetData(\"uimtest.joined\") != null && HeroController.IsPlaying(1)) { HeroController.Dropout(1, false); log += \"dropped1 \"; } } catch (System.Exception ex) { log += \"dropout failed: \" + ex.Message + \" \"; }\nd.SetData(\"uimtest.joined\", null);\nvar hc = d.GetData(\"uimtest.ironbro\") as string;\nd.SetData(\"uimtest.ironbro\", null);\ntry {\n  var save = GameState.Instance.currentWorldmapSave;\n  if (hc != null && save != null) {\n    var parts = hc.Split(':');\n    save.worldMapIsHardcoreCampaign = parts[0] == \"1\";\n    save.hardcoreLives = int.Parse(parts[1]);\n    save.hardcoreModeAvailableBros.Clear();\n    foreach (var n in parts[2].Split(',')) if (n.Length > 0) save.hardcoreModeAvailableBros.Add((HeroType)System.Enum.Parse(typeof(HeroType), n));\n    log += \"ironbro-restored \";\n  }\n} catch (System.Exception ex) { log += \"ironbro restore failed: \" + ex.Message + \" \"; }\nvar lk = d.GetData(\"uimtest.lock\") as string;\nd.SetData(\"uimtest.lock\", null);\ntry {\n  if (lk != null) {\n    var fl = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;\n    var t = System.Type.GetType(\"BroMakerLib.Unlocks.BroUnlockManager, BroMakerLib\");\n    var pd = t.GetField(\"progressData\", fl).GetValue(null);\n    var states = pd.GetType().GetProperty(\"BroStates\").GetValue(pd, null) as System.Collections.IDictionary;\n    var st = states[lk];\n    st.GetType().GetProperty(\"IsUnlocked\").SetValue(st, true, null);\n    st.GetType().GetProperty(\"UnlockedDate\").SetValue(st, d.GetData(\"uimtest.lock.date\"), null);\n    var names = t.GetProperty(\"UnlockedBroNames\", fl).GetValue(null, null) as System.Collections.Generic.List<string>;\n    var bros = t.GetProperty(\"UnlockedBros\", fl).GetValue(null, null) as System.Collections.IList;\n    int ni = (int)d.GetData(\"uimtest.lock.ni\"); if (ni < 0 || ni > names.Count) ni = names.Count;\n    if (!names.Contains(lk)) names.Insert(ni, lk);\n    var hero = d.GetData(\"uimtest.lock.hero\");\n    int hi = (int)d.GetData(\"uimtest.lock.hi\"); if (hi < 0 || hi > bros.Count) hi = bros.Count;\n    if (hero != null && !bros.Contains(hero)) bros.Insert(hi, hero);\n    typeof(BroMakerLib.Storages.BroSpawnManager).GetMethod(\"BroStatusChanged\", fl).Invoke(null, null);\n    log += \"unlocked \" + lk + \" \";\n  }\n} catch (System.Exception ex) { log += \"unlock failed: \" + ex.Message + \" \"; }\nvar umr = d.GetData(\"uimtest.gs.umenabled\") as string;\nd.SetData(\"uimtest.gs.umenabled\", null);\ntry {\n  if (umr != null) {\n    System.Type umt = null;\n    foreach (var a in System.AppDomain.CurrentDomain.GetAssemblies()) if (a.GetName().Name == \"Utility Mod\") umt = a.GetType(\"Utility_Mod.Main\");\n    umt.GetField(\"enabled\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).SetValue(null, umr == \"True\");\n    log += \"utility-mod-enabled-restored \";\n  }\n} catch (System.Exception ex) { log += \"utility mod enabled restore failed: \" + ex.Message + \" \"; }\nvar sw = d.GetData(\"uimtest.swap\") as string;\nd.SetData(\"uimtest.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); set.selGridInt[i] = ix < 0 ? 0 : ix; }\n    log += \"swap-settings-restored \";\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\nreturn log.Length == 0 ? \"nothing to restore\" : log;"
       },
       "expect": {
         "success": true,
@@ -1211,15 +1218,30 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = (d.GetData(\"uimtest.level\") as string) ?? \"0|1\";\nd.SetData(\"uimtest.level\", null);\nvar p = rec.Split('|');\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);"
+        "code": "var d = System.AppDomain.CurrentDomain;\nd.SetData(\"uimtest.mapid\", Map.Instance == null ? 0 : Map.Instance.GetInstanceID());\nvar rec = (d.GetData(\"uimtest.level\") as string) ?? \"0|1\";\nd.SetData(\"uimtest.level\", null);\nvar p = rec.Split('|');\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);"
       },
       "expect": {
         "success": true,
         "contains": [
           "success=True"
         ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar was = d.GetData(\"uimtest.mapid\");\nif (Map.Instance == null || (was != null && Map.Instance.GetInstanceID() == (int)was)) return \"waiting: the level before the load is still up\";\nvar why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting: \" + why;\nd.SetData(\"uimtest.mapid\", null);\nreturn \"new level in play\";"
       },
-      "wait": 6000
+      "until": {
+        "timeout": 60,
+        "interval": 0.5
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "new level in play"
+        ]
+      }
     },
     {
       "command": "game_state",
@@ -1257,7 +1279,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nd.SetData(\"uimtest.found\", null);\nd.SetData(\"uimtest.startlevel\", null);\nstring log = \"\";\ntry { if (PauseController.pauseStatus != PauseStatus.UnPaused) { PauseController.SetPause(PauseStatus.UnPaused); log += \"unpaused \"; } } catch (System.Exception ex) { log += \"unpause failed: \" + ex.Message + \" \"; }\nif (UnityEngine.Time.timeScale != 1f) { UnityEngine.Time.timeScale = 1f; log += \"speed1 \"; }\ntry { if (d.GetData(\"uimtest.joined\") != null && HeroController.IsPlaying(1)) { HeroController.Dropout(1, false); log += \"dropped1 \"; } } catch (System.Exception ex) { log += \"dropout failed: \" + ex.Message + \" \"; }\nd.SetData(\"uimtest.joined\", null);\nvar hc = d.GetData(\"uimtest.ironbro\") as string;\nd.SetData(\"uimtest.ironbro\", null);\ntry {\n  var save = GameState.Instance.currentWorldmapSave;\n  if (hc != null && save != null) {\n    var parts = hc.Split(':');\n    save.worldMapIsHardcoreCampaign = parts[0] == \"1\";\n    save.hardcoreLives = int.Parse(parts[1]);\n    save.hardcoreModeAvailableBros.Clear();\n    foreach (var n in parts[2].Split(',')) if (n.Length > 0) save.hardcoreModeAvailableBros.Add((HeroType)System.Enum.Parse(typeof(HeroType), n));\n    log += \"ironbro-restored \";\n  }\n} catch (System.Exception ex) { log += \"ironbro restore failed: \" + ex.Message + \" \"; }\nvar lk = d.GetData(\"uimtest.lock\") as string;\nd.SetData(\"uimtest.lock\", null);\ntry {\n  if (lk != null) {\n    var fl = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;\n    var t = System.Type.GetType(\"BroMakerLib.Unlocks.BroUnlockManager, BroMakerLib\");\n    var pd = t.GetField(\"progressData\", fl).GetValue(null);\n    var states = pd.GetType().GetProperty(\"BroStates\").GetValue(pd, null) as System.Collections.IDictionary;\n    var st = states[lk];\n    st.GetType().GetProperty(\"IsUnlocked\").SetValue(st, true, null);\n    st.GetType().GetProperty(\"UnlockedDate\").SetValue(st, d.GetData(\"uimtest.lock.date\"), null);\n    var names = t.GetProperty(\"UnlockedBroNames\", fl).GetValue(null, null) as System.Collections.Generic.List<string>;\n    var bros = t.GetProperty(\"UnlockedBros\", fl).GetValue(null, null) as System.Collections.IList;\n    int ni = (int)d.GetData(\"uimtest.lock.ni\"); if (ni < 0 || ni > names.Count) ni = names.Count;\n    if (!names.Contains(lk)) names.Insert(ni, lk);\n    var hero = d.GetData(\"uimtest.lock.hero\");\n    int hi = (int)d.GetData(\"uimtest.lock.hi\"); if (hi < 0 || hi > bros.Count) hi = bros.Count;\n    if (hero != null && !bros.Contains(hero)) bros.Insert(hi, hero);\n    typeof(BroMakerLib.Storages.BroSpawnManager).GetMethod(\"BroStatusChanged\", fl).Invoke(null, null);\n    log += \"unlocked \" + lk + \" \";\n  }\n} catch (System.Exception ex) { log += \"unlock failed: \" + ex.Message + \" \"; }\nvar sw = d.GetData(\"uimtest.swap\") as string;\nd.SetData(\"uimtest.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); set.selGridInt[i] = ix < 0 ? 0 : ix; }\n    log += \"swap-settings-restored \";\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\nreturn log.Length == 0 ? \"nothing to restore\" : log;"
+        "code": "var d = System.AppDomain.CurrentDomain;\nd.SetData(\"uimtest.found\", null);\nd.SetData(\"uimtest.menu\", null);\nd.SetData(\"uimtest.mapid\", null);\nd.SetData(\"uimtest.startlevel\", null);\nstring log = \"\";\ntry { if (PauseController.pauseStatus != PauseStatus.UnPaused) { PauseController.SetPause(PauseStatus.UnPaused); log += \"unpaused \"; } } catch (System.Exception ex) { log += \"unpause failed: \" + ex.Message + \" \"; }\nif (UnityEngine.Time.timeScale != 1f) { UnityEngine.Time.timeScale = 1f; log += \"speed1 \"; }\ntry { if (d.GetData(\"uimtest.joined\") != null && HeroController.IsPlaying(1)) { HeroController.Dropout(1, false); log += \"dropped1 \"; } } catch (System.Exception ex) { log += \"dropout failed: \" + ex.Message + \" \"; }\nd.SetData(\"uimtest.joined\", null);\nvar hc = d.GetData(\"uimtest.ironbro\") as string;\nd.SetData(\"uimtest.ironbro\", null);\ntry {\n  var save = GameState.Instance.currentWorldmapSave;\n  if (hc != null && save != null) {\n    var parts = hc.Split(':');\n    save.worldMapIsHardcoreCampaign = parts[0] == \"1\";\n    save.hardcoreLives = int.Parse(parts[1]);\n    save.hardcoreModeAvailableBros.Clear();\n    foreach (var n in parts[2].Split(',')) if (n.Length > 0) save.hardcoreModeAvailableBros.Add((HeroType)System.Enum.Parse(typeof(HeroType), n));\n    log += \"ironbro-restored \";\n  }\n} catch (System.Exception ex) { log += \"ironbro restore failed: \" + ex.Message + \" \"; }\nvar lk = d.GetData(\"uimtest.lock\") as string;\nd.SetData(\"uimtest.lock\", null);\ntry {\n  if (lk != null) {\n    var fl = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;\n    var t = System.Type.GetType(\"BroMakerLib.Unlocks.BroUnlockManager, BroMakerLib\");\n    var pd = t.GetField(\"progressData\", fl).GetValue(null);\n    var states = pd.GetType().GetProperty(\"BroStates\").GetValue(pd, null) as System.Collections.IDictionary;\n    var st = states[lk];\n    st.GetType().GetProperty(\"IsUnlocked\").SetValue(st, true, null);\n    st.GetType().GetProperty(\"UnlockedDate\").SetValue(st, d.GetData(\"uimtest.lock.date\"), null);\n    var names = t.GetProperty(\"UnlockedBroNames\", fl).GetValue(null, null) as System.Collections.Generic.List<string>;\n    var bros = t.GetProperty(\"UnlockedBros\", fl).GetValue(null, null) as System.Collections.IList;\n    int ni = (int)d.GetData(\"uimtest.lock.ni\"); if (ni < 0 || ni > names.Count) ni = names.Count;\n    if (!names.Contains(lk)) names.Insert(ni, lk);\n    var hero = d.GetData(\"uimtest.lock.hero\");\n    int hi = (int)d.GetData(\"uimtest.lock.hi\"); if (hi < 0 || hi > bros.Count) hi = bros.Count;\n    if (hero != null && !bros.Contains(hero)) bros.Insert(hi, hero);\n    typeof(BroMakerLib.Storages.BroSpawnManager).GetMethod(\"BroStatusChanged\", fl).Invoke(null, null);\n    log += \"unlocked \" + lk + \" \";\n  }\n} catch (System.Exception ex) { log += \"unlock failed: \" + ex.Message + \" \"; }\nvar umr = d.GetData(\"uimtest.gs.umenabled\") as string;\nd.SetData(\"uimtest.gs.umenabled\", null);\ntry {\n  if (umr != null) {\n    System.Type umt = null;\n    foreach (var a in System.AppDomain.CurrentDomain.GetAssemblies()) if (a.GetName().Name == \"Utility Mod\") umt = a.GetType(\"Utility_Mod.Main\");\n    umt.GetField(\"enabled\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).SetValue(null, umr == \"True\");\n    log += \"utility-mod-enabled-restored \";\n  }\n} catch (System.Exception ex) { log += \"utility mod enabled restore failed: \" + ex.Message + \" \"; }\nvar sw = d.GetData(\"uimtest.swap\") as string;\nd.SetData(\"uimtest.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); set.selGridInt[i] = ix < 0 ? 0 : ix; }\n    log += \"swap-settings-restored \";\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\nreturn log.Length == 0 ? \"nothing to restore\" : log;"
       },
       "expect": {
         "success": true,
@@ -1269,13 +1291,29 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = d.GetData(\"uimtest.level\") as string;\nd.SetData(\"uimtest.level\", null);\nif (rec == null) return \"no level recorded\";\nvar p = rec.Split('|');\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);"
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = d.GetData(\"uimtest.level\") as string;\nd.SetData(\"uimtest.level\", null);\nif (rec == null) return \"no level recorded\";\nd.SetData(\"uimtest.mapid\", Map.Instance == null ? 0 : Map.Instance.GetInstanceID());\nvar p = rec.Split('|');\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);"
       },
       "expect": {
         "success": true,
         "notContains": [
           "failed",
           "success=False"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar was = d.GetData(\"uimtest.mapid\");\nif (was == null) return \"level in play: no load requested\";\nif (Map.Instance == null || Map.Instance.GetInstanceID() == (int)was) return \"waiting: the level before the load is still up\";\nvar why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting: \" + why;\nd.SetData(\"uimtest.mapid\", null);\nreturn \"level in play: a new map\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 0.5
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "level in play"
         ]
       }
     },

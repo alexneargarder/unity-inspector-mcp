@@ -44,8 +44,7 @@
       "command": "simulate_input",
       "params": {
         "action": "cancel"
-      },
-      "wait": 2000
+      }
     },
     {
       "command": "go_to_level",

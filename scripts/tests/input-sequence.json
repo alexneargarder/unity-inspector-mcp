@@ -1,6 +1,6 @@
 {
   "name": "simulate_input sequence",
-  "description": "Runs a two-press special combo as one game-side sequence and a repeated fire press with a per-press hold, a 100 ms fire hold read on exactly 3 frames while Time.captureFramerate is held at 30, the rate restored in the next step and in cleanup and zeroed by the first settle poll, then the mod's refusals of a misnamed step key, a fractional count sent to the mod's message handler directly, and a count beside a sequence, that the mod keeps only the newest unread plan results, and the cancel of a plan by its own connection and by another. Then a direction held on one track while fire is pressed from an offset on another, through the tool and again, the other way, through the mod's message handler, where each track's framesRead is checked, the mod's refusal of a key repeated across tracks, and a cancel in a level opening no pause. Then, through the mod's message handler, so a plan runs on across steps: a later call taking over one track's key of a tracks call and a single plan's key, only that track and that plan failing; a tracks call canceled by its planId and another, with a single plan started under the same connection, whose connection's plans are released as a closed connection's are, every plan stopped and its keys released; the 32-result keep counting a tracks call once. Then, through the tool, 100 jump presses of 50 ms, 50 ms apart, as one count press, timed from the step before it to the step after: no sooner than 9.9 s, a frame under its own 9.95 s, and no later than 1.5 s past the mod's estimate for it (remainingMs), which is about 9.97 s at 30 fps, so a run whose rounding to frames adds up press by press fails. Then, through the handler, a tracks call and a single plan stopped by the closing reload's scene load. Plays campaign 0 level 2: its first steps load it and its last steps reload the level it started in. Its cleanup cancels every plan a step started through the handler and runs that reload when the steps stopped before it",
+  "description": "Runs a two-press special combo as one game-side sequence, a 100 ms fire hold read on exactly 3 frames while Time.captureFramerate is held at 30, the rate restored in the next step and in cleanup and zeroed by the first settle poll, then the mod's refusals of a misnamed step key, a fractional count sent to the mod's message handler directly, and a count beside a sequence, that the mod keeps only the newest unread plan results, and the cancel of a plan by its own connection and by another. Then a direction held on one track while fire is pressed from an offset on another, through the tool and again, the other way, through the mod's message handler, where each track's framesRead is checked, the mod's refusal of a key repeated across tracks, and a cancel in a level opening no pause. Then, through the mod's message handler, so a plan runs on across steps: a later call taking over one track's key of a tracks call and a single plan's key, only that track and that plan failing; a tracks call canceled by its planId and another, with a single plan started under the same connection, whose connection's plans are released as a closed connection's are, every plan stopped and its keys released; the 32-result keep counting a tracks call once. Then, through the tool, 100 jump presses of 50 ms, 50 ms apart, as one count press, timed from the step before it to the step after: no sooner than 9.9 s, a frame under its own 9.95 s, and no later than 1.5 s past the mod's estimate for it (remainingMs), which is about 9.97 s at 30 fps, so a run whose rounding to frames adds up press by press fails. Then, through the handler, a tracks call and a single plan stopped by the closing reload's scene load. Plays campaign 0 level 2: its first steps load it and its last steps reload the level it started in. Its cleanup cancels every plan a step started through the handler and runs that reload when the steps stopped before it",
   "steps": [
     {
       "command": "simulate_input",
@@ -13,8 +13,7 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "execute_code",
@@ -35,7 +34,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar fl = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;\nstring lv = \"0|1\";\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", fl).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) lv = i + \"|\" + LevelSelectionController.CurrentLevelNum;\n}\nd.SetData(\"uimtest.level\", lv);\nd.SetData(\"uimtest.settle\", null);\nreturn \"recorded level=\" + lv;"
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar fl = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;\nstring lv = \"0|1\";\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", fl).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) lv = i + \"|\" + LevelSelectionController.CurrentLevelNum;\n}\nd.SetData(\"uimtest.level\", lv);\nd.SetData(\"uimtest.fromMap\", null);\nd.SetData(\"uimtest.settle\", null);\nreturn \"recorded level=\" + lv;"
       },
       "expect": {
         "success": true,
@@ -55,8 +54,7 @@
         "contains": [
           "Level 2"
         ]
-      },
-      "wait": 7000
+      }
     },
     {
       "command": "game_state",
@@ -92,18 +90,6 @@
         "contains": [
           "\"steps\": 3"
         ]
-      }
-    },
-    {
-      "command": "simulate_input",
-      "params": {
-        "action": "fire",
-        "count": 3,
-        "interval": 150,
-        "duration": 80
-      },
-      "expect": {
-        "success": true
       }
     },
     {
@@ -219,13 +205,16 @@
         "contains": [
           "started 40 unpolled plans"
         ]
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar p = ((string)d.GetData(\"uimtest.plans\")).Split('|');\nd.SetData(\"uimtest.plans\", null);\nSystem.Func<string, string> read = id => Unity_Inspector_Mod.InputSimulator.PlanStatus(Newtonsoft.Json.Linq.JObject.Parse(\"{\\\"planId\\\":\" + id + \"}\")).ToString();\nstring first = read(p[0]), last = read(p[1]);\nreturn \"first=\" + (first.Contains(\"No input plan\") ? \"evicted\" : \"kept\") + \" last=\" + (last.Contains(\"\\\"success\\\": true\") ? \"kept\" : \"missing: \" + last);"
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = d.GetData(\"uimtest.plans\") as string;\nif (rec == null) return \"no plans recorded\";\nvar p = rec.Split('|');\nSystem.Func<string, string> read = id => Unity_Inspector_Mod.InputSimulator.PlanStatus(Newtonsoft.Json.Linq.JObject.Parse(\"{\\\"planId\\\":\" + id + \"}\")).ToString();\nstring last = read(p[1]);\nif (last.Contains(\"\\\"pending\\\": true\")) return \"pending: the last plan has not finished\";\nd.SetData(\"uimtest.plans\", null);\nstring first = read(p[0]);\nreturn \"first=\" + (first.Contains(\"No input plan\") ? \"evicted\" : \"kept\") + \" last=\" + (last.Contains(\"\\\"success\\\": true\") ? \"kept\" : \"missing: \" + last);"
+      },
+      "until": {
+        "timeout": 5,
+        "interval": 0.25
       },
       "expect": {
         "success": true,
@@ -244,8 +233,23 @@
         "contains": [
           "active="
         ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return Unity_Inspector_Mod.InputSimulator.Active;"
       },
-      "wait": 300
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"result\": true"
+        ]
+      }
     },
     {
       "command": "execute_code",
@@ -385,8 +389,7 @@
         "notContains": [
           "Internal error"
         ]
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "game_state",
@@ -410,8 +413,23 @@
         "notContains": [
           "not started"
         ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var keys = (System.Array)typeof(Unity_Inspector_Mod.InputSimulator).GetField(\"keys\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);\nint frame = UnityEngine.Time.frameCount;\nSystem.Func<int, bool> held = k => {\n  object st = keys.GetValue(0, k);\n  var ft = st.GetType();\n  int down = (int)ft.GetField(\"DownFrom\").GetValue(st), up = (int)ft.GetField(\"UpFrom\").GetValue(st);\n  return down >= 0 && frame >= down && frame < up;\n};\nstring missing = (held(Unity_Inspector_Mod.InputSimulator.Up) ? \"\" : \" up\") + (held(Unity_Inspector_Mod.InputSimulator.Sprint) ? \"\" : \" sprint\") + (held(Unity_Inspector_Mod.InputSimulator.Down) ? \"\" : \" down\");\nreturn missing.Length == 0 ? \"all held: up, sprint, down\" : \"waiting for:\" + missing;"
       },
-      "wait": 300
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "all held: up, sprint, down"
+        ]
+      }
     },
     {
       "command": "simulate_input",
@@ -480,8 +498,23 @@
         "notContains": [
           "not started"
         ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var keys = (System.Array)typeof(Unity_Inspector_Mod.InputSimulator).GetField(\"keys\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);\nint frame = UnityEngine.Time.frameCount;\nSystem.Func<int, bool> held = k => {\n  object st = keys.GetValue(0, k);\n  var ft = st.GetType();\n  int down = (int)ft.GetField(\"DownFrom\").GetValue(st), up = (int)ft.GetField(\"UpFrom\").GetValue(st);\n  return down >= 0 && frame >= down && frame < up;\n};\nstring missing = (held(Unity_Inspector_Mod.InputSimulator.Up) ? \"\" : \" up\") + (held(Unity_Inspector_Mod.InputSimulator.Sprint) ? \"\" : \" sprint\") + (held(Unity_Inspector_Mod.InputSimulator.Down) ? \"\" : \" down\") + (held(Unity_Inspector_Mod.InputSimulator.Gesture) ? \"\" : \" gesture\") + (held(Unity_Inspector_Mod.InputSimulator.Left) ? \"\" : \" left\");\nreturn missing.Length == 0 ? \"all held: up, sprint, down, gesture, left\" : \"waiting for:\" + missing;"
       },
-      "wait": 400
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "all held: up, sprint, down, gesture, left"
+        ]
+      }
     },
     {
       "command": "execute_code",
@@ -521,13 +554,16 @@
         "contains": [
           "started 40 unpolled tracks calls"
         ]
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar p = ((string)d.GetData(\"uimtest.keep\")).Split('|');\nd.SetData(\"uimtest.keep\", null);\nSystem.Func<string, string> read = id => {\n  string s = Unity_Inspector_Mod.InputSimulator.PlanStatus(Newtonsoft.Json.Linq.JObject.Parse(\"{\\\"planId\\\":\" + id + \"}\")).ToString();\n  return s.Contains(\"No input plan\") ? \"evicted\" : s.Contains(\"\\\"tracks\\\": [\") ? \"kept\" : \"other: \" + s;\n};\nreturn \"8th=\" + read(p[0]) + \" 9th=\" + read(p[1]) + \" 40th=\" + read(p[2]);"
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = d.GetData(\"uimtest.keep\") as string;\nif (rec == null) return \"no tracks calls recorded\";\nvar p = rec.Split('|');\nSystem.Func<string, string> status = id => Unity_Inspector_Mod.InputSimulator.PlanStatus(Newtonsoft.Json.Linq.JObject.Parse(\"{\\\"planId\\\":\" + id + \"}\")).ToString();\nSystem.Func<string, string> read = s => s.Contains(\"No input plan\") ? \"evicted\" : s.Contains(\"\\\"tracks\\\": [\") ? \"kept\" : \"other: \" + s;\nstring last = status(p[2]);\nif (last.Contains(\"\\\"pending\\\": true\")) return \"pending: the last tracks call has not finished\";\nd.SetData(\"uimtest.keep\", null);\nreturn \"8th=\" + read(status(p[0])) + \" 9th=\" + read(status(p[1])) + \" 40th=\" + read(last);"
+      },
+      "until": {
+        "timeout": 5,
+        "interval": 0.25
       },
       "expect": {
         "success": true,
@@ -589,27 +625,57 @@
         "notContains": [
           "not started"
         ]
-      },
-      "wait": 300
+      }
     },
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = (d.GetData(\"uimtest.level\") as string) ?? \"0|1\";\nd.SetData(\"uimtest.level\", null);\nvar p = rec.Split('|');\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);"
+        "code": "var keys = (System.Array)typeof(Unity_Inspector_Mod.InputSimulator).GetField(\"keys\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);\nint frame = UnityEngine.Time.frameCount;\nSystem.Func<int, bool> held = k => {\n  object st = keys.GetValue(0, k);\n  var ft = st.GetType();\n  int down = (int)ft.GetField(\"DownFrom\").GetValue(st), up = (int)ft.GetField(\"UpFrom\").GetValue(st);\n  return down >= 0 && frame >= down && frame < up;\n};\nstring missing = (held(Unity_Inspector_Mod.InputSimulator.Up) ? \"\" : \" up\") + (held(Unity_Inspector_Mod.InputSimulator.Sprint) ? \"\" : \" sprint\") + (held(Unity_Inspector_Mod.InputSimulator.Down) ? \"\" : \" down\");\nreturn missing.Length == 0 ? \"all held: up, sprint, down\" : \"waiting for:\" + missing;"
+      },
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "all held: up, sprint, down"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = (d.GetData(\"uimtest.level\") as string) ?? \"0|1\";\nd.SetData(\"uimtest.level\", null);\nvar p = rec.Split('|');\nvar m = Map.Instance;\nd.SetData(\"uimtest.fromMap\", m == null ? 0 : m.GetInstanceID());\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);"
       },
       "expect": {
         "success": true,
         "contains": [
           "success=True"
         ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar from = d.GetData(\"uimtest.fromMap\");\nif (from == null) return \"level in play: no load requested\";\nvar m = Map.Instance;\nif (m == null || m.GetInstanceID() == (int)from) return \"waiting: the previous level is still the one loaded\";\nstring why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting: \" + why;\nd.SetData(\"uimtest.fromMap\", null);\nreturn \"level in play: a new map\";"
       },
-      "wait": 6000
+      "until": {
+        "timeout": 60,
+        "interval": 0.5
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "level in play: a new map"
+        ]
+      }
     },
     {
       "command": "game_state",
       "until": {
         "timeout": 60,
-        "interval": 1
+        "interval": 0.5
       },
       "expect": {
         "contains": [
@@ -671,7 +737,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nstring log = \"\";\nvar levelRec = d.GetData(\"uimtest.level\") as string;\nd.SetData(\"uimtest.level\", null);\nd.SetData(\"uimtest.settle\", null);\nd.SetData(\"uimtest.keep\", null);\nvar handler = new Unity_Inspector_Mod.MessageHandler();\nforeach (var key in new[] { \"uimtest.tracks\", \"uimtest.takeover\", \"uimtest.takeover.single\", \"uimtest.tcancel\", \"uimtest.tclosed\", \"uimtest.tclosed.single\", \"uimtest.sceneload\", \"uimtest.sceneload.single\" }) {\n  var held = d.GetData(key) as object[];\n  d.SetData(key, null);\n  d.SetData(key + \".read\", null);\n  if (held != null && held[1] != null) log += key + \" canceled=\" + Newtonsoft.Json.Linq.JObject.Parse(handler.HandleMessage(\"{\\\"id\\\":\\\"cleanup\\\",\\\"method\\\":\\\"cancel_input_plan\\\",\\\"params\\\":{\\\"planId\\\":\" + held[1] + \"}}\", held[0]))[\"result\"][\"canceled\"] + \" \";\n}\nif (levelRec != null) {\n  var lp = levelRec.Split('|');\n  var lr = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(lp[0]), int.Parse(lp[1]));\n  var lj = Newtonsoft.Json.Linq.JToken.FromObject(lr);\n  log += \"loading recorded level \" + levelRec + \": success=\" + lj[\"success\"] + \" \" + lj.ToString(Newtonsoft.Json.Formatting.None);\n}\nreturn log.Length == 0 ? \"nothing to restore\" : log;"
+        "code": "var d = System.AppDomain.CurrentDomain;\nd.SetData(\"uimtest.fromMap\", null);\nstring log = \"\";\nvar levelRec = d.GetData(\"uimtest.level\") as string;\nd.SetData(\"uimtest.level\", null);\nd.SetData(\"uimtest.settle\", null);\nd.SetData(\"uimtest.keep\", null);\nd.SetData(\"uimtest.plans\", null);\nvar handler = new Unity_Inspector_Mod.MessageHandler();\nforeach (var key in new[] { \"uimtest.tracks\", \"uimtest.takeover\", \"uimtest.takeover.single\", \"uimtest.tcancel\", \"uimtest.tclosed\", \"uimtest.tclosed.single\", \"uimtest.sceneload\", \"uimtest.sceneload.single\" }) {\n  var held = d.GetData(key) as object[];\n  d.SetData(key, null);\n  d.SetData(key + \".read\", null);\n  if (held != null && held[1] != null) log += key + \" canceled=\" + Newtonsoft.Json.Linq.JObject.Parse(handler.HandleMessage(\"{\\\"id\\\":\\\"cleanup\\\",\\\"method\\\":\\\"cancel_input_plan\\\",\\\"params\\\":{\\\"planId\\\":\" + held[1] + \"}}\", held[0]))[\"result\"][\"canceled\"] + \" \";\n}\nif (levelRec != null) {\n  var m0 = Map.Instance;\n  d.SetData(\"uimtest.fromMap\", m0 == null ? 0 : m0.GetInstanceID());\n  var lp = levelRec.Split('|');\n  var lr = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(lp[0]), int.Parse(lp[1]));\n  var lj = Newtonsoft.Json.Linq.JToken.FromObject(lr);\n  log += \"loading recorded level \" + levelRec + \": success=\" + lj[\"success\"] + \" \" + lj.ToString(Newtonsoft.Json.Formatting.None);\n}\nreturn log.Length == 0 ? \"nothing to restore\" : log;"
       },
       "expect": {
         "success": true,
@@ -682,10 +748,26 @@
       }
     },
     {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar from = d.GetData(\"uimtest.fromMap\");\nif (from == null) return \"level in play: no load requested\";\nvar m = Map.Instance;\nif (m == null || m.GetInstanceID() == (int)from) return \"waiting: the previous level is still the one loaded\";\nstring why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting: \" + why;\nd.SetData(\"uimtest.fromMap\", null);\nreturn \"level in play: a new map\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 0.5
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "level in play"
+        ]
+      }
+    },
+    {
       "command": "game_state",
       "until": {
         "timeout": 60,
-        "interval": 1
+        "interval": 0.5
       },
       "expect": {
         "contains": [

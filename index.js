@@ -15,7 +15,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 import { COMMAND_CANCELED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, canceledError, defaultPort, digestToken, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, readTokenFile, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
-import { captureCommandHelp, configuredGameHost, isLoopbackHost, parseStatStartTicks, remoteEndpoint, activeUmmLog, composeExtraLaunchArgs, forgetCommandHelp, gameBuild, gameDataLocations, setUnplaceableInstancesCheck, gameStartTime, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, isGameRunning, isWsl, killGame, listInstances, ownedGameProcesses, parseRemoteAddress, probeInstanceMode, readEndpointRecord, readValidatedPidfile, removeInstance, resolveLaunchCommand, runCommandCapture, spawnDetached, userGameOutOfReach } from './lib/game-process.js';
+import { captureCommandHelp, configuredGameHost, defaultProcReader, isLoopbackHost, parseStatStartTicks, remoteEndpoint, activeUmmLog, composeExtraLaunchArgs, forgetCommandHelp, gameBuild, gameDataLocations, setUnplaceableInstancesCheck, gameStartTime, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, isGameRunning, isWsl, killGame, listInstances, ownedGameProcesses, parseRemoteAddress, probeInstanceMode, processIdentityLive, readEndpointRecord, readValidatedPidfile, removeInstance, resolveLaunchCommand, runCommandCapture, spawnDetached, userGameOutOfReach } from './lib/game-process.js';
 import { INSTANCE_ID_ENV, NO_INSTANCE_REASONS, instanceConfig, launcherConfig, ownInstanceMode, steamConfig, withRoot } from './lib/instance.js';
 import { LAUNCH_REFUSED, PROFILE_ENV, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, withdrawWrapperArgs } from './lib/steam-launch.js';
 import { tokenizeCommand } from './lib/command-line.js';
@@ -38,7 +38,7 @@ import { START_TIME_TOLERANCE_MS, fileIdOf, isPlayerLogName, linesBackward, mark
 import { changedSince, serverCodeFiles } from './lib/stale-code.js';
 import { checkedLogMirrorPaths, logMirrorPaths, mirroredGame, removeLogMirror, withLogMirrors } from './lib/remote-files.js';
 import { forgetLaunchRecords, lastLaunch, launchRecordsWritten, recordLaunch } from './lib/launch-record.js';
-import { launchOutputFile } from './lib/session-stores.js';
+import { goneInstanceMarker, launchOutputFile } from './lib/session-stores.js';
 import { isMainModule } from './lib/main-module.js';
 import { LEVEL_SEED_UNHOOK_CODE } from './lib/script-include.js';
 
@@ -206,6 +206,7 @@ let instanceOpTail = Promise.resolve();
 const instanceLaunchStops = new Map();
 let lastInstanceStopOrder = 0;
 let callsStarted = 0;
+let runningInstanceLaunches = 0;
 
 function instanceLaunchStopper(order) {
   const stopper = new AbortController();
@@ -3169,15 +3170,27 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
   let spawnedAt = null;
   let launchLogMark = null;
   let spawned = 0;
+  const carried = carriedByLaunch(launch, requested, args.launchArgs);
   const spawnLauncher = async () => {
     try {
       const outputFile = launch.waitsOnExit ? launchOutputFile(config.isAgentInstance ? 'instance' : 'steam') : null;
       launchLogMark = config.isAgentInstance ? await markLogEnd(config.launchLog).catch(() => null) : null;
       spawnedAt = Date.now();
+      if (config.isAgentInstance) await fs.rm(goneInstanceMarker(), { force: true });
       const child = await spawnDetached(launch.command, launch.args, {
         stderrTo: outputFile ? { file: outputFile, limitBytes: LAUNCH_OUTPUT_LIMIT_BYTES } : null,
       });
+      if (config.isAgentInstance) {
+        runningInstanceLaunches++;
+        child.once('exit', () => { runningInstanceLaunches--; });
+      }
       if (outputFile) launcherStderr = collectLaunchOutput(child, outputFile, signal);
+      recordLaunch(nextTarget, carried, config.isAgentInstance
+        ? (async () => {
+          const ticks = parseStatStartTicks(await defaultProcReader().stat(child.pid));
+          return ticks === null ? null : `${child.pid} ${ticks}`;
+        })().catch(() => null)
+        : null);
       spawned++;
       return child;
     } catch (err) {
@@ -3219,8 +3232,6 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
 
   let watcher = launcherExitWatcher(await spawnLauncher());
   const spawnedFirst = spawnedAt;
-  const carried = carriedByLaunch(launch, requested, args.launchArgs);
-  recordLaunch(nextTarget, carried);
   // The port this launch's launcher allocated, which the wait may use before its game is up
   let launchedPort = null;
   let launchedPortUntil = -Infinity;
@@ -3522,6 +3533,17 @@ async function vanillaOutcome({ signal, config, nextTarget, launch, carried, ste
   });
 }
 
+async function markInstanceGone(config) {
+  if (!ownInstanceMode()) return;
+  const marker = goneInstanceMarker();
+  try {
+    await fs.mkdir(path.dirname(marker), { recursive: true });
+    await writeFileAtomic(marker, `${config.root}\n`);
+  } catch (err) {
+    console.error(`Could not record instance ${config.id} as gone in ${marker}: ${err.message}`);
+  }
+}
+
 async function stopGame(args, order) {
   const pointed = activeConfig();
   if (pointed.remote) {
@@ -3549,6 +3571,26 @@ async function stopGame(args, order) {
   if (config.isAgentInstance) stopInstanceLaunches(order);
   const releaseInstance = config.isAgentInstance ? await acquireInstanceOp() : () => {};
   try {
+    let gone = false;
+    if (config.isAgentInstance && config.root && runningInstanceLaunches === 0 && !(await instanceDirExists(config))) {
+      invalidateGameProcessScan();
+      if ((await readEndpointRecord(config)) === null && (await processIdentityLive((await lastLaunch('instance'))?.launcher)) === false) {
+        gone = (await ownedGameProcesses(config).catch(() => null))?.length === 0;
+      }
+    }
+    if (gone) {
+      unityClient.disconnect('stop_game stopped the game before this command was answered');
+      vanillaGames.delete(targetOf(config));
+      await removeOwnerFile(config);
+      await markInstanceGone(config);
+      return {
+        success: true,
+        message: `Instance ${config.id} is already gone: ${config.root} does not exist and no game or launch of it is running, ` +
+          `so the configured launcher was not asked to stop${wantsRemove ? ' or remove' : ''} it.`,
+        target: activeTarget(),
+        ...(wantsRemove ? { removed: true } : {}),
+      };
+    }
     let killResult;
     // The launcher's stop clears the instance's pidfile, which is worth doing even with no game
     // left; the user's game has nothing to tidy
@@ -3579,6 +3621,7 @@ async function stopGame(args, order) {
               (survivors.length > 0 ? ` (pid ${survivors.join(', ')} is still running).` : '.'),
           }
         : await removeInstance(config);
+      if (removal.removed) await markInstanceGone(config);
     }
 
     return {

@@ -469,3 +469,33 @@ for (const [label, setUp, calls, why] of [
     assert.doesNotMatch(w.readLog(), /Removed the server files/);
   });
 }
+
+for (const [label, recreated, calls] of [
+  ['asks the launcher nothing for an instance its server saw gone', false, () => []],
+  ['still stops and removes an instance its server saw gone once its directory is back', true, stopAndRemove],
+]) {
+  test(`the reaper ${label}, and removes the record with the server files`, { timeout: 60000, skip: !isLinux }, async (t) => {
+    const stores = await storeFolders(t);
+    const w = startWrapper({ ...ownEnv, ...stores.env }, OWN);
+    t.after(() => w.stop());
+    assert.ok(await w.initialize(0), 'the wrapper did not start');
+    const id = environOf(await serverPid(w)).UNITY_INSPECTOR_INSTANCE_ID;
+    const files = await stores.seed(id);
+    const marker = path.join(stores.env.UNITY_INSPECTOR_LAUNCHES_DIR, `${id}.gone`);
+    await fs.writeFile(marker, `${path.join(root, id)}\n`);
+    if (recreated) await seedInstance(id);
+
+    const done = exited(w);
+    w.proc.kill('SIGTERM');
+    await done;
+    assert.ok(await w.waitForReaper(), 'the reaper never finished');
+
+    assert.deepEqual(await instanceCalls(), calls(id));
+    if (!recreated) assert.deepEqual(await launcherCalls(), [], 'the launcher was asked anything');
+    for (const file of [...files.own, marker]) assert.equal(existsSync(file), false, `${file} was left`);
+    for (const file of files.others) assert.equal(existsSync(file), true, `${file}, another id's, was removed`);
+    const log = w.readLog();
+    assert.equal(new RegExp(`Instance ${id} is already gone: its server saw ${root}/${id} gone and nothing has launched it since, \\d+ms after wrapper ${w.proc.pid} ended`).test(log), !recreated, log);
+    assert.match(log, new RegExp(`Removed the server files of instance ${id}, \\d+ms after wrapper ${w.proc.pid} ended`));
+  });
+}

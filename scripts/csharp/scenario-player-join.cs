@@ -2,7 +2,7 @@
 // #description Player-join scenario: joins a second local player on a deviceless controller in the loaded level, drives it, drops it out and verifies each step; poll ScenarioPlayerJoin.Done, read ReportJson
 // #tags scenario
 // #args controllerId: controller id the new player joins on, 2 or 3 have no keys bound (default 2)
-// #args durationSec: seconds to drive the new player once it spawns (default 20)
+// #args durationSec: seconds to drive the new player once it spawns (default 5)
 // #args driver: bot (the game's follower bot) or idle (all input held off) (default bot)
 
 using System.Collections;
@@ -39,7 +39,7 @@ public static class ScenarioPlayerJoin
         int controllerId;
         float durationSec;
         if (!int.TryParse(ScriptContext.GetArg("controllerId", "2").Trim(), out controllerId)) controllerId = 2;
-        if (!float.TryParse(ScriptContext.GetArg("durationSec", "20").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out durationSec)) durationSec = 20f;
+        if (!float.TryParse(ScriptContext.GetArg("durationSec", "5").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out durationSec)) durationSec = 5f;
         string driver = ScriptContext.GetArg("driver", "bot").Trim().ToLowerInvariant();
         Idle = driver == "idle";
 

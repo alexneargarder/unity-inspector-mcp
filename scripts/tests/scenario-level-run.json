@@ -83,7 +83,7 @@
     {
       "command": "execute_code",
       "params": { "code": "return ScenarioLevelRun.Done;" },
-      "until": { "timeout": 600, "interval": 2 },
+      "until": { "timeout": 600, "interval": 0.5 },
       "expect": { "contains": ["\"result\": true"] },
       "wait": 3000
     },

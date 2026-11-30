@@ -71,7 +71,7 @@
     {
       "command": "execute_code",
       "params": { "code": "return ScenarioLevelRun.Phase;" },
-      "until": { "timeout": 90, "interval": 1 },
+      "until": { "timeout": 90, "interval": 0.25 },
       "expect": { "contains": ["\"result\": \"driving\""] }
     },
     {
@@ -86,7 +86,7 @@
       "params": {
         "code": "var runner = ScenarioLevelRun.Runner;\nif (runner == null) return \"no runner\";\nvar bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;\nvar stuck = (System.Collections.IList)runner.GetType().GetField(\"stuckEvents\", bf).GetValue(runner);\nvar events = (System.Collections.IList)runner.GetType().GetField(\"events\", bf).GetValue(runner);\nint entries = 0;\nobject by = null, repeats = null;\nforeach (Dictionary<string, object> e in stuck)\n{\n    float ex = Convert.ToSingle(e[\"x\"]), ey = Convert.ToSingle(e[\"y\"]);\n    if (ex < 408f || ex > 472f || ey > 232f) continue;\n    entries++;\n    by = e[\"recoveredBy\"];\n    repeats = e.ContainsKey(\"repeats\") ? e[\"repeats\"] : null;\n}\nvar teleports = new List<string>();\nforeach (Dictionary<string, object> e in events) if ((string)e[\"type\"] == \"teleport\") teleports.Add(e[\"t\"] + \" s \" + e[\"detail\"]);\nvar b = HeroController.players[0].character;\nbool outside = b != null && (b.X < 408f || b.X > 472f || b.Y > 232f);\nstring how = by as string;\nreturn (outside && (how == \"teleport\" || how == \"dig\") ? \"recovered: \" : \"still wedged: \") + (how ?? \"null\") + \", entries \" + entries + \", repeats \" + repeats + \", bro at \" + (b == null ? \"none\" : Mathf.Round(b.X) + \",\" + Mathf.Round(b.Y)) + \"; teleports: \" + string.Join(\"; \", teleports.ToArray());"
       },
-      "until": { "timeout": 40, "interval": 1 },
+      "until": { "timeout": 40, "interval": 0.5 },
       "expect": { "contains": ["recovered: ", "entries 1,"] }
     },
     {"command": "unload_script", "params": {"path": "{{script}}"}, "expect": {"success": true, "notContains": ["Unload() failed", "Unload() was stopped"]}},

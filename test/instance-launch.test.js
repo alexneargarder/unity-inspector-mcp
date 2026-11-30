@@ -2,7 +2,7 @@ import { LAUNCH_RECORDS_SCRATCH, NOT_WSL, NO_OP_LAUNCH_CMD } from './support/ses
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs/promises';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import { existsSync } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -33,8 +33,9 @@ const {
   unityClient,
   userGame,
 } = await import('../index.js');
-const { LINUX_GAME_COMM, forgetGameDataLocations, gameDataLocations, instanceModeChecked, invalidateGameProcessScan, lastSpawnOptions, resetInstanceModeProbe, setKillSignaler, setProcReader, setStderrDrainProgram } = await import('../lib/game-process.js');
-const { launchOutputFile } = await import('../lib/session-stores.js');
+const { LINUX_GAME_COMM, forgetGameDataLocations, gameDataLocations, instanceModeChecked, invalidateGameProcessScan, lastSpawnOptions, parseStatStartTicks, resetInstanceModeProbe, setCommandSpawner, setKillSignaler, setProcReader, setStderrDrainProgram } = await import('../lib/game-process.js');
+const { launchOutputFile, launchRecordFile } = await import('../lib/session-stores.js');
+const { forgetLaunchRecords, launchRecordsWritten } = await import('../lib/launch-record.js');
 
 const inspector = await fakeInspector();
 test.after(() => inspector.close());
@@ -1161,6 +1162,7 @@ test('stop_game gives the instance id up again', { timeout: 30000, skip: !isLinu
 });
 
 test('stop_game with no game left still tidies the instance up', { timeout: 30000, skip: !isLinux }, async () => {
+  await seedInstanceDir(instanceDir);
   const result = payload(await stop());
 
   // Nothing was stopped, but the tidy-up this call asked the launcher for is what succeeded
@@ -1173,6 +1175,7 @@ test('stop_game with no game left still tidies the instance up', { timeout: 3000
 });
 
 test('a tidy-up the launcher refused is not a success', { timeout: 30000, skip: !isLinux }, async () => {
+  await seedInstanceDir(instanceDir);
   await control('stop-fails', '1');
 
   const result = payload(await stop());
@@ -2356,4 +2359,119 @@ test('a launch record still being written never holds back the creation claim a 
   await launching;
 
   assert.equal(claimedAtExit, true, 'the record write kept the creation claim from being watched');
+});
+
+for (const args of [{}, { remove: true }]) {
+  test(`stop_game ${JSON.stringify(args)} of an instance whose directory is gone asks the launcher nothing`, { timeout: 30000, skip: !isLinux }, async () => {
+    await resolveTarget();
+    const before = (await launcherCalls()).length;
+
+    const result = payload(await stop(args));
+
+    assert.equal(result.success, true, result.message);
+    assert.equal(result.target, 'instance');
+    assert.equal(result.message, `Instance ${SESSION} is already gone: ${instanceDir} does not exist and no game or launch of it is running, ` +
+      `so the configured launcher was not asked to stop${args.remove ? ' or remove' : ''} it.`);
+    assert.equal(result.removed, args.remove ? true : undefined);
+    assert.deepEqual((await launcherCalls()).slice(before), []);
+    assert.equal(existsSync(path.join(LAUNCH_RECORDS_SCRATCH, `${SESSION}.gone`)), false, 'a server outside own-instance mode recorded the instance gone');
+  });
+}
+
+for (const [launcher, running] of [['4343 777', true], ['4343 778', false]]) {
+  test(`stop_game of an instance whose directory is not there yet ${running ? 'asks the launcher while' : 'answers gone once'} a launch an earlier server started ${running ? 'still runs' : 'has ended'}`, { timeout: 30000, skip: !isLinux }, async () => {
+    setProcReader(fakeProcReader({ 4343: { comm: 'bf', startTicks: 777 } }));
+    await fs.mkdir(path.dirname(launchRecordFile()), { recursive: true });
+    await fs.writeFile(launchRecordFile(), JSON.stringify({ instance: { launchArgs: null, vanilla: false, launcher } }) + '\n');
+    forgetLaunchRecords();
+    await resolveTarget();
+    const before = (await launcherCalls()).length;
+
+    const result = payload(await stop());
+
+    assert.equal(result.success, true, result.message);
+    assert.equal(/already gone/.test(result.message), !running, result.message);
+    assert.deepEqual((await launcherCalls()).slice(before).filter((call) => / (launch|stop|remove)$/.test(call)), running ? [`instance ${SESSION} stop`] : []);
+  });
+}
+
+// A launcher's stat is the real one, read while the held launch keeps it alive
+async function launcherIdentities(t) {
+  const launchers = [];
+  const stats = new Map();
+  setCommandSpawner((command, args, options) => {
+    const child = spawn(command, args, options);
+    if (args.includes('launch')) launchers.push(child.pid);
+    return child;
+  });
+  setProcReader({
+    ...fakeProcReader({}),
+    async stat(pid) {
+      const text = await fs.readFile(`/proc/${pid}/stat`, 'utf8').catch(() => null);
+      if (text !== null) stats.set(Number(pid), text);
+      return text;
+    },
+  });
+  t.after(() => setCommandSpawner());
+  return {
+    launchers,
+    identity(pid) {
+      assert.ok(stats.has(pid), `launcher ${pid}'s stat was never read`);
+      return `${pid} ${parseStatStartTicks(stats.get(pid))}`;
+    },
+  };
+}
+
+async function assertRecordedLauncher(seen, pid) {
+  await launchRecordsWritten();
+  const recorded = JSON.parse(await fs.readFile(launchRecordFile(), 'utf8')).instance?.launcher;
+  assert.match(String(recorded), new RegExp(`^${pid} \\d+$`), 'the launch record does not name the launcher');
+  assert.equal(recorded, seen.identity(pid));
+}
+
+test('an instance launch records its launcher\'s pid and start time', { timeout: 30000, skip: !isLinux }, async (t) => {
+  await control('held-launch', '0.5');
+  const seen = await launcherIdentities(t);
+  await resolveTarget();
+
+  const result = payload(await launch());
+
+  assert.equal(result.success, true, result.message);
+  assert.equal(seen.launchers.length, 1);
+  await assertRecordedLauncher(seen, seen.launchers[0]);
+});
+
+test('a cap relaunch replaces the recorded launcher with the new launcher\'s identity', { timeout: 30000, skip: !isLinux }, async (t) => {
+  await control('held-launch', '0.3');
+  await control('cap-refusals', '1');
+  configureLaunchTiming({ capPollMs: 50, capWaitMs: 10000 });
+  const seen = await launcherIdentities(t);
+  await resolveTarget();
+
+  const result = payload(await launch());
+
+  assert.equal(result.success, true, result.message);
+  assert.equal(seen.launchers.length, 2);
+  const refused = Number((await fs.readFile(path.join(root, 'cap-refusal-pids'), 'utf8')).trim());
+  assert.equal(refused, seen.launchers[0]);
+  assert.notEqual(seen.launchers[1], refused);
+  await assertRecordedLauncher(seen, seen.launchers[1]);
+});
+
+test('stop_game while this server\'s launch command still runs asks the launcher, though the instance directory is not there yet', { timeout: 30000, skip: !isLinux }, async (t) => {
+  await control('create-late', '1');
+  t.after(() => until(async () => (await fs.readFile(path.join(instanceDir, 'launch.log'), 'utf8').catch(() => '')).includes('launch: ready')));
+  configureLaunchTiming({ instanceBudgetMs: 300 });
+  await resolveTarget();
+
+  const launching = launch();
+  await until(async () => (await launcherCalls()).includes(`instance ${SESSION} launch`));
+  assert.equal(existsSync(instanceDir), false, 'the launcher created the instance before the stop');
+  const stopped = payload(await stop({ remove: true }));
+  const launched = payload(await launching);
+
+  assert.equal(launched.state, 'stopped');
+  assert.doesNotMatch(stopped.message, /already gone/);
+  const verbs = (await launcherCalls()).filter((call) => / (launch|stop|remove)$/.test(call));
+  assert.deepEqual(verbs, [`instance ${SESSION} launch`, `instance ${SESSION} stop`, `instance ${SESSION} remove`]);
 });

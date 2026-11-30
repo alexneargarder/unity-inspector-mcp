@@ -5,7 +5,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var f = typeof(Unity_Inspector_Mod.ScriptManager).GetField(\"activeScripts\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\nvar d = (System.Collections.IDictionary)f.GetValue(null);\nvar names = new List<string>();\nforeach (object k in d.Keys) { var n = (string)k; if (n.StartsWith(\"shapes-\")) names.Add(n); }\nstring log = \"\";\nforeach (var n in names) log += n + \":\" + Unity_Inspector_Mod.ScriptManager.UnloadScript(n) + \" \";\nint destroyed = 0;\nforeach (var go in UnityEngine.Object.FindObjectsOfType<GameObject>()) if (go.name.StartsWith(\"Shapes\")) { UnityEngine.Object.Destroy(go); destroyed++; }\nforeach (var m in Harmony.GetAllPatchedMethods().ToList()) { var owners = Harmony.GetPatchInfo(m).Owners.ToList(); foreach (var o in owners) if (o.StartsWith(\"script.shapes-\")) { new Harmony(o).Unpatch(m, HarmonyPatchType.All, o); log += \"unpatched \" + o + \" \"; } }\nvar reader = typeof(Mono.CSharp.MetadataImporter).GetNestedType(\"AttributesTypeInfoReader\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);\nvar createType = typeof(Mono.CSharp.MetadataImporter).GetMethod(\"CreateType\", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(System.Type), reader, typeof(bool) }, null);\nvar opener = typeof(Unity_Inspector_Mod.ScriptCompiler).GetMethod(\"OpenDeclaringTypeTranspiler\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\nvar info = Harmony.GetPatchInfo(createType);\nif (info == null || !info.Transpilers.Any(p => p.PatchMethod == opener)) { new Harmony(\"scriptcompiler.internal\").Patch(createType, transpiler: new HarmonyMethod(opener)); log += \"transpiler restored \"; }\nvar prepare = typeof(Mono.CSharp.ClassOrStruct).GetMethod(\"PrepareEmit\", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.DeclaredOnly);\nvar skip = typeof(Unity_Inspector_Mod.TypeResolution).GetMethod(\"SkipPreparedMatcher\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\nvar prepareInfo = Harmony.GetPatchInfo(prepare);\nif (prepareInfo == null || !prepareInfo.Prefixes.Any(p => p.PatchMethod == skip)) { new Harmony(\"scriptcompiler.internal\").Patch(prepare, prefix: new HarmonyMethod(skip)); log += \"pattern fix restored \"; }\nif (Harmony.HasAnyPatches(\"shapes.crashcount\")) { foreach (var cm in new Harmony(\"shapes.crashcount\").GetPatchedMethods().ToList()) new Harmony(\"shapes.crashcount\").Unpatch(cm, HarmonyPatchType.All, \"shapes.crashcount\"); log += \"crash counter removed \"; }\nSystem.AppDomain.CurrentDomain.SetData(\"shapes.evaluator\", null);\nUnityEngine.Time.timeScale = 1f;\nreturn \"unloaded \" + names.Count + \" destroyed \" + destroyed + \" \" + log;"
+        "code": "var f = typeof(Unity_Inspector_Mod.ScriptManager).GetField(\"activeScripts\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\nvar d = (System.Collections.IDictionary)f.GetValue(null);\nvar names = new List<string>();\nforeach (object k in d.Keys) { var n = (string)k; if (n.StartsWith(\"shapes-\")) names.Add(n); }\nstring log = \"\";\nforeach (var n in names) log += n + \":\" + Unity_Inspector_Mod.ScriptManager.UnloadScript(n) + \" \";\nint destroyed = 0;\nforeach (var go in UnityEngine.Object.FindObjectsOfType<GameObject>()) if (go.name.StartsWith(\"Shapes\")) { UnityEngine.Object.Destroy(go); destroyed++; }\nforeach (var m in Harmony.GetAllPatchedMethods().ToList()) { var owners = Harmony.GetPatchInfo(m).Owners.ToList(); foreach (var o in owners) if (o.StartsWith(\"script.shapes-\")) { new Harmony(o).Unpatch(m, HarmonyPatchType.All, o); log += \"unpatched \" + o + \" \"; } }\nvar reader = typeof(Mono.CSharp.MetadataImporter).GetNestedType(\"AttributesTypeInfoReader\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);\nvar createType = typeof(Mono.CSharp.MetadataImporter).GetMethod(\"CreateType\", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(System.Type), reader, typeof(bool) }, null);\nvar opener = typeof(Unity_Inspector_Mod.ScriptCompiler).GetMethod(\"OpenDeclaringTypeTranspiler\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\nvar info = Harmony.GetPatchInfo(createType);\nif (info == null || !info.Transpilers.Any(p => p.PatchMethod == opener)) { new Harmony(\"scriptcompiler.internal\").Patch(createType, transpiler: new HarmonyMethod(opener)); log += \"transpiler restored \"; }\nvar prepare = typeof(Mono.CSharp.ClassOrStruct).GetMethod(\"PrepareEmit\", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.DeclaredOnly);\nvar skip = typeof(Unity_Inspector_Mod.TypeResolution).GetMethod(\"SkipPreparedMatcher\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\nvar prepareInfo = Harmony.GetPatchInfo(prepare);\nif (prepareInfo == null || !prepareInfo.Prefixes.Any(p => p.PatchMethod == skip)) { new Harmony(\"scriptcompiler.internal\").Patch(prepare, prefix: new HarmonyMethod(skip)); log += \"pattern fix restored \"; }\nif (Harmony.HasAnyPatches(\"shapes.crashcount\")) { foreach (var cm in new Harmony(\"shapes.crashcount\").GetPatchedMethods().ToList()) new Harmony(\"shapes.crashcount\").Unpatch(cm, HarmonyPatchType.All, \"shapes.crashcount\"); log += \"crash counter removed \"; }\nSystem.AppDomain.CurrentDomain.SetData(\"shapes.evaluator\", null);\nSystem.AppDomain.CurrentDomain.SetData(\"shapes.unload\", null);\nUnityEngine.Time.timeScale = 1f;\nreturn \"unloaded \" + names.Count + \" destroyed \" + destroyed + \" \" + log;"
       },
       "expect": {
         "success": true,
@@ -808,12 +808,27 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "UnityEngine.Resources.UnloadUnusedAssets();"
+        "code": "System.AppDomain.CurrentDomain.SetData(\"shapes.unload\", UnityEngine.Resources.UnloadUnusedAssets());"
       },
       "expect": {
         "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var op = (UnityEngine.AsyncOperation)System.AppDomain.CurrentDomain.GetData(\"shapes.unload\");\nif (!op.isDone) return \"unloading\";\nSystem.AppDomain.CurrentDomain.SetData(\"shapes.unload\", null);\nreturn \"unloaded\";"
       },
-      "wait": 3000
+      "until": {
+        "timeout": 20,
+        "interval": 0.25
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"result\": \"unloaded\""
+        ]
+      }
     },
     {
       "command": "execute_code",
@@ -931,12 +946,27 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "UnityEngine.Resources.UnloadUnusedAssets();"
+        "code": "System.AppDomain.CurrentDomain.SetData(\"shapes.unload\", UnityEngine.Resources.UnloadUnusedAssets());"
       },
       "expect": {
         "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var op = (UnityEngine.AsyncOperation)System.AppDomain.CurrentDomain.GetData(\"shapes.unload\");\nif (!op.isDone) return \"unloading\";\nSystem.AppDomain.CurrentDomain.SetData(\"shapes.unload\", null);\nreturn \"unloaded\";"
       },
-      "wait": 3000
+      "until": {
+        "timeout": 20,
+        "interval": 0.25
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"result\": \"unloaded\""
+        ]
+      }
     },
     {
       "command": "execute_code",
@@ -3531,7 +3561,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var f = typeof(Unity_Inspector_Mod.ScriptManager).GetField(\"activeScripts\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\nvar d = (System.Collections.IDictionary)f.GetValue(null);\nvar names = new List<string>();\nforeach (object k in d.Keys) { var n = (string)k; if (n.StartsWith(\"shapes-\")) names.Add(n); }\nstring log = \"\";\nforeach (var n in names) log += n + \":\" + Unity_Inspector_Mod.ScriptManager.UnloadScript(n) + \" \";\nint destroyed = 0;\nforeach (var go in UnityEngine.Object.FindObjectsOfType<GameObject>()) if (go.name.StartsWith(\"Shapes\")) { UnityEngine.Object.Destroy(go); destroyed++; }\nforeach (var m in Harmony.GetAllPatchedMethods().ToList()) { var owners = Harmony.GetPatchInfo(m).Owners.ToList(); foreach (var o in owners) if (o.StartsWith(\"script.shapes-\")) { new Harmony(o).Unpatch(m, HarmonyPatchType.All, o); log += \"unpatched \" + o + \" \"; } }\nvar reader = typeof(Mono.CSharp.MetadataImporter).GetNestedType(\"AttributesTypeInfoReader\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);\nvar createType = typeof(Mono.CSharp.MetadataImporter).GetMethod(\"CreateType\", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(System.Type), reader, typeof(bool) }, null);\nvar opener = typeof(Unity_Inspector_Mod.ScriptCompiler).GetMethod(\"OpenDeclaringTypeTranspiler\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\nvar info = Harmony.GetPatchInfo(createType);\nif (info == null || !info.Transpilers.Any(p => p.PatchMethod == opener)) { new Harmony(\"scriptcompiler.internal\").Patch(createType, transpiler: new HarmonyMethod(opener)); log += \"transpiler restored \"; }\nvar prepare = typeof(Mono.CSharp.ClassOrStruct).GetMethod(\"PrepareEmit\", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.DeclaredOnly);\nvar skip = typeof(Unity_Inspector_Mod.TypeResolution).GetMethod(\"SkipPreparedMatcher\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\nvar prepareInfo = Harmony.GetPatchInfo(prepare);\nif (prepareInfo == null || !prepareInfo.Prefixes.Any(p => p.PatchMethod == skip)) { new Harmony(\"scriptcompiler.internal\").Patch(prepare, prefix: new HarmonyMethod(skip)); log += \"pattern fix restored \"; }\nif (Harmony.HasAnyPatches(\"shapes.crashcount\")) { foreach (var cm in new Harmony(\"shapes.crashcount\").GetPatchedMethods().ToList()) new Harmony(\"shapes.crashcount\").Unpatch(cm, HarmonyPatchType.All, \"shapes.crashcount\"); log += \"crash counter removed \"; }\nSystem.AppDomain.CurrentDomain.SetData(\"shapes.evaluator\", null);\nUnityEngine.Time.timeScale = 1f;\nreturn \"unloaded \" + names.Count + \" destroyed \" + destroyed + \" \" + log;"
+        "code": "var f = typeof(Unity_Inspector_Mod.ScriptManager).GetField(\"activeScripts\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\nvar d = (System.Collections.IDictionary)f.GetValue(null);\nvar names = new List<string>();\nforeach (object k in d.Keys) { var n = (string)k; if (n.StartsWith(\"shapes-\")) names.Add(n); }\nstring log = \"\";\nforeach (var n in names) log += n + \":\" + Unity_Inspector_Mod.ScriptManager.UnloadScript(n) + \" \";\nint destroyed = 0;\nforeach (var go in UnityEngine.Object.FindObjectsOfType<GameObject>()) if (go.name.StartsWith(\"Shapes\")) { UnityEngine.Object.Destroy(go); destroyed++; }\nforeach (var m in Harmony.GetAllPatchedMethods().ToList()) { var owners = Harmony.GetPatchInfo(m).Owners.ToList(); foreach (var o in owners) if (o.StartsWith(\"script.shapes-\")) { new Harmony(o).Unpatch(m, HarmonyPatchType.All, o); log += \"unpatched \" + o + \" \"; } }\nvar reader = typeof(Mono.CSharp.MetadataImporter).GetNestedType(\"AttributesTypeInfoReader\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);\nvar createType = typeof(Mono.CSharp.MetadataImporter).GetMethod(\"CreateType\", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(System.Type), reader, typeof(bool) }, null);\nvar opener = typeof(Unity_Inspector_Mod.ScriptCompiler).GetMethod(\"OpenDeclaringTypeTranspiler\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\nvar info = Harmony.GetPatchInfo(createType);\nif (info == null || !info.Transpilers.Any(p => p.PatchMethod == opener)) { new Harmony(\"scriptcompiler.internal\").Patch(createType, transpiler: new HarmonyMethod(opener)); log += \"transpiler restored \"; }\nvar prepare = typeof(Mono.CSharp.ClassOrStruct).GetMethod(\"PrepareEmit\", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.DeclaredOnly);\nvar skip = typeof(Unity_Inspector_Mod.TypeResolution).GetMethod(\"SkipPreparedMatcher\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\nvar prepareInfo = Harmony.GetPatchInfo(prepare);\nif (prepareInfo == null || !prepareInfo.Prefixes.Any(p => p.PatchMethod == skip)) { new Harmony(\"scriptcompiler.internal\").Patch(prepare, prefix: new HarmonyMethod(skip)); log += \"pattern fix restored \"; }\nif (Harmony.HasAnyPatches(\"shapes.crashcount\")) { foreach (var cm in new Harmony(\"shapes.crashcount\").GetPatchedMethods().ToList()) new Harmony(\"shapes.crashcount\").Unpatch(cm, HarmonyPatchType.All, \"shapes.crashcount\"); log += \"crash counter removed \"; }\nSystem.AppDomain.CurrentDomain.SetData(\"shapes.evaluator\", null);\nSystem.AppDomain.CurrentDomain.SetData(\"shapes.unload\", null);\nUnityEngine.Time.timeScale = 1f;\nreturn \"unloaded \" + names.Count + \" destroyed \" + destroyed + \" \" + log;"
       },
       "expect": {
         "success": true,

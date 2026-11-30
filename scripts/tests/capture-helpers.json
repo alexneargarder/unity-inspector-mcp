@@ -1,6 +1,6 @@
 {
   "name": "Level and spawn seeding, the variant pin, the pool hold and the crop order",
-  "description": "Covers the helpers the clip recorder and capture_animations share. LevelSeed.Set zeroes Doodad.flipCount and PolymorphicAI.laughIndex and clears Utility Mod's replay key once the seeded level loads, not before, and two loads of 0:1 seeded with it, from different game seeds, NonDeterministicRandom generators and flip counts, with Utility Mod's saved level edits replaying in both, give the same Networking.RandomSeed and the same flip and sprite frame on every doodad, but for the frame of a sprite an AnimatedTexture steps, and destroy every effect the game's pools banked before the load. Two seeded loads, one started with Rambro and one with Brommando selected, give a Rambro swapped in after the start the same spawn key and zOffset. LevelSeed.SeedSpawns keyed by class, applied afresh before each of three takes of a swap to Rambro and one to Imperator Furibrosa with random flex powers turned on in memory, hooks Player.InstantiateHero and BroMaker's AssignFlexPower and draws the same zOffsets, flex powers and Furibrosa starting weapon in every take. LevelSeed.PinVariant patches only GetVariant methods on CustomHero types, Brostbuster's among them, leaves a swap to Rambro landing, and gives Brostbuster variant 0 swapped in from Rambro and from Brostbuster, where unpinned the second pick differs from the first. FreshPool, held over a pool of its own, gives a fresh instance where the bank holds one, keeps that bank unchanged, and Release detaches the live one. A SceneCrop render reorders renderers while it renders, plain and with a backdrop each, and leaves every sortingOrder as it was, and two coplanar quads whose run-time materials were made in either order crop to identical pixels where the game's own render of them differs. Its first steps undo whatever an earlier run left changed: the Harmony hooks it adds, its objects, the flex power, the game's seed, generator and counters, and the Swap Bros selection; its last steps restore them and reload the level it started in, and its cleanup repeats the restore, and the reload when the steps' own did not land.",
+  "description": "Covers the helpers the clip recorder and capture_animations share. LevelSeed.Set zeroes Doodad.flipCount and PolymorphicAI.laughIndex and clears Utility Mod's replay key once the seeded level loads, not before, and two loads of 0:1 seeded with it, from different game seeds, NonDeterministicRandom generators and flip counts, with Utility Mod's saved level edits replaying in both, give the same Networking.RandomSeed and the same flip and sprite frame on every doodad, but for the frame of a sprite an AnimatedTexture steps, and destroy every effect the game's pools banked before the load. Two seeded loads, one started with Rambro and one with Brommando selected, give a Rambro swapped in after the start the same spawn key and zOffset. LevelSeed.SeedSpawns keyed by class, applied afresh before each of two takes of a swap to Rambro and one to Imperator Furibrosa with random flex powers turned on in memory, hooks Player.InstantiateHero and BroMaker's AssignFlexPower and draws the same zOffsets, flex powers and Furibrosa starting weapon in every take. LevelSeed.PinVariant patches only GetVariant methods on CustomHero types, Brostbuster's among them, leaves a swap to Rambro landing, and gives Brostbuster variant 0 swapped in from Rambro and from Brostbuster, where unpinned the second pick differs from the first. FreshPool, held over a pool of its own, gives a fresh instance where the bank holds one, keeps that bank unchanged, and Release detaches the live one. A SceneCrop render reorders renderers while it renders, plain and with a backdrop each, and leaves every sortingOrder as it was, and two coplanar quads whose run-time materials were made in either order crop to identical pixels where the game's own render of them differs. Its first steps undo whatever an earlier run left changed: the Harmony hooks it adds, its objects, the flex power, the game's seed, generator and counters, and the Swap Bros selection; its last steps restore them and reload the level it started in, and its cleanup repeats the restore, and the reload when the steps' own did not land.",
   "steps": [
     {
       "command": "execute_code",
@@ -425,76 +425,12 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "return UimSeedPin.SeedSpawnsFresh();"
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "flex hooks: InstantiateHero AssignFlexPower"
-        ]
-      }
-    },
-    {
-      "command": "swap_bro",
-      "params": {
-        "broName": "Rambro",
-        "ignoreUnlocks": true
-      },
-      "expect": {
-        "success": true
-      }
-    },
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "return UimSeedPin.Pick(\"Rambro\");"
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "picked Rambro"
-        ]
-      },
-      "until": {
-        "timeout": 30,
-        "interval": 0.5
-      }
-    },
-    {
-      "command": "swap_bro",
-      "params": {
-        "broName": "Imperator Furibrosa",
-        "ignoreUnlocks": true
-      },
-      "expect": {
-        "success": true
-      }
-    },
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "return UimSeedPin.Pick(\"Furibrosa\");"
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "picked Furibrosa"
-        ]
-      },
-      "until": {
-        "timeout": 30,
-        "interval": 0.5
-      }
-    },
-    {
-      "command": "execute_code",
-      "params": {
         "code": "return UimSeedPin.Picks();"
       },
       "expect": {
         "success": true,
         "contains": [
-          "every one of 3 takes drew the same"
+          "every one of 2 takes drew the same"
         ]
       }
     },

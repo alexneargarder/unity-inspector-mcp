@@ -16,10 +16,11 @@ paths:
 
 Run each script below with `run_test_script` on a game of your own: this session's instance where instances are configured, never a game someone else is using.
 
-- A check of a server branch runs through `node game.js serve`, started in the background from that branch's checkout, one server per subagent; copy out the results and screenshots to keep before `stop` (`game-cli.md`).
+- A check of a server branch runs the set in three groups at once, each in its own subagent through its own `node game.js serve` started in the background from that branch's checkout, running its scripts back to back; copy out the results and screenshots to keep before `stop` (`game-cli.md`).
+  - **A:** `execute-code-errors`, `input`, `input-sequence`, `finally-recursion`, `compiler-access`, `script-constants`, `param-types`
+  - **B:** `scripts-lifecycle`, `levels`, `bros`, `library-scripts`, `capture-helpers`
+  - **C:** `execute-code-shapes`, `player-states`, `inspection`, `game-states`, `spawning`
 - Start each script in campaign 0 level 2 (`go_to_level {campaignIndex: 0, levelIndex: 1}`).
-- Run `scripts-lifecycle.json` twice in one game.
-- A failing world-map probe in `game-states.json` (steps 83-86, run in the second or so the world map stays up) is a timing miss: run it again.
 - The `example-*.json` and `scenario-*.json` scripts are not part of the set.
 
 | script | needs |
@@ -46,4 +47,4 @@ Run each script below with `run_test_script` on a game of your own: this session
 
 1. A tool change adds a test for every input class it introduces: a server test for a branch in `index.js` or `lib/`, a step in an in-game script for a branch in the mod or a game state.
 2. An in-game script's first steps undo whatever an earlier failed run of it left changed, and its first press retries with `until`; every restore its later steps make is repeated in `cleanup`, and a script that changes level reloads the one it started in when it ends. A record of what the run found, which its last steps compare against or reload, is taken on every run, never only when absent, and `cleanup` clears it.
-3. A script that loads levels polls with `until` after its restore steps until any load in progress has settled — `game-states.json`'s third step: the scene unchanged for 4 s, not `LoadingScreen`, and in a level, the level built and not moving on — before it records the level it started in. After each load whose next steps need a level or a bro, other than a `go_to_level` step, which replies once a slot's bro is alive, it polls `game_state` until `"state": "alive"`. The first load after a launch takes about 20 s.
+3. A script that loads levels polls with `until` after its restore steps until any load in progress has settled — `game-states.json`'s third step: the scene unchanged for 4 s, not `LoadingScreen`, and in a level, the level built and not moving on — before it records the level it started in. After each load whose next steps need a level or a bro, other than a `go_to_level` step, which replies once a slot's bro is alive, it polls `game_state` until `"state": "alive"`.

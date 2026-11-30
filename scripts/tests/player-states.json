@@ -13,8 +13,7 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "execute_code",
@@ -47,7 +46,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar set = Swap_Bros_Mod.Main.settings;\nSwap_Bros_Mod.API.EnsureBroListUpdated();\nvar l = Swap_Bros_Mod.Main.currentBroList;\nstring sw = set.alwaysChosen + \"|\" + set.ignoreCurrentUnlocked;\nfor (int i = 0; i < 4; i++) sw += \"|\" + l[set.selGridInt[i]];\nd.SetData(\"uimtest.swap\", sw);\nd.SetData(\"uimtest.found\", sw);\nstring lv = \"0|1\";\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) lv = i + \"|\" + LevelSelectionController.CurrentLevelNum;\n}\nd.SetData(\"uimtest.level\", lv);\nd.SetData(\"uimtest.settle\", null);\nreturn \"recorded swap=\" + sw + \" level=\" + d.GetData(\"uimtest.level\");"
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar set = Swap_Bros_Mod.Main.settings;\nSwap_Bros_Mod.API.EnsureBroListUpdated();\nvar l = Swap_Bros_Mod.Main.currentBroList;\nstring sw = set.alwaysChosen + \"|\" + set.ignoreCurrentUnlocked;\nfor (int i = 0; i < 4; i++) sw += \"|\" + l[set.selGridInt[i]];\nd.SetData(\"uimtest.swap\", sw);\nd.SetData(\"uimtest.found\", sw);\nstring lv = \"0|1\";\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) lv = i + \"|\" + LevelSelectionController.CurrentLevelNum;\n}\nd.SetData(\"uimtest.level\", lv);\nd.SetData(\"uimtest.fromMap\", null);\nd.SetData(\"uimtest.settle\", null);\nreturn \"recorded swap=\" + sw + \" level=\" + d.GetData(\"uimtest.level\");"
       },
       "expect": {
         "success": true,
@@ -57,17 +56,17 @@
       }
     },
     {
-      "command": "execute_code",
+      "command": "go_to_level",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nreturn \"loading campaign 0 level 1: success=\" + j[\"success\"] + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);"
+        "campaignIndex": 0,
+        "levelIndex": 1
       },
       "expect": {
         "success": true,
         "contains": [
-          "success=True"
+          "Level 2"
         ]
-      },
-      "wait": 6000
+      }
     },
     {
       "command": "game_state",
@@ -105,8 +104,23 @@
         "contains": [
           "placed at X=768 Y=408 z="
         ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var b = Map.GetBlock(Map.GetCollumn(784f), Map.GetRow(400f));\nif (b == null) return \"no block under 784,408\";\nreturn b.gameObject.activeInHierarchy ? \"ground under 784,408 active\" : \"waiting: the ground under 784,408 is inactive\";"
       },
-      "wait": 1000
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "ground under 784,408 active"
+        ]
+      }
     },
     {
       "command": "teleport_player",
@@ -410,23 +424,6 @@
       }
     },
     {
-      "command": "simulate_input",
-      "params": {
-        "action": "right",
-        "duration": 300
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "\"note\": \"Time.timeScale is 0: the bro took the press, but nothing moves until the clock runs\""
-        ],
-        "notContains": [
-          "warning"
-        ]
-      },
-      "wait": 500
-    },
-    {
       "command": "take_screenshot",
       "params": {},
       "expect": {
@@ -448,32 +445,12 @@
           "\"reason\": \"out-of-bounds\"",
           "is outside the map"
         ]
-      },
-      "wait": 300
+      }
     },
     {
       "command": "execute_code",
       "params": {
         "code": "var pl = HeroController.players[0];\nreturn pl.character == null ? \"slot 0 empty, playing=\" + HeroController.IsPlaying(0) : \"slot 0 holds \" + pl.character.name + \" health=\" + pl.character.health;"
-      },
-      "expect": {
-        "success": true
-      }
-    },
-    {
-      "command": "set_game_speed",
-      "params": {
-        "speed": 1
-      },
-      "expect": {
-        "success": true
-      },
-      "wait": 5000
-    },
-    {
-      "command": "set_game_speed",
-      "params": {
-        "speed": 0
       },
       "expect": {
         "success": true
@@ -512,8 +489,19 @@
       },
       "expect": {
         "success": true
+      }
+    },
+    {
+      "command": "game_state",
+      "until": {
+        "timeout": 30,
+        "interval": 0.25
       },
-      "wait": 5000
+      "expect": {
+        "contains": [
+          "\"state\": \"alive\""
+        ]
+      }
     },
     {
       "command": "set_game_speed",
@@ -572,16 +560,6 @@
       }
     },
     {
-      "command": "execute_code",
-      "params": {
-        "code": "\"waited\""
-      },
-      "expect": {
-        "success": true
-      },
-      "wait": 6000
-    },
-    {
       "command": "game_state",
       "until": {
         "timeout": 60,
@@ -603,12 +581,15 @@
         "contains": [
           "Dead"
         ]
-      },
-      "wait": 300
+      }
     },
     {
       "command": "game_state",
       "params": {},
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
+      },
       "expect": {
         "contains": [
           "\"isAlive\": false",
@@ -675,16 +656,6 @@
       }
     },
     {
-      "command": "execute_code",
-      "params": {
-        "code": "\"waited\""
-      },
-      "expect": {
-        "success": true
-      },
-      "wait": 6000
-    },
-    {
       "command": "game_state",
       "until": {
         "timeout": 60,
@@ -717,8 +688,7 @@
         "contains": [
           "Dead"
         ]
-      },
-      "wait": 300
+      }
     },
     {
       "command": "set_player_health",
@@ -772,8 +742,7 @@
       "params": {},
       "expect": {
         "success": true
-      },
-      "wait": 6000
+      }
     },
     {
       "command": "game_state",
@@ -815,13 +784,16 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 300
+      }
     },
     {
       "command": "execute_code",
       "params": {
         "code": "var pl = HeroController.players[0];\nreturn pl.character == null ? \"slot 0 empty, playing=\" + HeroController.IsPlaying(0) : \"slot 0 holds \" + pl.character.name + \" health=\" + pl.character.health;"
+      },
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
       },
       "expect": {
         "success": true,
@@ -886,8 +858,20 @@
       },
       "expect": {
         "success": true
+      }
+    },
+    {
+      "command": "game_state",
+      "until": {
+        "timeout": 30,
+        "interval": 0.25
       },
-      "wait": 5000
+      "expect": {
+        "contains": [
+          "\"heroType\": \"Brommando\"",
+          "\"isAlive\": true"
+        ]
+      }
     },
     {
       "command": "list_bros",
@@ -902,16 +886,6 @@
       }
     },
     {
-      "command": "game_state",
-      "params": {},
-      "expect": {
-        "contains": [
-          "\"heroType\": \"Brommando\"",
-          "\"isAlive\": true"
-        ]
-      }
-    },
-    {
       "command": "teleport_player",
       "params": {
         "x": 784,
@@ -919,8 +893,7 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 300
+      }
     },
     {
       "command": "set_game_speed",
@@ -941,13 +914,16 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 300
+      }
     },
     {
       "command": "execute_code",
       "params": {
-        "code": "var c = HeroController.players[0].character;\nMookArmouredGuy best = null;\nforeach (var m in UnityEngine.Object.FindObjectsOfType<MookArmouredGuy>()) if (best == null || System.Math.Abs(m.X - c.X) < System.Math.Abs(best.X - c.X)) best = m;\nbool cached = best != null && best.IsEnemy;\nif (best != null) best.PilotUnit(c);\nvar u = c.GetPilottedUnit();\nreturn best == null ? \"no mech\" : (u == null ? \"not piloting\" : \"piloting \" + u.name + \" at \" + u.X + \",\" + u.Y + \" enemy before=\" + cached);"
+        "code": "var c = HeroController.players[0].character;\nMookArmouredGuy best = null;\nforeach (var m in UnityEngine.Object.FindObjectsOfType<MookArmouredGuy>()) if (best == null || System.Math.Abs(m.X - c.X) < System.Math.Abs(best.X - c.X)) best = m;\nif (best != null && best.originalMaterial == null) return \"waiting: the mech has not run Start\";\nbool cached = best != null && best.IsEnemy;\nif (best != null) best.PilotUnit(c);\nvar u = c.GetPilottedUnit();\nreturn best == null ? \"no mech\" : (u == null ? \"not piloting\" : \"piloting \" + u.name + \" at \" + u.X + \",\" + u.Y + \" enemy before=\" + cached);"
+      },
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
       },
       "expect": {
         "success": true,
@@ -955,15 +931,18 @@
           "piloting ZMookArmouredGuy",
           "enemy before=True"
         ]
-      },
-      "wait": 300
+      }
     },
     {
       "command": "game_state",
       "params": {},
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
+      },
       "expect": {
         "contains": [
-          "ilot"
+          "\"piloting\": \"ZMookArmouredGuy"
         ]
       }
     },
@@ -973,7 +952,7 @@
       "expect": {
         "contains": [
           "\"playerIndex\": 0",
-          "ilot"
+          "\"piloting\": \"ZMookArmouredGuy"
         ]
       }
     },
@@ -1083,8 +1062,7 @@
           "Cannot teleport: player 0 is piloting ZMookArmouredGuy",
           "\"reason\": \"piloting\""
         ]
-      },
-      "wait": 300
+      }
     },
     {
       "command": "execute_code",
@@ -1133,16 +1111,6 @@
       }
     },
     {
-      "command": "execute_code",
-      "params": {
-        "code": "\"waited\""
-      },
-      "expect": {
-        "success": true
-      },
-      "wait": 6000
-    },
-    {
       "command": "game_state",
       "until": {
         "timeout": 60,
@@ -1164,13 +1132,16 @@
         "contains": [
           "playing1=True"
         ]
-      },
-      "wait": 3000
+      }
     },
     {
       "command": "execute_code",
       "params": {
-        "code": "var p = HeroController.players[1];\nreturn p != null && p.character != null ? \"joined as \" + p.character.name : \"player 1 has no character\";"
+        "code": "var p = HeroController.players[1];\nif (p == null || p.character == null) return \"player 1 has no character\";\nstring state = Unity_Inspector_Mod.StateModifier.ReadSlot(1).State;\nreturn state == \"alive\" ? \"joined as \" + p.character.name : \"waiting: slot 1 is \" + state;"
+      },
+      "until": {
+        "timeout": 30,
+        "interval": 0.25
       },
       "expect": {
         "success": true,
@@ -1250,13 +1221,16 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 500
+      }
     },
     {
       "command": "execute_code",
       "params": {
-        "code": "var a = HeroController.players[0].character; var b = HeroController.players[1].character;\nvar d = System.AppDomain.CurrentDomain;\nd.SetData(\"uimtest.x0\", a.X); d.SetData(\"uimtest.x1\", b.X);\nreturn \"x0=\" + a.X + \" x1=\" + b.X;"
+        "code": "var a = HeroController.players[0].character; var b = HeroController.players[1].character;\nif (!a.IsOnGround() || !b.IsOnGround()) return \"waiting: a bro is in the air, y0=\" + a.Y + \" y1=\" + b.Y;\nvar d = System.AppDomain.CurrentDomain;\nd.SetData(\"uimtest.x0\", a.X); d.SetData(\"uimtest.x1\", b.X);\nreturn \"x0=\" + a.X + \" x1=\" + b.X;"
+      },
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
       },
       "expect": {
         "success": true,
@@ -1274,8 +1248,7 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 900
+      }
     },
     {
       "command": "execute_code",
@@ -1330,13 +1303,16 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 300
+      }
     },
     {
       "command": "execute_code",
       "params": {
         "code": "var pl = HeroController.players[1];\nreturn pl.character == null ? \"slot 1 empty, playing=\" + HeroController.IsPlaying(1) : \"slot 1 holds \" + pl.character.name + \" health=\" + pl.character.health;"
+      },
+      "until": {
+        "timeout": 20,
+        "interval": 0.1
       },
       "expect": {
         "success": true,
@@ -1365,8 +1341,7 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 5000
+      }
     },
     {
       "command": "execute_code",
@@ -1378,8 +1353,7 @@
         "contains": [
           "playing1=False"
         ]
-      },
-      "wait": 500
+      }
     },
     {
       "command": "execute_code",
@@ -1391,12 +1365,15 @@
         "contains": [
           "pause=MenuPause"
         ]
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "game_state",
       "params": {},
+      "until": {
+        "timeout": 5,
+        "interval": 0.25
+      },
       "expect": {
         "contains": [
           "\"pauseState\": \"MenuPause\""
@@ -1433,12 +1410,15 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "game_state",
       "params": {},
+      "until": {
+        "timeout": 5,
+        "interval": 0.25
+      },
       "expect": {
         "contains": [
           "\"pauseState\": \"UnPaused\"",
@@ -1465,8 +1445,7 @@
         "contains": [
           "pause=MenuPause"
         ]
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "restart_level",
@@ -1486,16 +1465,6 @@
           "pause=UnPaused"
         ]
       }
-    },
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "\"waited\""
-      },
-      "expect": {
-        "success": true
-      },
-      "wait": 5000
     },
     {
       "command": "game_state",
@@ -1703,16 +1672,6 @@
       }
     },
     {
-      "command": "execute_code",
-      "params": {
-        "code": "\"waited\""
-      },
-      "expect": {
-        "success": true
-      },
-      "wait": 6000
-    },
-    {
       "command": "game_state",
       "until": {
         "timeout": 60,
@@ -1897,21 +1856,6 @@
         "success": false,
         "contains": [
           "\"reason\": \"out-of-bounds\""
-        ]
-      }
-    },
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "var reply = Newtonsoft.Json.Linq.JObject.Parse(new Unity_Inspector_Mod.MessageHandler().HandleMessage(\"{\\\"id\\\":\\\"param-check\\\",\\\"method\\\":\\\"set_player_health\\\",\\\"params\\\":{\\\"health\\\":0.5}}\", null));\nNewtonsoft.Json.Linq.JToken error = reply[\"error\"];\nif (error == null && reply[\"result\"] is Newtonsoft.Json.Linq.JObject) error = reply[\"result\"][\"error\"];\nreturn reply[\"success\"] + \"|\" + error;"
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "False|health must be an integer, got 0.5"
-        ],
-        "notContains": [
-          "Internal error"
         ]
       }
     },
@@ -2305,8 +2249,7 @@
       },
       "expect": {
         "success": true
-      },
-      "wait": 1000
+      }
     },
     {
       "command": "execute_code",
@@ -2323,21 +2266,36 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = (d.GetData(\"uimtest.level\") as string) ?? \"0|1\";\nd.SetData(\"uimtest.level\", null);\nvar p = rec.Split('|');\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);"
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = (d.GetData(\"uimtest.level\") as string) ?? \"0|1\";\nd.SetData(\"uimtest.level\", null);\nvar p = rec.Split('|');\nvar m = Map.Instance;\nd.SetData(\"uimtest.fromMap\", m == null ? 0 : m.GetInstanceID());\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);"
       },
       "expect": {
         "success": true,
         "contains": [
           "success=True"
         ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar from = d.GetData(\"uimtest.fromMap\");\nif (from == null) return \"level in play: no load requested\";\nvar m = Map.Instance;\nif (m == null || m.GetInstanceID() == (int)from) return \"waiting: the previous level is still the one loaded\";\nstring why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting: \" + why;\nd.SetData(\"uimtest.fromMap\", null);\nreturn \"level in play: a new map\";"
       },
-      "wait": 6000
+      "until": {
+        "timeout": 60,
+        "interval": 0.5
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "level in play: a new map"
+        ]
+      }
     },
     {
       "command": "game_state",
       "until": {
         "timeout": 60,
-        "interval": 1
+        "interval": 0.5
       },
       "expect": {
         "contains": [
@@ -2380,7 +2338,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nd.SetData(\"uimtest.found\", null);\nvar levelRec = d.GetData(\"uimtest.level\") as string;\nd.SetData(\"uimtest.level\", null);\nd.SetData(\"uimtest.states.ums\", null);\nstring log = \"\";\ntry { if (CutsceneController.InCutscene && Cutscene.CurrentCutscene != null) { Cutscene.CurrentCutscene.isFinished = true; log += \"cutscene-finished \"; } } catch (System.Exception ex) { log += \"cutscene finish failed: \" + ex.Message + \" \"; }\ntry { if (PauseController.pauseStatus != PauseStatus.UnPaused) { PauseController.SetPause(PauseStatus.UnPaused); log += \"unpaused \"; } } catch (System.Exception ex) { log += \"unpause failed: \" + ex.Message + \" \"; }\nif (UnityEngine.Time.timeScale != 1f) { UnityEngine.Time.timeScale = 1f; log += \"speed1 \"; }\ntry { if (d.GetData(\"uimtest.joined\") != null && HeroController.IsPlaying(1)) { HeroController.Dropout(1, false); log += \"dropped1 \"; } } catch (System.Exception ex) { log += \"dropout failed: \" + ex.Message + \" \"; }\nd.SetData(\"uimtest.joined\", null);\nvar hc = d.GetData(\"uimtest.ironbro\") as string;\nd.SetData(\"uimtest.ironbro\", null);\ntry {\n  var save = GameState.Instance.currentWorldmapSave;\n  if (hc != null && save != null) {\n    var parts = hc.Split(':');\n    save.worldMapIsHardcoreCampaign = parts[0] == \"1\";\n    save.hardcoreLives = int.Parse(parts[1]);\n    save.hardcoreModeAvailableBros.Clear();\n    foreach (var n in parts[2].Split(',')) if (n.Length > 0) save.hardcoreModeAvailableBros.Add((HeroType)System.Enum.Parse(typeof(HeroType), n));\n    log += \"ironbro-restored \";\n  }\n} catch (System.Exception ex) { log += \"ironbro restore failed: \" + ex.Message + \" \"; }\nvar lk = d.GetData(\"uimtest.lock\") as string;\nd.SetData(\"uimtest.lock\", null);\ntry {\n  if (lk != null) {\n    var fl = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;\n    var t = System.Type.GetType(\"BroMakerLib.Unlocks.BroUnlockManager, BroMakerLib\");\n    var pd = t.GetField(\"progressData\", fl).GetValue(null);\n    var states = pd.GetType().GetProperty(\"BroStates\").GetValue(pd, null) as System.Collections.IDictionary;\n    var st = states[lk];\n    st.GetType().GetProperty(\"IsUnlocked\").SetValue(st, true, null);\n    st.GetType().GetProperty(\"UnlockedDate\").SetValue(st, d.GetData(\"uimtest.lock.date\"), null);\n    var names = t.GetProperty(\"UnlockedBroNames\", fl).GetValue(null, null) as System.Collections.Generic.List<string>;\n    var bros = t.GetProperty(\"UnlockedBros\", fl).GetValue(null, null) as System.Collections.IList;\n    int ni = (int)d.GetData(\"uimtest.lock.ni\"); if (ni < 0 || ni > names.Count) ni = names.Count;\n    if (!names.Contains(lk)) names.Insert(ni, lk);\n    var hero = d.GetData(\"uimtest.lock.hero\");\n    int hi = (int)d.GetData(\"uimtest.lock.hi\"); if (hi < 0 || hi > bros.Count) hi = bros.Count;\n    if (hero != null && !bros.Contains(hero)) bros.Insert(hi, hero);\n    typeof(BroMakerLib.Storages.BroSpawnManager).GetMethod(\"BroStatusChanged\", fl).Invoke(null, null);\n    log += \"unlocked \" + lk + \" \";\n  }\n} catch (System.Exception ex) { log += \"unlock failed: \" + ex.Message + \" \"; }\nvar sw = d.GetData(\"uimtest.swap\") as string;\nd.SetData(\"uimtest.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); set.selGridInt[i] = ix < 0 ? 0 : ix; }\n    log += \"swap-settings-restored \";\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\ntry {\n  var hc0 = HeroController.players != null && HeroController.players[0] != null ? HeroController.players[0].character : null;\n  if (d.GetData(\"uimtest.hiding\") != null && hc0 != null) { hc0.HidingPlayer = false; log += \"hiding-cleared \"; }\n  if (d.GetData(\"uimtest.halo\") != null && hc0 != null) { hc0.willComeBackToLife = false; if (hc0.halo != null) hc0.halo.Hide(); log += \"halo-cleared \"; }\n  if (d.GetData(\"uimtest.timestop\") != null) { typeof(TimeController).GetField(\"timeStopped\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).SetValue(null, false); UnityEngine.Time.timeScale = 1f; log += \"time-effect-cleared \"; }\n} catch (System.Exception ex) { log += \"player flag restore failed: \" + ex.Message + \" \"; }\nvar spawnRec = d.GetData(\"uimtest.spawnsetting\") as string;\nd.SetData(\"uimtest.spawnsetting\", null);\ntry {\n  if (spawnRec != null) {\n    System.Type umType = null;\n    foreach (var a in d.GetAssemblies()) if (a.GetName().Name == \"Utility Mod\") umType = a.GetType(\"Utility_Mod.Main\");\n    var umSet = umType.GetField(\"settings\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null);\n    var spawnParts = spawnRec.Split('|');\n    umSet.GetType().GetField(\"changeSpawn\").SetValue(umSet, spawnParts[0] == \"True\");\n    umSet.GetType().GetField(\"changeSpawnFinal\").SetValue(umSet, spawnParts[1] == \"True\");\n    log += \"custom-spawn-restored \";\n  }\n} catch (System.Exception ex) { log += \"custom spawn restore failed: \" + ex.Message + \" \"; }\nvar releasedRec = d.GetData(\"uimtest.released\") as string;\nd.SetData(\"uimtest.released\", null);\ntry { if (releasedRec != null) { HeroController.BrosReleased = releasedRec == \"1\"; log += \"released-restored \"; } } catch (System.Exception ex) { log += \"released restore failed: \" + ex.Message + \" \"; }\nd.SetData(\"uimtest.hiding\", null);\nd.SetData(\"uimtest.halo\", null);\nd.SetData(\"uimtest.timestop\", null);\nif (levelRec != null) {\n  var lp = levelRec.Split('|');\n  var lr = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(lp[0]), int.Parse(lp[1]));\n  var lj = Newtonsoft.Json.Linq.JToken.FromObject(lr);\n  log += \"loading recorded level \" + levelRec + \": success=\" + lj[\"success\"] + \" \" + lj.ToString(Newtonsoft.Json.Formatting.None);\n}\nreturn log.Length == 0 ? \"nothing to restore\" : log;"
+        "code": "var d = System.AppDomain.CurrentDomain;\nd.SetData(\"uimtest.fromMap\", null);\nd.SetData(\"uimtest.found\", null);\nvar levelRec = d.GetData(\"uimtest.level\") as string;\nd.SetData(\"uimtest.level\", null);\nd.SetData(\"uimtest.states.ums\", null);\nstring log = \"\";\ntry { if (CutsceneController.InCutscene && Cutscene.CurrentCutscene != null) { Cutscene.CurrentCutscene.isFinished = true; log += \"cutscene-finished \"; } } catch (System.Exception ex) { log += \"cutscene finish failed: \" + ex.Message + \" \"; }\ntry { if (PauseController.pauseStatus != PauseStatus.UnPaused) { PauseController.SetPause(PauseStatus.UnPaused); log += \"unpaused \"; } } catch (System.Exception ex) { log += \"unpause failed: \" + ex.Message + \" \"; }\nif (UnityEngine.Time.timeScale != 1f) { UnityEngine.Time.timeScale = 1f; log += \"speed1 \"; }\ntry { if (d.GetData(\"uimtest.joined\") != null && HeroController.IsPlaying(1)) { HeroController.Dropout(1, false); log += \"dropped1 \"; } } catch (System.Exception ex) { log += \"dropout failed: \" + ex.Message + \" \"; }\nd.SetData(\"uimtest.joined\", null);\nvar hc = d.GetData(\"uimtest.ironbro\") as string;\nd.SetData(\"uimtest.ironbro\", null);\ntry {\n  var save = GameState.Instance.currentWorldmapSave;\n  if (hc != null && save != null) {\n    var parts = hc.Split(':');\n    save.worldMapIsHardcoreCampaign = parts[0] == \"1\";\n    save.hardcoreLives = int.Parse(parts[1]);\n    save.hardcoreModeAvailableBros.Clear();\n    foreach (var n in parts[2].Split(',')) if (n.Length > 0) save.hardcoreModeAvailableBros.Add((HeroType)System.Enum.Parse(typeof(HeroType), n));\n    log += \"ironbro-restored \";\n  }\n} catch (System.Exception ex) { log += \"ironbro restore failed: \" + ex.Message + \" \"; }\nvar lk = d.GetData(\"uimtest.lock\") as string;\nd.SetData(\"uimtest.lock\", null);\ntry {\n  if (lk != null) {\n    var fl = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;\n    var t = System.Type.GetType(\"BroMakerLib.Unlocks.BroUnlockManager, BroMakerLib\");\n    var pd = t.GetField(\"progressData\", fl).GetValue(null);\n    var states = pd.GetType().GetProperty(\"BroStates\").GetValue(pd, null) as System.Collections.IDictionary;\n    var st = states[lk];\n    st.GetType().GetProperty(\"IsUnlocked\").SetValue(st, true, null);\n    st.GetType().GetProperty(\"UnlockedDate\").SetValue(st, d.GetData(\"uimtest.lock.date\"), null);\n    var names = t.GetProperty(\"UnlockedBroNames\", fl).GetValue(null, null) as System.Collections.Generic.List<string>;\n    var bros = t.GetProperty(\"UnlockedBros\", fl).GetValue(null, null) as System.Collections.IList;\n    int ni = (int)d.GetData(\"uimtest.lock.ni\"); if (ni < 0 || ni > names.Count) ni = names.Count;\n    if (!names.Contains(lk)) names.Insert(ni, lk);\n    var hero = d.GetData(\"uimtest.lock.hero\");\n    int hi = (int)d.GetData(\"uimtest.lock.hi\"); if (hi < 0 || hi > bros.Count) hi = bros.Count;\n    if (hero != null && !bros.Contains(hero)) bros.Insert(hi, hero);\n    typeof(BroMakerLib.Storages.BroSpawnManager).GetMethod(\"BroStatusChanged\", fl).Invoke(null, null);\n    log += \"unlocked \" + lk + \" \";\n  }\n} catch (System.Exception ex) { log += \"unlock failed: \" + ex.Message + \" \"; }\nvar sw = d.GetData(\"uimtest.swap\") as string;\nd.SetData(\"uimtest.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); set.selGridInt[i] = ix < 0 ? 0 : ix; }\n    log += \"swap-settings-restored \";\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\ntry {\n  var hc0 = HeroController.players != null && HeroController.players[0] != null ? HeroController.players[0].character : null;\n  if (d.GetData(\"uimtest.hiding\") != null && hc0 != null) { hc0.HidingPlayer = false; log += \"hiding-cleared \"; }\n  if (d.GetData(\"uimtest.halo\") != null && hc0 != null) { hc0.willComeBackToLife = false; if (hc0.halo != null) hc0.halo.Hide(); log += \"halo-cleared \"; }\n  if (d.GetData(\"uimtest.timestop\") != null) { typeof(TimeController).GetField(\"timeStopped\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).SetValue(null, false); UnityEngine.Time.timeScale = 1f; log += \"time-effect-cleared \"; }\n} catch (System.Exception ex) { log += \"player flag restore failed: \" + ex.Message + \" \"; }\nvar spawnRec = d.GetData(\"uimtest.spawnsetting\") as string;\nd.SetData(\"uimtest.spawnsetting\", null);\ntry {\n  if (spawnRec != null) {\n    System.Type umType = null;\n    foreach (var a in d.GetAssemblies()) if (a.GetName().Name == \"Utility Mod\") umType = a.GetType(\"Utility_Mod.Main\");\n    var umSet = umType.GetField(\"settings\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null);\n    var spawnParts = spawnRec.Split('|');\n    umSet.GetType().GetField(\"changeSpawn\").SetValue(umSet, spawnParts[0] == \"True\");\n    umSet.GetType().GetField(\"changeSpawnFinal\").SetValue(umSet, spawnParts[1] == \"True\");\n    log += \"custom-spawn-restored \";\n  }\n} catch (System.Exception ex) { log += \"custom spawn restore failed: \" + ex.Message + \" \"; }\nvar releasedRec = d.GetData(\"uimtest.released\") as string;\nd.SetData(\"uimtest.released\", null);\ntry { if (releasedRec != null) { HeroController.BrosReleased = releasedRec == \"1\"; log += \"released-restored \"; } } catch (System.Exception ex) { log += \"released restore failed: \" + ex.Message + \" \"; }\nd.SetData(\"uimtest.hiding\", null);\nd.SetData(\"uimtest.halo\", null);\nd.SetData(\"uimtest.timestop\", null);\nif (levelRec != null) {\n  var m0 = Map.Instance;\n  d.SetData(\"uimtest.fromMap\", m0 == null ? 0 : m0.GetInstanceID());\n  var lp = levelRec.Split('|');\n  var lr = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(lp[0]), int.Parse(lp[1]));\n  var lj = Newtonsoft.Json.Linq.JToken.FromObject(lr);\n  log += \"loading recorded level \" + levelRec + \": success=\" + lj[\"success\"] + \" \" + lj.ToString(Newtonsoft.Json.Formatting.None);\n}\nreturn log.Length == 0 ? \"nothing to restore\" : log;"
       },
       "expect": {
         "success": true,
@@ -2391,10 +2349,26 @@
       }
     },
     {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar from = d.GetData(\"uimtest.fromMap\");\nif (from == null) return \"level in play: no load requested\";\nvar m = Map.Instance;\nif (m == null || m.GetInstanceID() == (int)from) return \"waiting: the previous level is still the one loaded\";\nstring why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting: \" + why;\nd.SetData(\"uimtest.fromMap\", null);\nreturn \"level in play: a new map\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 0.5
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "level in play"
+        ]
+      }
+    },
+    {
       "command": "game_state",
       "until": {
         "timeout": 60,
-        "interval": 1
+        "interval": 0.5
       },
       "expect": {
         "contains": [

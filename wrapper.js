@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url';
 import path from 'path';
 
 import { INSTANCE_HELP_RE, INSTANCE_ID_ENV, INSTANCE_PROBE_TIMEOUT_MS, INSTANCE_STOP_TIMEOUT_MS, SESSION_ID_RE, instanceConfig } from './lib/instance.js';
-import { removeSessionStores } from './lib/session-stores.js';
+import { goneInstanceMarker, removeSessionStores } from './lib/session-stores.js';
 import { WRAPPER_CODE_FILES, changedSince } from './lib/stale-code.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -769,6 +769,16 @@ async function reapOwnInstance({ id, owner }, claimFile) {
 
   if (!config.isAgentInstance) {
     log(`Instance ${id} has nothing to stop: ${config.reason}, ${since()}`);
+    await removeServerFiles(id, since);
+    return;
+  }
+  let gone = null;
+  try {
+    const dir = readFileSync(goneInstanceMarker({ ...process.env, [INSTANCE_ID_ENV]: id }), 'utf8').trim();
+    if (path.isAbsolute(dir) && path.basename(dir) === id && statSync(dir, { throwIfNoEntry: false }) === undefined) gone = dir;
+  } catch {}
+  if (gone !== null) {
+    log(`Instance ${id} is already gone: its server saw ${gone} gone and nothing has launched it since, ${since()}`);
     await removeServerFiles(id, since);
     return;
   }

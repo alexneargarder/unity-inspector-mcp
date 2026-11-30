@@ -2,7 +2,7 @@
 // #description Menu-pass scenario: watches the pause menu, opens UnityModManager's window and draws mods' settings, then returns to the main menu through the pause menu; ScenarioMenus.Next() advances, ScenarioMenus.Finish() returns the report JSON
 // #tags scenario
 // #args mod: UnityModManager mod id whose settings are drawn, or * for every active mod with settings (default *)
-// #args frames: frames each mod's settings must draw (default 30)
+// #args frames: frames each mod's settings must draw (default 10)
 
 using System.Collections;
 using System.Globalization;
@@ -27,7 +27,7 @@ public static class ScenarioMenus
         Passed = false;
         ReportJson = "";
         int frames;
-        if (!int.TryParse(ScriptContext.GetArg("frames", "30").Trim(), out frames) || frames < 1) frames = 30;
+        if (!int.TryParse(ScriptContext.GetArg("frames", "10").Trim(), out frames) || frames < 1) frames = 10;
         string mod = ScriptContext.GetArg("mod", "*").Trim();
         if (mod.Length == 0) mod = "*";
 

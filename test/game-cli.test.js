@@ -242,6 +242,7 @@ const instanceCalls = async (id) => (await fs.readFile(path.join(root, 'calls.lo
   .split('\n').filter((line) => line.startsWith(`instance ${id} `));
 const stopAndRemove = (id) => [`instance ${id} stop`, `instance ${id} remove`];
 const reaped = (serve, id) => new RegExp(`Removed instance ${id}, \\d+ms after wrapper \\d+ ended`).test(serve.readLog());
+const reapedGone = (serve, id) => new RegExp(`Instance ${id} is already gone: its server saw ${root}/${id} gone and nothing has launched it since, \\d+ms after wrapper \\d+ ended\n.*Removed the server files of instance ${id}, `).test(serve.readLog());
 
 test('serve stays in the foreground after one ready line naming its minted id, its stage and a 0600 socket named by the id\'s last 8 hex digits', { timeout: 120000, skip: !isLinux }, async (t) => {
   const serve = await startServe(t);
@@ -655,7 +656,7 @@ test('tools lists every tool with its description, or one tool\'s whole definiti
   assert.deepEqual(codesSent(fake), ['after the restart']);
 });
 
-test('stop sends stop_game { remove: true }, prints its result and ends the server, and the reaper then stops and removes the id', { timeout: 120000, skip: !isLinux }, async (t) => {
+test('stop sends stop_game { remove: true }, prints its result and ends the server, and the reaper leaves the launcher alone for the removed id', { timeout: 120000, skip: !isLinux }, async (t) => {
   const fake = await inspector(t, 'game-a');
   const serve = await startServe(t);
   const { id, socket } = await serve.ready();
@@ -669,11 +670,11 @@ test('stop sends stop_game { remove: true }, prints its result and ends the serv
   assert.equal(existsSync(socket), false, 'the socket was left behind');
 
   await serve.reaperDone();
-  assert.deepEqual(await instanceCalls(id), [...stopAndRemove(id), ...stopAndRemove(id)]);
-  assert.ok(reaped(serve, id), serve.readLog());
+  assert.deepEqual(await instanceCalls(id), stopAndRemove(id));
+  assert.ok(reapedGone(serve, id), serve.readLog());
 });
 
-test('a stop whose client goes away before the answer still ends the server, and the reaper then stops and removes the id', { timeout: 120000, skip: !isLinux }, async (t) => {
+test('a stop whose client goes away before the answer still ends the server, and the reaper leaves the launcher alone for the removed id', { timeout: 120000, skip: !isLinux }, async (t) => {
   const controls = ['stop-held', 'stop-holding', 'stop-released'].map((name) => path.join(root, name));
   t.after(async () => {
     await fs.writeFile(controls[2], '');
@@ -701,8 +702,8 @@ test('a stop whose client goes away before the answer still ends the server, and
   assert.equal(ended, 0, 'the server outlived its stop');
   assert.equal(existsSync(socket), false, 'the socket was left behind');
   await serve.reaperDone();
-  assert.deepEqual(await instanceCalls(id), [...stopAndRemove(id), ...stopAndRemove(id)]);
-  assert.ok(reaped(serve, id), serve.readLog());
+  assert.deepEqual(await instanceCalls(id), stopAndRemove(id));
+  assert.ok(reapedGone(serve, id), serve.readLog());
 });
 
 test('the idle limit ends the server, not while a call runs, and the reaper stops and removes the id', { timeout: 120000, skip: !isLinux }, async (t) => {
@@ -957,16 +958,20 @@ test('stop on a server with no usable instance exits 1, saying the server ended,
   assert.match(serve.readLog(), new RegExp(`Removed the server files of instance ${id}, `));
 });
 
-test('stop with nothing launched on a usable instance exits 0 once the launcher stopped and removed it, and serve exits 0', { timeout: 120000, skip: !isLinux }, async (t) => {
+test('stop with nothing launched on a usable instance exits 0 with no launcher stop or remove, and serve exits 0', { timeout: 120000, skip: !isLinux }, async (t) => {
   const serve = await startServe(t);
   const { id } = await serve.ready();
 
   const stopped = await serve.run(['stop', id]);
   assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr);
-  assert.equal(JSON.parse(stopped.stdout).success, true, stopped.stdout);
+  const answer = JSON.parse(stopped.stdout);
+  assert.equal(answer.success, true, stopped.stdout);
+  assert.equal(answer.removed, true, stopped.stdout);
+  assert.match(answer.message, new RegExp(`^Instance ${id} is already gone: ${root}/${id} does not exist and no game or launch of it is running, so the configured launcher was not asked to stop or remove it\\.$`));
   assert.equal(await serve.exited, 0);
-  assert.deepEqual((await instanceCalls(id)).slice(0, 2), stopAndRemove(id));
   await serve.reaperDone();
+  assert.deepEqual(await instanceCalls(id), []);
+  assert.ok(reapedGone(serve, id), serve.readLog());
 });
 
 // One hello and one ping on a connection of its own, as a fresh client makes them
@@ -1025,6 +1030,7 @@ test('stop exits 1 when the launcher\'s stop of the instance fails, and serve st
   t.after(() => fs.rm(control, { force: true }));
   const serve = await startServe(t);
   const { id } = await serve.ready();
+  await fs.mkdir(path.join(root, id, 'profile'), { recursive: true });
   await fs.writeFile(control, '');
 
   const stopped = await serve.run(['stop', id]);

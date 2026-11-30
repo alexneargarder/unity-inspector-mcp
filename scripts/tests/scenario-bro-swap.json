@@ -1,13 +1,13 @@
 {
   "name": "Scenario: bro swap mid-level",
-  "description": "While the level-run driver drives player 1, swaps to a vanilla bro and to an unlocked custom bro, then locks that custom bro in memory with BroMakerLib's saves blocked: a plain swap to it must be refused as unreachable and an ignoreUnlocks swap must land. After every swap the driver must steer the new bro before it dies. Rescues are held off from just before the first swap until the run ends, so a rescue cannot replace a swapped bro, and the driver then holds that bro until fire was pressed for it and it ran its special and its melee, pressing each with no direction held, seen through its own UseSpecial and StartMelee, its BroMaker special ability's UseSpecial, a drop in its special ammo and the game's doingMelee: the report's customBroUsedKit and lockedCustomBroUsedKit checks. The swap after the first kit hold waits for player 1 to be alive, so a run whose bro dies in that hold ends with its report instead of stopping at that swap. Needs Swap Bros Mod with BroMaker bros enabled, and BroMakerLib. Its last steps unlock the bro, restore the Swap Bros selection and reload the level it started in. Its cleanup does the same whatever ended the steps: it unloads the lock script, which unlocks the bro, restores the Swap Bros selection, unloads the driver and reloads the level it started in.",
+  "description": "While the level-run driver drives player 1, swaps to a vanilla bro and to an unlocked custom bro, then locks that custom bro in memory with BroMakerLib's saves blocked: a plain swap to it must be refused as unreachable and an ignoreUnlocks swap must land. After every swap the driver must steer the new bro before it dies. Rescues are held off from just before the first swap until the run ends, so a rescue cannot replace a swapped bro, and the driver then holds that bro until fire was pressed for it and it ran its special and its melee, pressing each with no direction held, seen through its own UseSpecial and StartMelee, its BroMaker special ability's UseSpecial, a drop in its special ammo and the game's doingMelee: the report's customBroUsedKit and lockedCustomBroUsedKit checks. The driver stops 1 s after the last kit hold ends. The swap after the first kit hold waits for player 1 to be alive, so a run whose bro dies in that hold ends with its report instead of stopping at that swap. Needs Swap Bros Mod with BroMaker bros enabled, and BroMakerLib. Its last steps unlock the bro, restore the Swap Bros selection and reload the level it started in. Its cleanup does the same whatever ended the steps: it unloads the lock script, which unlocks the bro, restores the Swap Bros selection, unloads the driver and reloads the level it started in.",
   "args": {
     "campaign": { "default": 0, "description": "Campaign index, as go_to_level takes it" },
     "level": { "default": 0, "description": "Level index within the campaign" },
     "vanillaBro": { "default": "Rambro", "description": "A vanilla bro's Swap Bros Mod name" },
     "customBro": { "default": "Bronobi", "description": "An installed, unlocked custom bro's BroMakerLib name" },
     "kitHoldSec": { "default": 15, "description": "Seconds each kit hold may take before its check fails" },
-    "driveSec": { "default": 45, "description": "Seconds the driver drives; the swaps and kit holds happen in its first seconds" },
+    "driveSec": { "default": 45, "description": "Most seconds the driver drives; it stops 1 s after the last kit hold ends" },
     "lives": { "default": 5, "description": "Lives set when driving starts, so a death cannot end the level" }
   },
   "steps": [
@@ -62,7 +62,7 @@
     {
       "command": "execute_code",
       "params": { "code": "return ScenarioLevelRun.Phase;" },
-      "until": { "timeout": 120, "interval": 1 },
+      "until": { "timeout": 120, "interval": 0.25 },
       "expect": { "contains": ["\"driving\""] }
     },
     {
@@ -148,10 +148,11 @@
       "until": { "timeout": 120, "interval": 0.5 },
       "expect": { "contains": ["\"ended"] }
     },
+    { "command": "execute_code", "params": { "code": "var r = ScenarioLevelRun.Runner; if (r == null) return \"refused: no level run is armed\"; var f = BindingFlags.NonPublic | BindingFlags.Instance; var t = typeof(ScenarioLevelRunner); string phase = (string)t.GetField(\"phase\", f).GetValue(r); var df = t.GetField(\"durationSec\", f); float dur = (float)df.GetValue(r); if (phase != \"driving\" || dur <= 0f) return \"refused: the run was \" + phase + (dur > 0f ? \"\" : \" with no durationSec\") + \", not driving for a duration\"; dur = Mathf.Min(dur, (float)t.GetMethod(\"Elapsed\", f).Invoke(r, null) + 1f); df.SetValue(r, dur); if (!(bool)t.GetField(\"coverageForced\", f).GetValue(r)) t.GetMethod(\"ForceCoverage\", f).Invoke(r, null); string at = Mathf.Round(dur * 10f) / 10f + \" s\"; t.GetMethod(\"AddEvent\", f).Invoke(r, new object[] { \"end-drive\", \"driving ends at \" + at }); return \"ending at \" + at;" }, "expect": { "success": true, "contains": ["ending at"] } },
     {
       "command": "execute_code",
       "params": { "code": "return ScenarioLevelRun.Done;" },
-      "until": { "timeout": 300, "interval": 2 },
+      "until": { "timeout": 300, "interval": 0.5 },
       "expect": { "contains": ["\"result\": true"] }
     },
     { "command": "execute_code", "params": { "code": "return ScenarioLevelRun.ReportJson;" }, "report": true },
