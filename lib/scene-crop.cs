@@ -117,9 +117,9 @@
         texture = SizedTexture(texture, spanX, spanY);
         List<Renderer> opaque = UnityEngine.Object.FindObjectsOfType<Renderer>().Where(r => r.enabled && r.gameObject.activeInHierarchy && r.sharedMaterial != null && r.sharedMaterial.renderQueue <= 2500).ToList();
         int[] ownOrders = opaque.Select(r => r.sortingOrder).ToArray();
-        // Unity sorts the opaque queue by sorting layer and order, queue, the view depth's float exponent, shader, the low 12 bits of the material's instance id, then an order that follows the game's history
-        // A material made at run time has a negative instance id that follows that history too, so it ranks first
-        int[][] sortKeys = opaque.Select((r, i) => new[] { SortingLayer.GetLayerValueFromID(r.sortingLayerID), ownOrders[i], r.sharedMaterial.renderQueue, 0, r.sharedMaterial.shader.GetInstanceID(), r.sharedMaterial.GetInstanceID() < 0 ? -1 : r.sharedMaterial.GetInstanceID() & 0xFFF }).ToArray();
+        // Unity sorts the opaque queue by sorting layer and order, queue, the view depth's float exponent, shader, then the low 12 bits of the material's instance id
+        // A run-time material's id falls with each one made, so its whole id draws a unit's run-time materials newest first, as the game does but for the 12-bit wrap
+        int[][] sortKeys = opaque.Select((r, i) => new[] { SortingLayer.GetLayerValueFromID(r.sortingLayerID), ownOrders[i], r.sharedMaterial.renderQueue, 0, r.sharedMaterial.shader.GetInstanceID(), r.sharedMaterial.GetInstanceID() < 0 ? r.sharedMaterial.GetInstanceID() : r.sharedMaterial.GetInstanceID() & 0xFFF }).ToArray();
         Camera.CameraCallback rank = cam =>
         {
             Vector3 eye = cam.transform.position, ahead = cam.transform.forward;

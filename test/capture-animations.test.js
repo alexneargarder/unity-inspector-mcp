@@ -926,7 +926,7 @@ test('a run claims the game for its setup, hands the claim to the script, and re
       return true;
     }
     if (request.method === 'execute_script' && refuseScript) {
-      reply(socket, request.id, { success: false, error: 'animation-capture startup failed: the game is paused (Paused)' });
+      reply(socket, request.id, { success: false, loaded: true, error: 'Main() threw an exception: animation-capture startup failed: the game is paused (Paused). The script stays loaded with whatever Main() did before that, its patches and objects included; unload_script tears it down.' });
       return true;
     }
     return false;
@@ -939,7 +939,9 @@ test('a run claims the game for its setup, hands the claim to the script, and re
   assert.equal(fake.slot, null, 'the failed setup gave the game back');
 
   refuseScript = true;
-  await assert.rejects(runCapture(await captureOptionsFor(t), client, { pollMs: 5 }), /the game is paused/);
+  await assert.rejects(runCapture(await captureOptionsFor(t), client, { pollMs: 5 }),
+    { message: 'execute_script failed: Main() threw an exception: animation-capture startup failed: the game is paused (Paused).' });
+  assert.ok(methods().includes('unload_script'), 'the run unloads the script itself');
   assert.equal(fake.slot, null, 'a script that refused to start gives the claim back too');
 
   refuseScript = false;
@@ -1302,6 +1304,29 @@ test('a server stopped while the swapped-in bro\'s spawn is hooked takes the hoo
   ], 'the hook out, then the claim released, and no teardown of a capture script never sent');
   assert.equal(fake.slot, null);
   await sweep;
+});
+
+test('a spawn hook whose Main() throws fails the run without the mod\'s advice to unload it, which the run does itself', { timeout: 30000 }, async (t) => {
+  const fake = fakeSlot();
+  const { seen } = await toolStub(t, (request, socket) => {
+    if (request.params?.name !== SPAWN_SEED_SCRIPT && fake.answer(request, socket) === true) return true;
+    if (request.method === 'game_state') {
+      reply(socket, request.id, liveSlots);
+      return true;
+    }
+    if (request.method === 'execute_script' && request.params?.name === SPAWN_SEED_SCRIPT) {
+      reply(socket, request.id, { success: false, loaded: true, error: 'Main() threw an exception: Object reference not set to an instance of an object. The script stays loaded with whatever Main() did before that, its patches and objects included; unload_script tears it down.' });
+      return true;
+    }
+    return false;
+  }, { spawnSeed: true });
+
+  const response = await callCapture({ out: path.join(await tempDir(t), 'out'), bro: 'Rambro', timeout: 5 });
+  assert.equal(response.isError, true);
+  assert.match(textOf(response), /execute_script failed: Main\(\) threw an exception: Object reference not set to an instance of an object\./);
+  assert.doesNotMatch(textOf(response), /stays loaded|unload_script tears it down/);
+  assert.ok(seen.some((request) => request.method === 'unload_script' && request.params?.name === SPAWN_SEED_SCRIPT), 'the run unloads the hook itself');
+  assert.equal(fake.slot, null);
 });
 
 for (const [how, refuse] of [['never answers', false], ['is refused', true]]) {

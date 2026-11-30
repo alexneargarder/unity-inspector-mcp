@@ -33,7 +33,7 @@
 
 - **command** (required): the name of a game-side tool. Steps go straight to the game, so server-side tools such as `read_log` and `launch_game` can't be steps
 - **params** (optional): the tool's arguments, except that an `execute_script` step can give inline `source` and the `name` it loads under in place of `path`. `{{name}}` in a string is replaced by that arg, and a string that is only the placeholder takes the arg's own type
-- **Include lines** (in `params`): a `// #include PlainBackdrop`, `SceneCrop`, `LiveClaim`, `LevelSeed`, `FreshPool` or `PhaseClock` line in an `execute_code` step's `code` or an inline `source` is replaced by that class from `lib/`
+- **Include lines** (in `params`): a `// #include PlainBackdrop`, `SceneCrop`, `LiveClaim`, `LevelSeed`, `FreshPool`, `PhaseClock` or `TieBreak` line in an `execute_code` step's `code` or an inline `source` is replaced by that class from `lib/`
 - **wait** (optional): milliseconds to wait after the step
 - **expect** (optional): `success` (boolean), `contains` and `notContains` (substrings of the result). The step passes when every check holds, so a step can be expected to fail
 - **until** (optional, needs `expect`): `{ "timeout": <seconds>, "interval": <seconds, default 1> }` re-sends the step until its `expect` holds or the timeout passes

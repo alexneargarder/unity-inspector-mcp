@@ -356,6 +356,7 @@ test('a recording claims the game, clears what earlier runs left, runs the recor
   assert.match(source, /public class LiveClaim/);
   assert.match(source, /public class LevelSeed/);
   assert.match(source, /public class FreshPool/);
+  assert.match(source, /public class TieBreak/);
   assert.equal(args.outDir, path.posix.join(pidDir, args.claim));
   assert.deepEqual(JSON.parse(args.plan), PLAN);
   assert.deepEqual({ ...args, plan: undefined, outDir: undefined, claim: undefined, hold: undefined }, {
@@ -492,7 +493,7 @@ const failures = [
   ['a missing sidecar', { onRecorder: (game, args) => finishRecording(game, args, { sidecar: false }) }, /frames\.tsv did not arrive from the game: missing on the game's machine/],
   ['a short frames file', { onRecorder: (game, args) => finishRecording(game, args, { short: 5 }) }, /frames\.rgb did not arrive from the game: it held 1435 of 1440 bytes/],
   ['a done of other dimensions', { onRecorder: (game, args) => finishRecording(game, args, { done: { width: 8 } }) }, /the recorder wrote 30 frames of 8x4, not the 30 of 4x4 asked for/],
-  ['a refused recorder', { scriptReply: { success: false, error: 'clip recorder startup failed: player 0 has no character', loaded: true } }, /the recorder did not start: clip recorder startup failed: player 0 has no character/],
+  ['a refused recorder', { scriptReply: { success: false, error: 'Main() threw an exception: clip recorder startup failed: player 0 has no character. The script stays loaded with whatever Main() did before that, its patches and objects included; unload_script tears it down.', loaded: true } }, /the recorder did not start: Main\(\) threw an exception: clip recorder startup failed: player 0 has no character\.$/],
 ];
 
 for (const [what, setup, expected] of failures) {

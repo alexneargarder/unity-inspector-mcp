@@ -48,10 +48,6 @@ public class ClipRecorder : MonoBehaviour
     private static readonly FieldInfo BrostbusterRandom = AccessTools.Field(AccessTools.TypeByName("Brostbuster.Brostbuster"), "rnd");
     private static readonly string[] BackgroundMethods = { "Update", "LateUpdate", "FixedUpdate", "Start" };
     private static readonly string[] HitMethods = { "Damage", "DamageOptional", "DamageInternal", "Death", "Collapse", "CollapseForced", "ActuallyCollapse", "DestroyBlockInternal", "Disturb", "CrumbleBridge" };
-    // Two steps of the crop texture's depth where it is 24-bit unorm, 5.96e-5 over the cameras' 0.3-1000 range: equal-depth cutout effects closer than one step tie
-    private const float TieStep = 1.2e-4f;
-    // Depth Cutout With ColouredImage blends at texel alpha x 2 x _TintColor alpha while writing depth, so below this tint alpha every texel it draws blends
-    private const float SeeThroughTint = 0.5f;
     private const int PlanScope = 0;
     private const int BackgroundScope = 1;
     private const int SharedScope = 2;
@@ -431,85 +427,15 @@ public class ClipRecorder : MonoBehaviour
                                    || area.Left + area.Width > Screen.width || area.Bottom + area.Height > Screen.height;
                     if (area != null && area.OnScreen)
                     {
-                        // Opaque-queue renderers at one depth draw in an order that follows the game's history
                         List<KeyValuePair<Transform, Vector3>> moved = new List<KeyValuePair<Transform, Vector3>>();
                         try
                         {
-                            List<Bounds> stacked = new List<Bounds>();
-                            List<int> ranks = new List<int>();
-                            Func<Bounds, Func<int, bool>, int> stack = (bounds, shares) =>
-                            {
-                                int rank = 0;
-                                for (int k = 0; k < stacked.Count; k++)
-                                {
-                                    Bounds other = stacked[k];
-                                    if (ranks[k] >= rank && shares(k) && bounds.min.x < other.max.x && other.min.x < bounds.max.x && bounds.min.y < other.max.y && other.min.y < bounds.max.y) rank = ranks[k] + 1;
-                                }
-                                stacked.Add(bounds);
-                                ranks.Add(rank);
-                                return rank;
-                            };
-                            Dictionary<Transform, int> shifts = new Dictionary<Transform, int>();
-                            foreach (Renderer drawn in planRenderers.Where(e => e.Key != null && e.Key.enabled && e.Key.gameObject.activeInHierarchy).OrderBy(e => e.Value).Select(e => e.Key))
-                            {
-                                if (SeeThrough(drawn)) continue;
-                                int rank = stack(drawn.bounds, k => true);
-                                int had;
-                                if (!shifts.TryGetValue(drawn.transform, out had) || rank > had) shifts[drawn.transform] = rank;
-                            }
-                            // Flat renderers alive before the plan at one depth draw in an order that differs between takes
-                            int[] seenBy = new int[32];
-                            Camera[] cameras = Camera.allCameras.Where(c => c.targetTexture == null).ToArray();
-                            for (int c = 0; c < cameras.Length && c < 32; c++)
-                            {
-                                for (int layer = 0; layer < 32; layer++)
-                                {
-                                    if ((cameras[c].cullingMask & (1 << layer)) != 0) seenBy[layer] |= 1 << c;
-                                }
-                            }
-                            float boxLeft = center.x - width * 0.5f, boxRight = center.x + width * 0.5f, boxBottom = center.y - height * 0.5f, boxTop = center.y + height * 0.5f;
-                            foreach (IGrouping<float, KeyValuePair<Renderer, Vector3>> level in scenery.Where(e =>
-                            {
-                                if (e.Key == null || !e.Key.enabled || !e.Key.gameObject.activeInHierarchy || seenBy[e.Key.gameObject.layer] == 0) return false;
-                                Bounds b = e.Key.bounds;
-                                return b.min.z == b.max.z && b.min.x < boxRight && b.max.x > boxLeft && b.min.y < boxTop && b.max.y > boxBottom && !SeeThrough(e.Key);
-                            }).GroupBy(e => e.Key.bounds.min.z))
-                            {
-                                List<Renderer> tied = level.OrderBy(e => e.Value.x).ThenBy(e => e.Value.y).ThenBy(e => e.Key.name, StringComparer.Ordinal).ThenBy(e => SceneCrop.SiblingPath(e.Key.transform), StringComparer.Ordinal).Select(e => e.Key).ToList();
-                                if (tied.Count < 2) continue;
-                                stacked.Clear();
-                                ranks.Clear();
-                                foreach (Renderer drawn in tied)
-                                {
-                                    int rank = stack(drawn.bounds, k => (seenBy[drawn.gameObject.layer] & seenBy[tied[k].gameObject.layer]) != 0);
-                                    if (rank > 0) shifts[drawn.transform] = -rank;
-                                }
-                            }
-                            // A moved transform carries its children, so each moves only by what its nearest moved ancestor has not already given it
-                            Dictionary<Transform, int> given = new Dictionary<Transform, int>();
-                            foreach (KeyValuePair<Transform, int> shift in shifts.OrderBy(s =>
-                            {
-                                int depth = 0;
-                                for (Transform above = s.Key.parent; above != null; above = above.parent) depth++;
-                                return depth;
-                            }))
-                            {
-                                int inherited = 0;
-                                for (Transform up = shift.Key.parent; up != null; up = up.parent)
-                                {
-                                    if (given.TryGetValue(up, out inherited)) break;
-                                }
-                                given[shift.Key] = shift.Value;
-                                if (shift.Value == inherited) continue;
-                                moved.Add(new KeyValuePair<Transform, Vector3>(shift.Key, shift.Key.localPosition));
-                                shift.Key.position -= new Vector3(0f, 0f, (shift.Value - inherited) * TieStep);
-                            }
+                            TieBreak.Move(moved, planRenderers, scenery, center, width, height);
                             crop.Render(center, width, height, backdropOn ? PlainBackdrop.HiddenRenderers() : null);
                         }
                         finally
                         {
-                            // Setting a parented transform's world position rounds its local position
-                            foreach (KeyValuePair<Transform, Vector3> put in moved) put.Key.localPosition = put.Value;
+                            TieBreak.PutBack(moved);
                         }
                         pixels = crop.Read();
                     }
@@ -796,14 +722,6 @@ public class ClipRecorder : MonoBehaviour
         }
     }
 
-    // At equal depth a see-through renderer that writes depth shows one layer where it overlaps its own material
-    private static bool SeeThrough(Renderer drawn)
-    {
-        Material[] materials = drawn.sharedMaterials;
-        return materials.Length > 0 && materials.All(m => m != null && m.shader != null && m.shader.name == "Unlit/Depth Cutout With ColouredImage"
-                                                         && m.HasProperty("_TintColor") && m.GetColor("_TintColor").a < SeeThroughTint);
-    }
-
     private static bool ReadsRealTime(CodeInstruction instruction)
     {
         return (instruction.opcode == OpCodes.Call || instruction.opcode == OpCodes.Callvirt) && Array.IndexOf(RealGetters, instruction.operand as MethodInfo) >= 0;
@@ -896,4 +814,5 @@ public class ClipRecorder : MonoBehaviour
     // #include LevelSeed
     // #include FreshPool
     // #include PhaseClock
+    // #include TieBreak
 }

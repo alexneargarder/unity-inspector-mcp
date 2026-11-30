@@ -27,7 +27,7 @@
 - **`RealClockReaders`** lists the methods whose real-time reads change what the game simulates, counted as in `ClockReaders`.
 - **The fixed step** (`alignStage`): never align from the absolute clocks alone, and never leave the step resized past the plan's first frame.
 - **The random streams**: the plan and shared seeds never coincide; a newly found hit method on a `Block` or `Doodad` type goes on `HitMethods`, and a behaviour alive before the plan that draws for objects other code creates goes on `SharedServices`; every patch goes through the Harmony `Main()` keeps.
-- **The tie-break**, in the recorder's render, moves tied renderers along the camera axis by `TieStep` per rank and puts them back before the readback. Never rank from instance ids or enable order, never move a see-through renderer (`SeeThroughTint`), and keep `TieStep` at two 24-bit depth steps, never more.
+- **The tie-break** (`TieBreak`, `tie-break.cs`), in the recorder's render, moves tied renderers along the camera axis by `TieStep` per rank and puts them back before the readback. Never rank from instance ids or enable order, never rank a renderer above one whose depth it does not overlap, never change the relative depth of two opaque-queue renderers with different run-time materials that overlap at one depth and were both made before the plan or both during it, never move a see-through renderer (`SeeThroughTint`), and keep `TieStep` at two 24-bit depth steps, never more.
 - **Pools** (`FreshPool`, `fresh-pool.cs`): while the clock is held, `EffectPool.Request` always takes the fresh-instance path, and an instance made during the hold is never banked.
 
 ## The level seed
@@ -55,7 +55,7 @@
 `SceneCrop.Render()` (`scene-crop.cs`) is the one render of a box at one pixel per world unit: never resample a screen-sized readback.
 
 - Without a backdrop it renders the game's own screen cameras and puts back each camera's target and projection in the same main-thread action.
-- **The opaque order**: each render, backdrop or not, gives every opaque-queue renderer a camera sees a `sortingOrder` by rank, and puts it back before the readback. Never drop one of Unity's keys or put another ahead of it.
+- **The opaque order**: each render, backdrop or not, gives every opaque-queue renderer a camera sees a `sortingOrder` by rank, and puts it back before the readback. Never drop one of Unity's keys or put another ahead of it, and key a run-time material on its whole instance id.
 
 ## Remote file transfers
 
