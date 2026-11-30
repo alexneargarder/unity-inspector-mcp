@@ -1659,7 +1659,7 @@ test('a run_test_script on an unmoved record keeps its mirror, so an onlyNew rea
   assert.notEqual(remote.callsOf('logSync').at(-1).params.player.known, -1, 'the read after the run fetched the whole log again');
 });
 
-test('read_log on a vanilla game\'s record, or one that cannot be used, says its logs arrive here within about a minute after it ends', { timeout: 30000, skip: !isLinux }, async () => {
+test('read_log on a vanilla game\'s record says only its player log may arrive, and on one that cannot be used names both logs', { timeout: 30000, skip: !isLinux }, async () => {
   const { reader, calls } = watcherReader();
   setProcReader(reader);
   await writeEndpointRecord(instanceDir, { watch: WATCH, state: 'up' });
@@ -1668,12 +1668,13 @@ test('read_log on a vanilla game\'s record, or one that cannot be used, says its
   const config = sessionInstance();
 
   assert.equal(errorText(await call('read_log')), `Error: The game of instance ${SESSION} runs on another machine without mods, ` +
-    `so no inspector there can send its logs. Its logs arrive here within about a minute after it ends, at ${config.playerLog} and ${config.ummLog}.`);
+    `so no inspector there can send its logs. Its player log, when its game writes one, arrives here within about a minute after it ends, ` +
+    `at ${config.playerLog}.`);
 
   await writeEndpointRecord(instanceDir, '{"watch":');
   invalidateGameProcessScan();
   assert.equal(errorText(await call('read_log')), `Error: The game of instance ${SESSION} runs on another machine, and its endpoint ` +
-    `record at ${endpointFile} cannot be used (it is not JSON), so its logs cannot be read there. Its logs arrive here within about a minute after it ends, ` +
+    `record at ${endpointFile} cannot be used (it is not JSON), so its logs cannot be read there. The logs its game wrote arrive here within about a minute after it ends, ` +
     `at ${config.playerLog} and ${config.ummLog}.`);
   onlyWatcherStats(calls);
 });
@@ -1691,8 +1692,8 @@ test('read_log once the record is gone and the logs are not copied yet says they
   const text = errorText(await call('read_log'));
   assert.match(text, new RegExp(`No log file for instance ${SESSION} yet`));
   assert.ok(text.includes(config.playerLog) && text.includes(config.ummLog), text);
-  assert.ok(text.endsWith("The player log appears once the instance's game has started, and Unity Mod Manager's log only in a game with mods; " +
-    'for a game on another machine both arrive within about a minute after it ends.'), text);
+  assert.ok(text.endsWith("Each appears only once the instance's game writes it, Unity Mod Manager's log only in a game with mods; " +
+    'for a game on another machine those its game wrote arrive within about a minute after it ends.'), text);
 });
 
 test('a run_test_script whose record goes mid-run says its lines were not fetched, naming where its logs arrive, and carries the crash log from launch.log', { timeout: 60000, skip: !isLinux }, async (t) => {
@@ -1739,7 +1740,7 @@ test('a run_test_script whose record goes mid-run says its lines were not fetche
   assert.match(run.cleanupSkipped, /^the game is gone \(Connection closed — game likely crashed\)/);
   // No sync after the steps reached the game, so a delta from the mirror would read as a run that logged nothing
   assert.equal(run.logs.error, `the game of instance ${SESSION} ended before its logs were synced after the run, so the run's lines ` +
-    `were not fetched: its logs arrive here within about a minute after it ends, at ${config.playerLog} and ${config.ummLog}`);
+    `were not fetched: the logs its game wrote arrive here within about a minute after it ends, at ${config.playerLog} and ${config.ummLog}`);
   assert.equal(run.logs.summary, undefined, JSON.stringify(run.logs));
   assert.deepEqual(run.logs.crashLog, { path: launchLog, lines: ['Caught fatal signal - signo:11'] });
   onlyWatcherStats(calls.slice(0, removedAt));

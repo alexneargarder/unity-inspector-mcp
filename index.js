@@ -403,12 +403,11 @@ async function instanceLogPaths(config) {
 
 function placedLogsRefusal(config) {
   const why = config.placed.problem
-    ? `, and its endpoint record at ${config.placed.file} cannot be used (${config.placed.problem}), so its logs cannot be read there`
-    : ' without mods, so no inspector there can send its logs';
-  return new Error(
-    `${capitalized(targetDescription())} runs on another machine${why}. Its logs arrive here within about a minute after it ends, ` +
-    `at ${config.playerLog} and ${config.ummLog}.`
-  );
+    ? `, and its endpoint record at ${config.placed.file} cannot be used (${config.placed.problem}), so its logs cannot be read there. ` +
+      `The logs its game wrote arrive here within about a minute after it ends, at ${config.playerLog} and ${config.ummLog}`
+    : ' without mods, so no inspector there can send its logs. Its player log, when its game writes one, arrives here within ' +
+      `about a minute after it ends, at ${config.playerLog}`;
+  return new Error(`${capitalized(targetDescription())} runs on another machine${why}.`);
 }
 
 async function withHeldMirror(use) {
@@ -856,8 +855,8 @@ async function logNotFoundError() {
     return new Error(
       `No log file for instance ${config.id} yet. These two are the only ones this server reads ` +
       `for it:\n  ${displays.join('\n  ')}\n` +
-      `The player log appears once the instance's game has started, and Unity Mod Manager's log only in a game with mods; ` +
-      `for a game on another machine both arrive within about a minute after it ends.`
+      `Each appears only once the instance's game writes it, Unity Mod Manager's log only in a game with mods; ` +
+      `for a game on another machine those its game wrote arrive within about a minute after it ends.`
     );
   }
   if (override) {
@@ -4209,7 +4208,7 @@ async function callTool(request, signal) {
               ...(endpoint && config.placed
                 ? {
                     unfetchedLogs: `${targetDescription()} ended before its logs were synced after the run, so the run's lines ` +
-                      `were not fetched: its logs arrive here within about a minute after it ends, at ${config.playerLog} and ${config.ummLog}`,
+                      `were not fetched: the logs its game wrote arrive here within about a minute after it ends, at ${config.playerLog} and ${config.ummLog}`,
                   }
                 : {}),
               toolArguments: toolArguments(),

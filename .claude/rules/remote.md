@@ -17,7 +17,7 @@ paths:
 
 A game on another machine, reached through an ssh tunnel on loopback or at a LAN address. User-facing setup is `docs/remote-game.md`.
 
-An instance whose configured launcher runs its game on another machine is reached through its endpoint record instead (`placed` on its config, never `remote`; `instances.md`): it takes the Screenshots, Logs, `run_test_script`, `capture_animations` and `run-script.js` rules below while the record has an address, and nothing else here.
+An instance whose configured launcher runs its game where this machine cannot read its files is reached through its endpoint record instead (`placed` on its config, never `remote`; `instances.md`): it takes the Screenshots, Logs, `run_test_script`, `capture_animations` and `run-script.js` rules below while the record has an address, and nothing else here.
 
 ## Declaration
 
@@ -87,7 +87,7 @@ An instance whose configured launcher runs its game on another machine is reache
 
 - On a target with a mirror the logs are synced before the snapshot, after the run, and again after the UMM flush wait; a failed refresh makes `logs` `{error: "log refresh failed: …"}`.
 - Game-gone on a remote target rests on step failures matching `REMOTE_GONE_MESSAGE`, never the process table; a gone remote game's `logs` is an error saying its log was not fetched.
-- On an instance with an endpoint record, game-gone comes from the record's liveness. A game gone before the sync after the steps makes `logs` an error naming the instance's two local log paths, where its logs arrive within about a minute; `crashLog` comes from the game's output in the local `launch.log`, absent when the launcher appends that output only after removing the record.
+- On an instance with an endpoint record, game-gone comes from the record's liveness, which can read running for up to about a minute after the game exits while the launcher copies its files back. A game gone before the sync after the steps makes `logs` an error naming the instance's two local log paths, where the logs its game wrote arrive within about a minute; `crashLog` comes from the game's output in the local `launch.log`, absent when the launcher appends that output only after removing the record or has none.
 
 ## capture_animations
 

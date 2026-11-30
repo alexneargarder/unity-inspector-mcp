@@ -53,7 +53,7 @@ paths:
 
 ## An instance on another machine
 
-- The launcher may run the game elsewhere and write an endpoint record. The target stays `instance`, so claim, launch, restart, stop, remove and the failure tail still go through the local directory and the launcher.
+- The launcher may run the game where this machine cannot see its process or read its files, and write an endpoint record. The target stays `instance`, so claim, launch, restart, stop, remove and the failure tail still go through the local directory and the launcher.
 - `parseEndpointRecord()` checks `host`, `port` and `tokenFile` by the declared remote's rules: a null field is absent, none of the three is a vanilla game's record, some but not all a broken one. Callers take it from `readEndpointRecord()`, which also sets it as `placed` on the memoized instance config, the field the client, `noPortMessage()` and the log readers read.
 - **Liveness**: `up` with a live, non-zombie `watch` pid whose start time matches is running, any other record unknown, no record the local scan; no `game.pid` beside a record is read. Any record counts as owned, so the instance is adopted after `restart_server` or a crash respawn.
 - **A placed instance's address**: only while the record has one, the port, the token file and the client's host come from it, reread on every connect, so a command after the record moved goes to the new address and a call whose record goes mid-call stays on the last host. The socket is keyed on host and port, so a changed address, or a local game on the same port number, gets a fresh socket.
