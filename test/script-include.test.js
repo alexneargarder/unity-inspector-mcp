@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { INCLUDE_SOURCES, LEVEL_SEED_HOOK_ID, LEVEL_SEED_RESTORE_SLOT, LEVEL_SEED_UNHOOK_CODE, classSource, includeClasses } = await import('../lib/script-include.js');
+const { INCLUDE_SOURCES, LEVEL_SEED_RESIDENT_SLOT, LEVEL_SEED_RESTORE_SLOT, LEVEL_SEED_UNHOOK_CODE, classSource, includeClasses } = await import('../lib/script-include.js');
 
 const NAMES = ['PlainBackdrop', 'SceneCrop'];
 const script = (tail) => `public class Host : MonoBehaviour\n{\n    private int field;\n${tail}}\n`;
@@ -27,7 +27,7 @@ test('the LevelSeed include expands to a class seeding both of the game\'s rando
   assert.match(seed, /public static void Set\(int seed\)/);
   assert.match(seed, /global::Networking\.Networking\.SetSeed\(seed\)/);
   assert.match(seed, /typeof\(NonDeterministicRandom\), "random"/);
-  assert.ok(seed.includes(`public const string HookId = "${LEVEL_SEED_HOOK_ID}";`), 'the server removes the hook under the id the class patches with');
+  assert.ok(seed.includes(`public const string ResidentSlot = "${LEVEL_SEED_RESIDENT_SLOT}";`), 'the server deactivates the resident the class names');
   assert.ok(seed.includes(`public const string RestoreSlot = "${LEVEL_SEED_RESTORE_SLOT}";`), 'the server restores what Set held from the slot the class fills');
 });
 
@@ -41,7 +41,10 @@ test('LevelSeed puts the statics no level load resets back to their launch value
     assert.ok(seed.includes(`"${entry}"`), entry);
   }
   assert.match(seed, /if \(type == null && mods\) continue;[\s\S]*if \(field == null \|\| !field\.IsStatic\) throw new Exception\("no static field "/, 'a mod that is absent is skipped, a member that is gone fails');
-  assert.ok(set.indexOf('ResolveStatics(LaunchStatics') < set.indexOf('SetSeed(seed)'), 'Set checks every entry before it changes anything');
+  const own = seed.slice(seed.indexOf('public static void Set(int seed)'), seed.indexOf('public static string InstallStep('));
+  assert.ok(own.indexOf('RunInstall(-1)') > 0 && own.indexOf('RunInstall(-1)') < own.indexOf('SetSeed(seed)'), 'Set finishes the install, whose first stage checks every entry, before it changes anything');
+  assert.match(seed, /InstallStages = \{ ResolveInstall, /);
+  assert.match(seed, /private static bool ResolveInstall\(Func<bool> tick\)\n\s*\{\n\s*launchFields\.Clear\(\);[\s\S]*ResolveStatics\(LaunchStatics, false, launchFields, launchValues\);/);
   assert.doesNotMatch(set, /launchFields\[i\]\.SetValue/, 'nothing is reset while the level before the seeded load still runs');
   assert.ok(awake.indexOf('launchFields[i].SetValue(null, launchValues[i])') > awake.indexOf('replayPending = false;'));
   assert.match(awake, /if \(!World\.Generation\.MapGenV4\.ProcGenGameMode\.isEnabled \|\| GameState\.Instance\.loadMode != MapLoadMode\.Generated\)\n\s*\{\n\s*for \(int i = 0; i < rogueforceFields\.Count; i\+\+\)/,
@@ -66,11 +69,17 @@ test('LevelSeed holds the run-start state once per run and pins the Swap Bros se
   assert.match(set, /^public static void Set\(int seed\)[\s\S]*Hold\(\);/, 'Set holds and pins itself when no run start was held');
   assert.doesNotMatch(set, /selection\[i\] = rambro/, 'a selection the run\'s steps made stays');
   assert.match(restore, /if \(!clearedSlots\[i\] \|\| HeroController\.IsPlayerPlaying\(i\) \|\| HeroController\.players\[i\] != null\) continue;/, 'only a slot the seeded load cleared, while still empty, is put back');
-  assert.match(set, /hook\.Patch\(AccessTools\.Method\(typeof\(PlayerProgress\), "Save"\), prefix: new HarmonyMethod\(AccessTools\.Method\(typeof\(LevelSeed\), "SkipSave"\)\)\);/,
-    'under the hook id, so the removal takes it out');
-  assert.match(LEVEL_SEED_UNHOOK_CODE, new RegExp(`^try \\{ var restore = System\\.AppDomain\\.CurrentDomain\\.GetData\\("${LEVEL_SEED_RESTORE_SLOT.replace(/\./g, '\\.')}"\\) as System\\.Action; if \\(restore != null\\) restore\\(\\); `
-    + `System\\.AppDomain\\.CurrentDomain\\.SetData\\("${LEVEL_SEED_RESTORE_SLOT.replace(/\./g, '\\.')}", null\\); \\} finally \\{ new HarmonyLib\\.Harmony\\("${LEVEL_SEED_HOOK_ID.replace(/\./g, '\\.')}"\\)\\.UnpatchAll`),
-    'the removal restores what was held, then takes the hook out even when the restore throws');
+  assert.equal(seed.match(/LoadedType\("Swap_Bros_Mod\.Main"\)/g).length, 1, 'a run walks the assemblies for Swap Bros Mod once');
+  assert.match(hold, /Type swap = LoadedType\("Swap_Bros_Mod\.Main"\);[\s\S]*swapMain = swap;\n\s*int\[\] selection = SwapSelection\(swap\);/);
+  assert.match(restore, /Array\.Copy\(savedSwapSelection, SwapSelection\(swapMain\), savedSwapSelection\.Length\);/, 'the restore reads the selection through the type its run\'s hold found');
+  assert.match(set, /PatchOnce\(hook, spawnTargets, unrebuiltUnits, AccessTools\.Method\(typeof\(PlayerProgress\), "Save"\), new HarmonyMethod\(AccessTools\.Method\(typeof\(LevelSeed\), "SkipSave"\)\), null, null\)/,
+    'under the hook id');
+  const esc = (text) => text.replace(/[.()[\]{}]/g, '\\$&');
+  assert.match(LEVEL_SEED_UNHOOK_CODE, new RegExp(`^try \\{ var restore = System\\.AppDomain\\.CurrentDomain\\.GetData\\("${esc(LEVEL_SEED_RESTORE_SLOT)}"\\) as System\\.Action; if \\(restore != null\\) restore\\(\\); `
+    + `System\\.AppDomain\\.CurrentDomain\\.SetData\\("${esc(LEVEL_SEED_RESTORE_SLOT)}", null\\); \\} finally \\{ var resident = System\\.AppDomain\\.CurrentDomain\\.GetData\\("${esc(LEVEL_SEED_RESIDENT_SLOT)}"\\) as object\\[\\]; `
+    + `if \\(resident != null\\) \\(\\(System\\.Type\\)resident\\[1\\]\\)\\.GetMethod\\("Deactivate"\\)\\.Invoke\\(null, null\\); \\}$`),
+    'the removal restores what was held, then deactivates the resident even when the restore throws');
+  assert.doesNotMatch(LEVEL_SEED_UNHOOK_CODE, /Unpatch|Harmony/, 'the removal never unpatches');
 });
 
 test('LevelSeed seeds the particle systems a seeded level loads and makes, the recorder and the sweep those they make, and each release comes before its clock guard', () => {
@@ -78,7 +87,7 @@ test('LevelSeed seeds the particle systems a seeded level loads and makes, the r
   const level = seed.slice(seed.indexOf('private static void SeedLevelParticles('), seed.indexOf('private static uint LevelParticleSeed('));
   assert.match(level, /if \(system\.gameObject\.scene == level && system\.useAutoRandomSeed\) Reseed\(system, LevelParticleSeed\("scene:" \+ ParticlePath\(system\.transform\)\)\);/,
     'only the level\'s own scene instances that draw their own seed');
-  assert.match(seed, /private static void EndCreation\(object __state, UnityEngine\.Object __result\)\n\s*\{\n.*\n\s*if \(particlesKeyed\) SeedParticles\(__result, system => LevelParticleSeed\("made:" \+ system\.name\)\);/);
+  assert.match(seed, /private static void EndCreation\(object __state, UnityEngine\.Object __result\)\n\s*\{\n.*\n\s*if \(active && particlesKeyed\) SeedParticles\(__result, system => LevelParticleSeed\("made:" \+ system\.name\)\);/);
 
   const recorder = readFileSync(new URL('../lib/clip-recorder.cs', import.meta.url), 'utf-8');
   assert.match(recorder, /GameObject created = ObjectOf\(__result\);\n\s*if \(created == null\) return;\n\s*LevelSeed\.SeedParticles\(created, /, 'the recorder seeds what the plan creates');
@@ -109,19 +118,19 @@ test('LevelSeed gives every particle system it, the recorder or the sweep seeded
 
 test('LevelSeed seeds every declared Awake and Start of a unit, their own draws apart from what they call or create', () => {
   const seed = classSource('LevelSeed');
-  assert.match(seed, /hook\.UnpatchAll\(HookId\);\n.*"SkipSave".*\n\s+SeedSpawns\(hook, seed, true\);/, 'a level load keys each spawn by its position too');
-  assert.match(seed, /public static void SeedSpawns\(Harmony hook, int salt, bool byPosition\)/, 'a sweep patches through its own script\'s Harmony');
+  assert.match(seed, /private static bool InstallHooks\(Func<bool> tick\)\n\s*\{\n\s*Harmony hook = new Harmony\(HookId\);\n\s*int before = unrebuiltUnits\.Count;\n\s*PatchSpawns\(hook, true, unrebuiltUnits\);/, 'a level load keys each spawn by its position too');
+  assert.match(seed, /ResetSpawns\(seed, true\);\n\s*StartLevelClock\(\);/);
+  assert.match(seed, /PatchSpawns\(hook, false, unrebuiltUnits\);\n\s*PinVariant\(hook, unrebuiltUnits\);/, 'the sweep keys its spawns by class alone');
   assert.match(seed, /typeof\(TestVanDammeAnim\)\.IsAssignableFrom\(type\)[\s\S]*new\[\] \{ "Awake", "Start" \}/);
-  assert.match(seed, /prefix: seed, finalizer: end, transpiler: own/);
-  assert.match(seed, /"Instantiate", overload\), prefix: isolate, finalizer: restore/);
-  assert.match(seed, /typeof\(GameObject\), "AddComponent", new\[\] \{ typeof\(Type\) \}\), prefix: isolate, finalizer: restore/);
+  assert.match(seed, /PatchOnce\(hook, patched, added, method, seed, end, own\)/);
+  assert.match(seed, /foreach \(Type\[\] overload in InstantiateOverloads\)\n\s*\{\n\s*PatchOnce\(hook, spawnTargets, added, AccessTools\.Method\(typeof\(UnityEngine\.Object\), "Instantiate", overload\), isolate, restore, null\);\n\s*\}\n\s*PatchOnce\(hook, spawnTargets, added, AccessTools\.Method\(typeof\(GameObject\), "AddComponent", new\[\] \{ typeof\(Type\) \}\), isolate, restore, null\);/);
   assert.doesNotMatch(seed, /"Instantiate", new\[\] \{ typeof\(T\)|MakeGenericMethod/, 'no closed generic Instantiate<T> is patched');
 });
 
 test('LevelSeed seeds each spawn\'s flex power draw, BroMaker\'s found by name, keyed by method, player and count', () => {
   const seed = classSource('LevelSeed');
-  assert.match(seed, /hook\.Patch\(AccessTools\.Method\(typeof\(Player\), "InstantiateHero"\), prefix: flex, finalizer: endFlex, transpiler: own\);/);
-  assert.match(seed, /LoadedType\("BroMakerLib\.Loaders\.LoadHero"\);\n\s*System\.Reflection\.MethodInfo assign = loadHero == null \? null : AccessTools\.Method\(loadHero, "AssignFlexPower"\);\n\s*if \(assign != null\) hook\.Patch\(assign, prefix: flex, finalizer: endFlex, transpiler: own\);/,
+  assert.match(seed, /PatchOnce\(hook, spawnTargets, added, AccessTools\.Method\(typeof\(Player\), "InstantiateHero"\), flex, endFlex, own\);/);
+  assert.match(seed, /LoadedType\("BroMakerLib\.Loaders\.LoadHero"\);\n\s*System\.Reflection\.MethodInfo assign = loadHero == null \? null : AccessTools\.Method\(loadHero, "AssignFlexPower"\);\n\s*if \(assign != null\) PatchOnce\(hook, spawnTargets, added, assign, flex, endFlex, own\);/,
     'a game without BroMaker gets the game\'s own draw seeded alone');
   assert.match(seed, /string key = CountedKey\(__originalMethod\.Name \+ ":" \+ \(heroSpawn \?\? "P" \+ \(hero != null \? hero\.playerNum : \(int\)__args\[1\]\)\)\);\n\s*UnityEngine\.Random\.State outside = UnityEngine\.Random\.state;\n\s*UnityEngine\.Random\.InitState\(Hash\(key\)\);\n\s*ownStreams\.Add\(UnityEngine\.Random\.state\);\n\s*UnityEngine\.Random\.state = outside;/,
     'only the method\'s own draws take the seeded stream, and the game\'s state is left as it was');
@@ -130,11 +139,11 @@ test('LevelSeed seeds each spawn\'s flex power draw, BroMaker\'s found by name, 
 
 test('LevelSeed keys a level\'s bro spawns by player and that player\'s spawn count, never by class count', () => {
   const seed = classSource('LevelSeed');
-  assert.match(seed, /if \(byPosition\)\n\s*\{\n\s*hook\.Patch\(AccessTools\.Method\(typeof\(Player\), "SpawnHero"\), prefix: new HarmonyMethod\(AccessTools\.Method\(typeof\(LevelSeed\), "EnterHeroSpawn"\)\),\n\s*finalizer: new HarmonyMethod\(AccessTools\.Method\(typeof\(LevelSeed\), "LeaveHeroSpawn"\)\)\);/,
+  assert.match(seed, /if \(byPosition\)\n\s*\{\n\s*PatchOnce\(hook, spawnTargets, added, AccessTools\.Method\(typeof\(Player\), "SpawnHero"\), new HarmonyMethod\(AccessTools\.Method\(typeof\(LevelSeed\), "EnterHeroSpawn"\)\),\n\s*new HarmonyMethod\(AccessTools\.Method\(typeof\(LevelSeed\), "LeaveHeroSpawn"\)\), null\);/,
     'only a level seed counts hero spawns; the sweep\'s hook keeps class-alone keys');
-  assert.match(seed, /heroSpawns\.Clear\(\);\n\s*heroSpawn = null;/, 'the count starts again at every SeedSpawns');
-  assert.match(seed, /__state = heroSpawn;\n\s*int earlier;\n\s*heroSpawns\.TryGetValue\(__instance\.playerNum, out earlier\);\n\s*heroSpawns\[__instance\.playerNum\] = earlier \+ 1;\n\s*heroSpawn = "P" \+ __instance\.playerNum \+ "\/" \+ earlier;/);
-  assert.match(seed, /private static void LeaveHeroSpawn\(string __state\)\n\s*\{\n\s*heroSpawn = __state;/);
+  assert.match(seed, /heroSpawns\.Clear\(\);\n\s*heroSpawn = null;/, 'the count starts again at every SeedSpawns gate-on');
+  assert.match(seed, /__state = heroSpawn;\n\s*if \(!active\) return;\n\s*int earlier;\n\s*heroSpawns\.TryGetValue\(__instance\.playerNum, out earlier\);\n\s*heroSpawns\[__instance\.playerNum\] = earlier \+ 1;\n\s*heroSpawn = "P" \+ __instance\.playerNum \+ "\/" \+ earlier;/);
+  assert.match(seed, /private static void LeaveHeroSpawn\(string __state\)\n\s*\{\n\s*if \(active\) heroSpawn = __state;/);
   assert.match(seed, /GetType\(\)\.FullName\n\s*\+ \(heroSpawn != null \? ":" \+ heroSpawn : keyByPosition \? "@"/, 'a unit created inside SpawnHero takes the spawn\'s key in place of its position');
 });
 
@@ -147,7 +156,10 @@ test('LevelSeed empties the effect pools\' banks at the seeded load only', () =>
   assert.match(awake, /Pools\.GetValue\(owner\) as Dictionary<UnityEngine\.Object, Effects\.EffectPool>;[\s\S]*PoolBank\.GetValue\(pool\)[\s\S]*bank\.Clear\(\);/);
   assert.doesNotMatch(awake, /_alive|DestroyAll|ReturnAll/, 'live effects are left to their holders');
   const set = seed.slice(seed.indexOf('public static void Set(int seed)'), seed.indexOf('public static void SeedSpawns('));
-  assert.doesNotMatch(set, /PoolBank|lastReplayedLevelKey/, 'a Set whose load never lands changes nothing on the current level');
+  assert.doesNotMatch(set, /PoolBank|replayKey\.SetValue/, 'a Set whose load never lands changes nothing on the current level');
+  assert.match(set, /Type replay = LoadedType\("Utility_Mod\.HarmonyPatches"\);\n\s*replayKey = replay == null \? null : AccessTools\.Field\(replay, "lastReplayedLevelKey"\);/, 'resolved in the install, once per resident');
+  assert.match(awake, /if \(replayKey != null\) replayKey\.SetValue\(null, ""\);/);
+  assert.doesNotMatch(awake, /TypeByName|LoadedType|AccessTools\.|GetAssemblies/, 'the prefix, which runs on every seeded run, looks nothing up');
 });
 
 test('LevelSeed pins every BroMaker variant pick, found by name', () => {
@@ -156,8 +168,8 @@ test('LevelSeed pins every BroMaker variant pick, found by name', () => {
     'a game without BroMaker gets the seeding alone');
   assert.match(seed, /!hero\.IsAssignableFrom\(type\)\) continue;\n\s*System\.Reflection\.MethodInfo method = type\.GetMethod\("GetVariant", Declared, null, Type\.EmptyTypes, null\);/,
     'every GetVariant declared on CustomHero or a subclass, so an override (Brostbuster\'s) is pinned too');
-  assert.match(seed, /AccessTools\.Method\(typeof\(LevelSeed\), "PinnedVariant"\)\);[\s\S]*hook\.Patch\(method, prefix: pinned\);/);
-  assert.match(seed, /private static bool PinnedVariant\(ref int __result\)\n\s*\{\n\s*__result = pinnedVariant;\n\s*return false;/, 'the pick never runs, so no live instance steers it');
+  assert.match(seed, /AccessTools\.Method\(typeof\(LevelSeed\), "PinnedVariant"\)\);[\s\S]*PatchOnce\(hook, spawnTargets, added, method, pinned, null, null\);/);
+  assert.match(seed, /private static bool PinnedVariant\(ref int __result\)\n\s*\{\n\s*if \(!active\) return true;\n\s*__result = pinnedVariant;\n\s*return false;/, 'while the gate is on the pick never runs, so no live instance steers it');
 });
 
 test('includeClasses takes a CRLF script, keeping each replaced line\'s carriage return as a multiline replace does', () => {

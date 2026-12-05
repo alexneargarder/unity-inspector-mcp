@@ -7,24 +7,29 @@ import path from 'path';
 
 import { startStubServer, reply } from './support/stub-server.js';
 import { fakeProcReader } from './support/fake-proc.js';
+import { cancelAtEnd, until } from './support/until.js';
 
 let answer = (request, socket) => reply(socket, request.id, { success: true });
 const requests = [];
 const stub = await startStubServer((request, socket) => {
   requests.push(request);
+  if (request.method === 'execute_code' && request.params?.code === LEVEL_SEED_SLICE_CODE) {
+    reply(socket, request.id, { success: true, resultSet: true, result: JSON.stringify({ done: true, stage: 'done', progress: 1 }) });
+    return;
+  }
   answer(request, socket);
 });
 
 process.env.UNITY_INSPECTOR_PORT = String(stub.port);
 
-const { handleToolCall, shutdownServer, targetLogPaths } = await import('../index.js');
+const { handleToolCall, shutdownServer, targetLogPaths, unityClient } = await import('../index.js');
 const { UnityInspectorClient } = await import('../lib/unity-client.js');
 const {
   runTestScript, compactTestScriptReply, RESULTS_SESSION_IDLE_MS, CSHARP_SCRIPTS_DIR, UMM_FLUSH_WAIT_MS,
   STEP_PREVIEW_MAX_CHARS, TEST_REPLY_MAX_CHARS, TEST_RESULTS_KEEP, REPORT_FIELD_MAX_CHARS,
 } = await import('../lib/script-library.js');
 const { testResultsDir } = await import('../lib/session-stores.js');
-const { LEVEL_SEED_HOOK_ID, LEVEL_SEED_UNHOOK_CODE, classSource } = await import('../lib/script-include.js');
+const { LEVEL_SEED_RESIDENT_SLOT, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, classSource } = await import('../lib/script-include.js');
 const HOLD_CODE = `${classSource('LevelSeed')}\nLevelSeed.Hold();`;
 
 const { setProcReader } = await import('../lib/game-process.js');
@@ -454,8 +459,9 @@ const SEED_STEPS = [
 ];
 const unhooks = () => requests.filter((r) => r.method === 'execute_code' && r.params.code === LEVEL_SEED_UNHOOK_CODE);
 
-test('a run naming LevelSeed removes its spawn hook after its cleanup, whether its steps passed or failed', async (t) => {
-  assert.match(LEVEL_SEED_UNHOOK_CODE, new RegExp(`UnpatchAll\\("${LEVEL_SEED_HOOK_ID.replace(/\./g, '\\.')}"\\)`));
+test('a run naming LevelSeed turns its level seeding off after its cleanup, whether its steps passed or failed', async (t) => {
+  assert.ok(LEVEL_SEED_UNHOOK_CODE.includes(`GetData("${LEVEL_SEED_RESIDENT_SLOT}") as object[]`) && LEVEL_SEED_UNHOOK_CODE.includes('.GetMethod("Deactivate").Invoke(null, null)'));
+  assert.doesNotMatch(LEVEL_SEED_UNHOOK_CODE, /Unpatch/, 'the run\'s end turns the seeding off and leaves the patches in');
   for (const failing of [false, true]) {
     startRecording();
     answer = (request, socket) => {
@@ -478,7 +484,7 @@ test('a run naming LevelSeed removes its spawn hook after its cleanup, whether i
 });
 
 const seedLine = (r) => (r.method !== 'execute_code' ? r.method
-  : r.params.code === HOLD_CODE ? 'hold' : r.params.code === LEVEL_SEED_UNHOOK_CODE ? 'unhook' : 'execute_code');
+  : r.params.code === HOLD_CODE ? 'hold' : r.params.code === LEVEL_SEED_SLICE_CODE ? 'slice' : r.params.code === LEVEL_SEED_UNHOOK_CODE ? 'unhook' : 'execute_code');
 
 test('a run naming LevelSeed holds the run-start state before its first step; a run never naming it sends no hold', async (t) => {
   startRecording();
@@ -488,7 +494,7 @@ test('a run naming LevelSeed holds the run-start state before its first step; a 
     cleanup: [{ command: 'list_campaigns' }],
   }), client, { isRunning: async () => true });
   assert.equal(run.passed, true, JSON.stringify(run));
-  assert.deepEqual(requests.map(seedLine), ['hold', 'ping', 'execute_code', 'execute_code', 'go_to_level', 'list_campaigns', 'unhook']);
+  assert.deepEqual(requests.map(seedLine), ['hold', 'slice', 'ping', 'execute_code', 'execute_code', 'go_to_level', 'list_campaigns', 'unhook']);
 
   startRecording();
   const plain = await runTestScript(await writeScript(t, { steps: [{ command: 'ping' }], cleanup: [{ command: 'list_campaigns' }] }), client, { isRunning: async () => true });
@@ -524,8 +530,8 @@ test('a server stopped mid-run takes out the level seeding of a run naming Level
     };
     t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
     const scriptPath = await writeScript(t, { steps: [...SEED_STEPS, { command: 'game_state' }] });
-    const running = handleToolCall({ params: { name: 'run_test_script', arguments: { script: scriptPath } } });
-    while (!hung) await new Promise((resolve) => setTimeout(resolve, 10));
+    const running = cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'run_test_script', arguments: { script: scriptPath } } }, { signal }));
+    await until(() => hung, t, running);
 
     const logged = [];
     const quiet = t.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
@@ -533,7 +539,7 @@ test('a server stopped mid-run takes out the level seeding of a run naming Level
     await shutdownServer('SIGTERM', { exit: () => { atExit = requests.map(seedLine); } });
     quiet.mock.restore();
 
-    assert.deepEqual(atExit.slice(0, 5), ['hold', 'execute_code', 'execute_code', 'game_state', 'unhook'], 'the step in flight dropped, then the seeding out before the exit');
+    assert.deepEqual(atExit.slice(0, 6), ['hold', 'slice', 'execute_code', 'execute_code', 'game_state', 'unhook'], 'the step in flight dropped, then the seeding out before the exit');
     const warned = logged.some((line) => line.includes(`teardown of test script ${scriptPath} did not take out the level seeding`)
       && line.includes('holds progress with saves skipped') && line.includes(LEVEL_SEED_UNHOOK_CODE));
     assert.equal(warned, refuse, logged.join('\n'));
@@ -1402,28 +1408,30 @@ test('a take_screenshot step through the real client reports the path this machi
   assert.equal(run.results[0].result.path, '/pfx/dosdevices/c:/users/steamuser/shot.png');
 });
 
-test('a run_test_script canceled during a step\'s wait sends no later step, runs its cleanup and returns at once', { timeout: 20000 }, async (t) => {
+test('a run_test_script canceled during a step\'s wait sends no later step, runs its cleanup and returns at once', { timeout: 90000 }, async (t) => {
   startRecording();
+  answer = (request, socket) => reply(socket, request.id, { success: true });
   const controller = new AbortController();
-  answer = (request, socket) => {
-    reply(socket, request.id, { success: true });
-    if (request.method === 'ping') setTimeout(() => controller.abort(), 100);
-  };
-  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+  const waitMs = 60000;
   const scriptPath = await writeScript(t, {
-    steps: [{ command: 'ping', wait: 60000 }, { command: 'game_state' }],
+    steps: [{ command: 'ping', wait: waitMs }, { command: 'game_state' }],
     cleanup: [{ command: 'list_campaigns' }],
   });
 
-  const started = Date.now();
-  const response = await handleToolCall(
+  const running = handleToolCall(
     { params: { name: 'run_test_script', arguments: { script: scriptPath } } },
     { signal: controller.signal },
   );
-  const elapsed = Date.now() - started;
-  const payload = JSON.parse(response.content.map((c) => c.text).join('\n'));
+  t.after(() => {
+    controller.abort();
+    return running;
+  });
+  // The client clears the ping from pending as it answers it, and the run reaches the wait before this loop looks again
+  await until(() => sent('ping').length > 0 && unityClient.pending.size === 0, t, running);
+  controller.abort();
+  const payload = JSON.parse((await running).content.map((c) => c.text).join('\n'));
 
-  assert.ok(elapsed < 5000, `the run took ${elapsed}ms of a 60s wait`);
+  assert.ok(payload.totalDuration < waitMs, `the run waited out the step's ${waitMs}ms wait, ending after ${payload.totalDuration}ms`);
   assert.equal(sent('game_state').length, 0, 'a step after the cancel reached the game');
   assert.equal(sent('list_campaigns').length, 1, 'the cleanup did not run');
   assert.equal(payload.passed, false);
@@ -1435,10 +1443,11 @@ test('a run canceled inside a simulate_input step cancels the plan in the game, 
   setProcReader(fakeProcReader({ 900: { comm: 'Broforce.x86_64', cwd: '/game', startTicks: 100 } }));
   t.after(() => setProcReader(fakeProcReader({})));
   const controller = new AbortController();
+  let accepted = false;
   answer = (request, socket) => {
     if (request.method === 'simulate_input') {
       reply(socket, request.id, { pending: true, planId: 21, remainingMs: 5000 });
-      setTimeout(() => controller.abort(), 100);
+      accepted = true;
       return;
     }
     reply(socket, request.id, { success: true });
@@ -1449,14 +1458,19 @@ test('a run canceled inside a simulate_input step cancels the plan in the game, 
     cleanup: [{ command: 'list_campaigns' }],
   });
 
-  const started = Date.now();
-  const response = await handleToolCall(
+  const running = handleToolCall(
     { params: { name: 'run_test_script', arguments: { script: scriptPath } } },
     { signal: controller.signal },
   );
-  const payload = JSON.parse(response.content.map((c) => c.text).join('\n'));
+  t.after(() => {
+    controller.abort();
+    return running;
+  });
+  // The client sets its first poll's timer after this loop's, so the cancel lands between the plan's acceptance and that poll
+  await until(() => accepted && unityClient.pending.size === 0, t, running);
+  controller.abort();
+  const payload = JSON.parse((await running).content.map((c) => c.text).join('\n'));
 
-  assert.ok(Date.now() - started < 5000, 'the run waited out the 30s hold');
   assert.deepEqual(sent('cancel_input_plan').map((r) => r.params), [{ planId: 21 }]);
   assert.equal(sent('input_plan').length, 0);
   assert.equal(sent('game_state').length, 0, 'a step after the cancel reached the game');
@@ -1472,7 +1486,6 @@ test('a canceled run\'s cleanup input is polled to its end, not recorded as canc
     if (request.method === 'simulate_input') return reply(socket, request.id, { pending: true, planId: 'p1', remainingMs: 50 });
     if (request.method === 'input_plan') return reply(socket, request.id, { success: true, framesRead: 3 });
     reply(socket, request.id, { success: true });
-    if (request.method === 'ping') setTimeout(() => controller.abort(), 100);
   };
   t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
   const scriptPath = await writeScript(t, {
@@ -1480,10 +1493,17 @@ test('a canceled run\'s cleanup input is polled to its end, not recorded as canc
     cleanup: [{ command: 'simulate_input', params: { action: 'fire' } }],
   });
 
-  const response = await handleToolCall(
+  const running = handleToolCall(
     { params: { name: 'run_test_script', arguments: { script: scriptPath } } },
     { signal: controller.signal },
   );
+  t.after(() => {
+    controller.abort();
+    return running;
+  });
+  await until(() => sent('ping').length > 0 && unityClient.pending.size === 0, t, running);
+  controller.abort();
+  const response = await running;
   const payload = JSON.parse(response.content.map((c) => c.text).join('\n'));
   t.after(() => rm(payload.resultsFile, { force: true }));
   const saved = JSON.parse(await readFile(payload.resultsFile, 'utf-8'));

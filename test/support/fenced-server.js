@@ -13,3 +13,7 @@ setProcReader(fakeProcReader(pid ? { [pid]: { comm: 'node', startTicks: Number(s
 const server = realpathSync(fileURLToPath(new URL('../../index.js', import.meta.url)));
 process.argv[1] = server;
 await import(server);
+if (process.env.FENCED_SERVER_LAUNCH_TIMING) {
+  const { configureLaunchTiming } = await import(server);
+  configureLaunchTiming(JSON.parse(process.env.FENCED_SERVER_LAUNCH_TIMING));
+}

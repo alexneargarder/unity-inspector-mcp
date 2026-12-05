@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 
 import { startStubServer, reply } from './support/stub-server.js';
 import { fakeProcReader } from './support/fake-proc.js';
+import { until } from './support/until.js';
 import { LINUX_GAME_COMM, isGameRunning, setProcReader } from '../lib/game-process.js';
 
 // The port must be set before index.js is imported: the module-level client reads it at construction
@@ -113,17 +114,35 @@ test('a game whose main thread does not answer is main-thread-hung, not ready', 
   assert.equal(pings, 3, 'a hung main thread is polled again');
 });
 
-test('a canceled wait_for_game stops polling and frees the connection for the next call', { timeout: 30000 }, async () => {
-  onPing = () => {};
+test('a canceled wait_for_game stops polling and frees the connection for the next call', { timeout: 30000 }, async (t) => {
   const controller = new AbortController();
-  const started = Date.now();
-  const waiting = handleToolCall({ params: { name: 'wait_for_game', arguments: { timeout: 30, interval: 0.05 } } }, { signal: controller.signal });
-  setTimeout(() => controller.abort(), 300);
+  let abortedAt = null;
+  onPing = () => {
+    abortedAt = performance.now();
+    controller.abort();
+  };
+  // The ping's timeout runs on this clock, so before the test moves it only the cancel can end the ping
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let response = null;
+  let answeredOnCancel;
+  try {
+    const waiting = handleToolCall({ params: { name: 'wait_for_game', arguments: { timeout: 30, interval: 0.05 } } }, { signal: controller.signal })
+      .then((answer) => { response = answer; });
+    t.after(() => {
+      controller.abort();
+      return waiting;
+    });
+    await until(() => response !== null || (abortedAt !== null && performance.now() - abortedAt >= 10000), t);
+    answeredOnCancel = response !== null;
+    if (!answeredOnCancel) t.mock.timers.tick(6000);
+    await waiting;
+  } finally {
+    t.mock.timers.reset();
+  }
 
-  const response = await waiting;
   assert.equal(response.isError, true);
   assert.match(textOf(response), /wait for the game was canceled/);
-  assert.ok(Date.now() - started < 3000, 'the wait ran on after its cancellation');
+  assert.ok(answeredOnCancel, 'the canceled ping sat out its 6s timeout');
 
   onPing = (request, socket) => reply(socket, request.id, { message: 'pong' });
   const ping = await handleToolCall({ params: { name: 'ping', arguments: {} } });

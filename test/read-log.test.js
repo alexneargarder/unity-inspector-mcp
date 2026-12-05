@@ -11,7 +11,7 @@ await fs.writeFile(logPath, 'first line\nsecond line\n');
 
 process.env.UNITY_INSPECTOR_LOG = logPath;
 
-const { handleToolCall, findLogPath, logFileInfo, resetPlatformDetection, resolveLogFile } = await import('../index.js');
+const { handleToolCall, findLogPath, logFileInfo, resolveLogFile, unityClient } = await import('../index.js');
 const { setProcReader } = await import('../lib/game-process.js');
 const { fakeProcReader } = await import('./support/fake-proc.js');
 
@@ -46,7 +46,7 @@ async function withFakeHome(run) {
   delete process.env.USERPROFILE;
   delete process.env.UNITY_INSPECTOR_LOG;
   // Platform detection caches paths off the real HOME, so without this the candidate set depends on test order
-  resetPlatformDetection();
+  unityClient.resetDetection();
 
   try {
     return await run({
@@ -61,7 +61,7 @@ async function withFakeHome(run) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
-    resetPlatformDetection();
+    unityClient.resetDetection();
     await fs.rm(fakeHome, { recursive: true, force: true });
   }
 }
@@ -193,7 +193,7 @@ test('the log search reaches the Flatpak r2modman\'s profiles, and an absolute X
   const saved = Object.fromEntries(['HOME', 'XDG_CONFIG_HOME', 'APPDATA', 'USERPROFILE', 'UNITY_INSPECTOR_LOG'].map((key) => [key, process.env[key]]));
   process.env.HOME = fakeHome;
   for (const key of ['XDG_CONFIG_HOME', 'APPDATA', 'USERPROFILE', 'UNITY_INSPECTOR_LOG']) delete process.env[key];
-  resetPlatformDetection();
+  unityClient.resetDetection();
 
   try {
     assert.equal(await findLogPath(async () => null, noGameStart), dotConfig);
@@ -210,7 +210,7 @@ test('the log search reaches the Flatpak r2modman\'s profiles, and an absolute X
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
-    resetPlatformDetection();
+    unityClient.resetDetection();
     await fs.rm(fakeHome, { recursive: true, force: true });
   }
 });

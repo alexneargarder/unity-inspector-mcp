@@ -6,7 +6,15 @@ import { mkdtempSync, readFileSync, rmSync } from 'fs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WRAPPER_PATH = path.join(__dirname, '..', '..', 'wrapper.js');
-const STUB_CHILD_PATH = path.join(__dirname, 'stub-child.js');
+
+const wrapperSource = readFileSync(WRAPPER_PATH, 'utf8');
+const wrapperConstant = (name) => Number(wrapperSource.match(new RegExp(`const ${name} = (\\d+);`))[1]);
+export const CHILD_STOP_GRACE_MS = wrapperConstant('CHILD_STOP_GRACE_MS');
+const START_TIMEOUT_MS = wrapperConstant('START_TIMEOUT_MS');
+
+// The longest the wrapper's own budgets let a restart_server answer and a respawn take, for test timeouts
+export const RESTART_CEILING_MS = 4 * CHILD_STOP_GRACE_MS + 2 * START_TIMEOUT_MS;
+export const RESPAWN_CEILING_MS = 2 * CHILD_STOP_GRACE_MS + 2 * START_TIMEOUT_MS;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -25,23 +33,24 @@ const alive = (pid) => {
   }
 };
 
-export function startWrapper(env = {}, { detached = false, script = WRAPPER_PATH, args = [], idPipe = false } = {}) {
+export function startWrapper(env = {}) {
   const logDir = mkdtempSync(path.join(os.tmpdir(), 'mcp-wrapper-test-'));
   const logFile = path.join(logDir, 'wrapper.log');
   // Where the server records the owner.pid it wrote, and the only place the wrapper looks for it
   const claimFile = path.join(logDir, 'wrapper.claim');
 
-  const proc = spawn(process.execPath, [script, ...args], {
-    stdio: idPipe ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
-    detached,
+  const proc = spawn(process.execPath, [WRAPPER_PATH], {
+    stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...process.env,
-      UNITY_INSPECTOR_MCP_CHILD: STUB_CHILD_PATH,
       UNITY_INSPECTOR_MCP_WRAPPER_LOG: logFile,
       UNITY_INSPECTOR_MCP_CLAIM_FILE: claimFile,
       ...env,
     },
   });
+
+  let closed = false;
+  proc.once('close', () => { closed = true; });
 
   const messages = [];
   let buffer = '';
@@ -55,27 +64,9 @@ export function startWrapper(env = {}, { detached = false, script = WRAPPER_PATH
       messages.push(JSON.parse(line));
     }
   });
-  let stderr = '';
-  proc.stderr.setEncoding('utf8');
-  proc.stderr.on('data', (chunk) => { stderr += chunk; });
-  let idText = '';
-  if (idPipe) {
-    proc.stdio[3].setEncoding('utf8');
-    proc.stdio[3].on('data', (chunk) => { idText += chunk; });
-    proc.stdio[3].on('error', () => {});
-  }
+  proc.stderr.resume();
 
   const send = (msg) => proc.stdin.write(JSON.stringify(msg) + '\n');
-
-  const waitFor = async (predicate, timeoutMs = 8000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const hit = messages.find(predicate);
-      if (hit) return hit;
-      await sleep(25);
-    }
-    return null;
-  };
 
   const readLog = () => {
     try {
@@ -85,29 +76,9 @@ export function startWrapper(env = {}, { detached = false, script = WRAPPER_PATH
     }
   };
 
-  const waitForLog = async (pattern, timeoutMs = 8000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const match = readLog().match(pattern);
-      if (match) return match;
-      await sleep(25);
-    }
-    return null;
-  };
-
   const reaperPid = () => {
     const match = readLog().match(/to reaper (\d+)/);
     return match ? Number(match[1]) : null;
-  };
-
-  const waitForReaper = async (timeoutMs = 15000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const pid = reaperPid();
-      if (pid !== null && !alive(pid)) return true;
-      await sleep(25);
-    }
-    return false;
   };
 
   const childPids = () =>
@@ -117,17 +88,7 @@ export function startWrapper(env = {}, { detached = false, script = WRAPPER_PATH
     proc,
     messages,
     send,
-    sleep,
-    waitFor,
-    waitForLog,
     readLog,
-    reaperPid,
-    waitForReaper,
-    logFile,
-    logDir,
-    claimFile,
-    stderr: () => stderr,
-    idText: () => idText,
     childPids,
     async initialize(id = 0) {
       send({
@@ -136,9 +97,15 @@ export function startWrapper(env = {}, { detached = false, script = WRAPPER_PATH
         method: 'initialize',
         params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1' } },
       });
-      const reply = await waitFor((m) => m.id === id, 30000);
-      send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-      return reply;
+      for (;;) {
+        const reply = messages.find((m) => m.id === id);
+        if (reply) {
+          send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+          return reply;
+        }
+        if (closed) return null;
+        await sleep(25);
+      }
     },
     stop() {
       try { proc.kill('SIGKILL'); } catch {}
@@ -149,31 +116,6 @@ export function startWrapper(env = {}, { detached = false, script = WRAPPER_PATH
       try { rmSync(logDir, { recursive: true, force: true }); } catch {}
     },
   };
-}
-
-export async function claudeCodeClose(proc) {
-  const pid = proc.pid;
-  process.kill(pid, 'SIGINT');
-  await sleep(100);
-  if (!alive(pid)) return;
-  process.kill(pid, 'SIGTERM');
-  await sleep(400);
-  if (!alive(pid)) return;
-  process.kill(pid, 'SIGKILL');
-}
-
-export async function sdkClientClose(proc) {
-  const exited = new Promise((resolve) => {
-    if (proc.exitCode !== null || proc.signalCode !== null) resolve();
-    else proc.once('exit', resolve);
-  });
-  const within = (ms) => Promise.race([exited.then(() => true), sleep(ms).then(() => false)]);
-
-  proc.stdin.end();
-  if (await within(2000)) return;
-  proc.kill('SIGTERM');
-  if (await within(2000)) return;
-  proc.kill('SIGKILL');
 }
 
 export { alive };

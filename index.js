@@ -30,12 +30,11 @@ import {
   readScriptSource,
   loadedScriptName,
   runTestScript,
-  testResultsFile,
   unknownArgumentsProblem,
   withoutNullArguments,
 } from './lib/script-library.js';
 import { START_TIME_TOLERANCE_MS, fileIdOf, isPlayerLogName, linesBackward, markLogEnd, markedStart, readGuard, sameLogRun, sameRun } from './lib/log-delta.js';
-import { changedSince, serverCodeFiles } from './lib/stale-code.js';
+import { STALE_CODE_NOTICE_START, changedSince, serverCodeFiles } from './lib/stale-code.js';
 import { checkedLogMirrorPaths, logMirrorPaths, mirroredGame, removeLogMirror, withLogMirrors } from './lib/remote-files.js';
 import { forgetLaunchRecords, lastLaunch, launchRecordsWritten, recordLaunch } from './lib/launch-record.js';
 import { goneInstanceMarker, launchOutputFile } from './lib/session-stores.js';
@@ -52,6 +51,7 @@ const LAUNCH_STDERR_LIMIT_BYTES = 4096;
 const LAUNCH_OUTPUT_LIMIT_BYTES = 1024 * 1024;
 const LAUNCH_OUTPUT_POLL_MS = 25;
 export const LAUNCH_OUTPUT_MARK = 'unity-inspector-mcp: the launch command exited ';
+const LAUNCH_SEQ_TOKEN = /(?<!\S)launch=(\d+)(?!\S)/g;
 const LAUNCH_LOG_TAIL_BYTES = 64 * 1024;
 // The launcher prefixes its own lines with a timestamp; the game's stdout lands in the same file
 const LAUNCH_LOG_LINE_RE = /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] /;
@@ -95,7 +95,6 @@ async function within(promise, ms, signal = null, fallback = undefined) {
 
 const pause = (ms, signal = null) => within(new Promise(() => {}), ms, signal);
 
-// Derived on first use, never at import: a test scrubs CLAUDE_SESSION_ID before it asks anything.
 // Neither carries a path until the launcher has reported the root every instance path hangs off
 let instanceMemo = null;
 let userGameMemo = null;
@@ -110,14 +109,13 @@ export function sessionLauncher() {
   return (launcherMemo ??= launcherConfig());
 }
 
-// Instances are a Linux arrangement, and off Linux the launcher is asked nothing at all
 let serverPlatform = process.platform;
 
 export function setServerPlatform(platform = process.platform) {
   serverPlatform = platform;
-  return serverPlatform;
 }
 
+// Instances are a Linux arrangement, and off Linux the launcher is asked nothing at all
 function launcherIsUsable() {
   return serverPlatform === 'linux' && sessionLauncher().launchCommand !== null;
 }
@@ -183,10 +181,10 @@ function pendingRefusal(reason = targetPending, absent = targetAbsent) {
   );
 }
 
-async function ownInstanceAbsence() {
-  const pending = await targetPendingReason();
+async function ownInstanceAbsence(launcher) {
+  const pending = await targetPendingReason(launcher);
   if (pending !== null) return { reason: pending, absent: false };
-  return { reason: (await instanceField()).instanceReason ?? 'it has no instance', absent: true };
+  return { reason: (await instanceField(launcher)).instanceReason ?? 'it has no instance', absent: true };
 }
 
 const boundCalls = [];
@@ -289,7 +287,6 @@ function vanillaMessage(config) {
     (config.placed && config.placed.state !== 'up' ? ` ${capitalized(placedConnectionHold(config))}.` : '');
 }
 
-// The waits a unit test cannot afford to sit through in real seconds
 const launchTiming = {
   probeRetryMs: LAUNCHER_RETRY_MS,
   rootRetryMs: LAUNCHER_RETRY_MS,
@@ -801,10 +798,6 @@ async function withResolvedLog(use, options = {}) {
   }
 }
 
-export function resetPlatformDetection() {
-  unityClient.resetDetection();
-}
-
 export function logFileInfo(resolved) {
   return {
     path: resolved.path,
@@ -874,7 +867,6 @@ async function logNotFoundError() {
   );
 }
 
-// Exported for the tests, which check the port and the game config the target left on it
 export const unityClient = new UnityInspectorClient();
 
 // Nothing user-facing ever prints a null port
@@ -1042,7 +1034,9 @@ export function launchCommandTokens(env = process.env) {
 const UNSETTLED = Symbol('still being asked');
 
 const argsHelpCaptures = new Map();
-const argsHelpRetries = new Set();
+const argsHelpRetries = new Map();
+// A launch script that ignores its arguments starts the game on every ask
+const ARGS_HELP_MAX_ASKS = 4;
 const NOT_ASKED = { background: true, settled: false, value: UNSETTLED, promise: null };
 
 let renderedTail = null;
@@ -1050,41 +1044,41 @@ let announcedTail = null;
 let launcherReadiness = { settled: false, value: UNSETTLED, promise: null };
 let tailFollowUp = null;
 
-export function resetLaunchHelpCapture() {
-  argsHelpCaptures.clear();
-  argsHelpRetries.clear();
-  renderedTail = null;
-  announcedTail = null;
-  launcherReadiness = { settled: false, value: UNSETTLED, promise: null };
-  tailFollowUp = null;
-}
-
 function argsHelpRecord(tokens, { startRetry = true } = {}) {
   if (tokens === null || tokens.length === 0) return null;
   const key = JSON.stringify(tokens);
   const running = argsHelpCaptures.get(key);
   if (running !== undefined) return running;
-  if (!startRetry && argsHelpRetries.has(key)) return NOT_ASKED;
+  const retry = argsHelpRetries.get(key);
+  if (retry && (!startRetry || Date.now() - retry.at < launchTiming.probeRetryMs)) return NOT_ASKED;
 
   const command = tokens.join(' ');
   const noHelp = { command, sections: {}, unknown: false };
-  const record = { background: argsHelpRetries.has(key), settled: false, value: UNSETTLED, promise: null };
+  const emptyHelpIsFinal = !(launcherIsUsable() && key === JSON.stringify(instanceLauncherTokens()));
+  const record = { background: retry !== undefined, settled: false, value: UNSETTLED, promise: null };
   record.promise = (async () => {
     const help = await captureCommandHelp(tokens[0], tokens.slice(1));
     if (help.error !== null || help.code !== 0) return { ...noHelp, unknown: true };
+    if (help.text === '') return emptyHelpIsFinal ? noHelp : { ...noHelp, unknown: true };
     if (!help.text.includes(ARGS_HELP_FLAG)) return noHelp;
 
     const printed = await runCommandCapture(tokens[0], [...tokens.slice(1), ARGS_HELP_FLAG]);
-    if (printed.error !== null || printed.text === '') return noHelp;
+    if (printed.error !== null || printed.code !== 0 || printed.text === '') return { ...noHelp, unknown: true };
 
     return { command, sections: parseArgsHelp(printed.text), unknown: false };
   })().catch(() => noHelp).then((capture) => {
     record.settled = true;
     record.value = capture;
     if (capture.unknown) {
-      if (argsHelpCaptures.get(key) === record) argsHelpCaptures.delete(key);
-      argsHelpRetries.add(key);
       forgetCommandHelp(tokens[0], tokens.slice(1));
+      const asks = (retry?.asks ?? 0) + 1;
+      if (asks >= ARGS_HELP_MAX_ASKS) {
+        argsHelpRetries.delete(key);
+        record.value = noHelp;
+        return noHelp;
+      }
+      if (argsHelpCaptures.get(key) === record) argsHelpCaptures.delete(key);
+      argsHelpRetries.set(key, { asks, at: Date.now() });
     }
     return capture;
   });
@@ -1208,17 +1202,11 @@ async function composeTail({ deadline, refresh, startRetry }) {
   return { tail: renderArgumentHelp(instance, launch), pending };
 }
 
-let notifyToolListChanged = () => server.sendToolListChanged();
-
-export function setToolListChangedNotifier(notify) {
-  notifyToolListChanged = notify ?? (() => server.sendToolListChanged());
-}
-
 function announceTail(tail) {
   if (renderedTail === null || tail === renderedTail || tail === announcedTail) return;
   announcedTail = tail;
   try {
-    Promise.resolve(notifyToolListChanged()).catch(() => {});
+    Promise.resolve(server.sendToolListChanged()).catch(() => {});
   } catch {}
 }
 
@@ -1357,40 +1345,46 @@ async function canonicalPath(target) {
   }
 }
 
-// Asked whenever a launcher is configured, whatever this session's own id says
-export async function launcherRootKnown() {
-  if (!launcherIsUsable()) return false;
-  if (!(await instanceModeAvailable())) return false;
-  return (await discoverInstancesRoot()).instancesRoot !== null;
+// One read of the probe and the root: a retry landing between two reads in one call would change its decision halfway
+async function readLauncher() {
+  if (!launcherIsUsable()) return { usable: false, mode: false, verdict: instanceModeChecked(), failure: null, instancesRoot: null, reason: null };
+  const mode = await instanceModeAvailable();
+  const read = { usable: true, mode, verdict: instanceModeChecked(), failure: instanceProbeFailure(), instancesRoot: null, reason: null };
+  if (!mode) return read;
+  const { instancesRoot, reason } = await discoverInstancesRoot();
+  return { ...read, instancesRoot, reason };
 }
 
-function unansweredHelp() {
-  const how = instanceProbeFailure();
+// Asked whenever a launcher is configured, whatever this session's own id says
+export async function launcherRootKnown(launcher = null) {
+  launcher ??= await readLauncher();
+  return launcher.usable && launcher.mode && launcher.instancesRoot !== null;
+}
+
+function unansweredHelp(how) {
   return `the configured launcher did not answer \`--help\`${how ? ` (${how})` : ''}`;
 }
 
-// Why this server cannot place the launcher's instances, and so cannot tell another session's game
-// from the user's. Null when it can, or when there is nothing to tell apart. Asking is also what
-// drives the probe's and the discovery's own retries
-export async function unplaceableInstancesReason(target = activeTarget()) {
+// With no snapshot, asking drives the probe's and the discovery's retries
+export async function unplaceableInstancesReason(target = activeTarget(), launcher = null) {
   if (target === 'instance' || !launcherIsUsable()) return null;
 
-  if (!(await instanceModeAvailable())) {
+  launcher ??= await readLauncher();
+  if (!launcher.mode) {
     // Only a clean answer lifts this: a launcher that says it has no instance mode runs none, while
     // one that could not answer has said nothing about the instances it may be running
-    if (instanceModeChecked() === false) return null;
-    return `${unansweredHelp()}, so whether it runs instances of its own — ` +
+    if (launcher.verdict === false) return null;
+    return `${unansweredHelp(launcher.failure)}, so whether it runs instances of its own — ` +
       `and where — is unknown (it is asked again ${LAUNCHER_RETRY_MS / 1000}s later)`;
   }
 
-  const { instancesRoot, reason } = await discoverInstancesRoot();
-  return instancesRoot === null ? `the instances root is unknown (${reason})` : null;
+  return launcher.instancesRoot === null ? `the instances root is unknown (${launcher.reason})` : null;
 }
 
 setUnplaceableInstancesCheck(() => unplaceableInstancesReason('steam'));
 
-export async function steamKillRefusal() {
-  const why = await unplaceableInstancesReason();
+export async function steamKillRefusal(launcher = null) {
+  const why = await unplaceableInstancesReason(activeTarget(), launcher);
   return why === null
     ? null
     : `${why}, so another session's instance game cannot be told from the user's and stopping by ` +
@@ -1399,24 +1393,21 @@ export async function steamKillRefusal() {
 
 // An instance target needs all three: an id of this session's own, a launcher with the mode, and
 // the root it keeps its instances under
-export async function instanceTargetReady() {
-  const known = await launcherRootKnown();
+export async function instanceTargetReady(launcher = null) {
+  const known = await launcherRootKnown(launcher);
   return known && sessionInstance().isAgentInstance;
 }
 
-async function targetPendingReason() {
+async function targetPendingReason(launcher) {
   if (!launcherIsUsable() || !sessionInstance().isAgentInstance) return null;
-  if (!(await instanceModeAvailable())) {
-    return instanceModeChecked() === false ? null : `${unansweredHelp()}, so whether it can run that instance is unknown`;
+  if (!launcher.mode) {
+    return launcher.verdict === false ? null : `${unansweredHelp(launcher.failure)}, so whether it can run that instance is unknown`;
   }
-  const { instancesRoot, reason } = await discoverInstancesRoot();
-  return instancesRoot === null ? reason : null;
+  return launcher.instancesRoot === null ? launcher.reason : null;
 }
 
 let targetResolution = null;
 
-// Resolved before the first command acts on anything, and never flipped again on its own
-// A new server process is what re-asks the launcher; the tests reset it to drive both answers
 export function resetTargetResolution() {
   targetResolution = null;
   instanceProbe = null;
@@ -1442,10 +1433,11 @@ export function resetTargetResolution() {
 export async function resolveTarget() {
   targetResolution ??= (async () => {
     const generation = targetGeneration;
-    const ready = await instanceTargetReady();
+    const launcher = await readLauncher();
+    const ready = await instanceTargetReady(launcher);
     const { reason: pending, absent } = ready ? { reason: null, absent: false }
-      : ownInstanceMode() ? await ownInstanceAbsence()
-      : { reason: await targetPendingReason(), absent: false };
+      : ownInstanceMode() ? await ownInstanceAbsence(launcher)
+      : { reason: await targetPendingReason(launcher), absent: false };
     if (generation !== targetGeneration) return reportedTarget();
     if (pending !== null) {
       targetPending = pending;
@@ -1653,18 +1645,13 @@ async function restoreTarget(snapshot) {
   if (targetPending === null && currentTarget !== null) await pointClientAtTarget();
 }
 
-async function runningInstanceReport() {
-  if (!(await launcherRootKnown())) return null;
+async function runningInstanceReport(launcher = null) {
+  if (!(await launcherRootKnown(launcher))) return null;
   const summary = await listInstances(sessionLauncher());
   return summary ? summary.running : null;
 }
 
-export async function instanceField() {
-  // Driven before anything is reported, and whatever this session's own id says: the probe and the
-  // discovery carry their own retries, and a session with no instance of its own still needs the
-  // root to tell the user's game from another session's
-  await launcherRootKnown();
-
+export async function instanceField(launcher) {
   const config = sessionInstance();
   if (!config.isAgentInstance) {
     return { instance: null, instanceReason: config.reason };
@@ -1672,22 +1659,20 @@ export async function instanceField() {
   if (serverPlatform !== 'linux') {
     return { instance: null, instanceReason: NO_INSTANCE_REASONS.notLinux };
   }
-  const verdict = instanceModeChecked();
-  if (verdict === false) {
+  if (launcher.verdict === false) {
     return { instance: null, instanceReason: 'the configured launcher offers no instance mode' };
   }
-  if (verdict === null) {
+  if (launcher.verdict === null) {
     return {
       instance: null,
       instanceReason:
-        `${unansweredHelp()}, so whether it has an instance mode is ` +
+        `${unansweredHelp(launcher.failure)}, so whether it has an instance mode is ` +
         `unknown (it is asked again ${LAUNCHER_RETRY_MS / 1000}s later)`,
     };
   }
   // The probe has passed, so the root has been asked for: without it there are no paths to report
-  const discovered = await discoverInstancesRoot();
-  if (discovered.instancesRoot === null) {
-    return { instance: null, instanceReason: discovered.reason };
+  if (launcher.instancesRoot === null) {
+    return { instance: null, instanceReason: launcher.reason };
   }
   return {
     instance: {
@@ -1713,6 +1698,7 @@ function remoteField(config) {
 
 // Every reply that can arrive without a game behind it still says what this server is pointed at
 export async function serverStateFields({ withInstanceList = false } = {}) {
+  const launcher = await readLauncher();
   const pending = targetPending !== null;
   const config = pending ? null : activeConfig();
   const port = pending ? null : await targetPort(config);
@@ -1720,11 +1706,11 @@ export async function serverStateFields({ withInstanceList = false } = {}) {
     target: reportedTarget(),
     ...(config?.remote ? { remote: remoteField(config) } : placedRemoteField(config)),
     port,
-    ...(await instanceField()),
+    ...(await instanceField(launcher)),
     logs: pending ? { umm: null, player: null } : await targetLogPaths(),
   };
   if (withInstanceList) {
-    const running = await runningInstanceReport();
+    const running = await runningInstanceReport(launcher);
     if (running) fields.runningInstances = running;
   }
   return fields;
@@ -2161,7 +2147,7 @@ function toolDefinitions({ launchHelp = "" } = {}) {
           properties: {
             script: { type: "string", description: "Name from scripts/tests/ or absolute path" },
             args: { type: "object", description: "Values for the script's {{name}} placeholders" },
-            clip: { type: "string", description: "Absolute .mp4 path: record the 'record' step" },
+            clip: { type: "string", description: "Absolute folder for the record steps' files" },
           },
           required: ["script"],
         },
@@ -2456,10 +2442,10 @@ export function stderrTail(text) {
 
 async function launchOutputQuote(config, stderr) {
   const output = stderr?.file ? await launchOutputText(stderr) : null;
-  const lines = stderrTail(output?.text);
+  const lines = stderrTail(config.isAgentInstance ? output?.text.replace(LAUNCH_SEQ_TOKEN, '') : output?.text);
   if (!lines) return '';
   const kept = output.cut ? ` (only its first ${LAUNCH_OUTPUT_LIMIT_BYTES / (1024 * 1024)} MiB was kept)` : '';
-  return `\n\nLast lines of the ${config.isAgentInstance ? "launcher's" : "launch command's"} error output${kept}:\n${lines}`;
+  return `\n\nLast lines of the ${config.isAgentInstance ? "launcher's output" : "launch command's error output"}${kept}:\n${lines}`;
 }
 
 // The launch log first, since it is the launcher's own account. It has to be this launch's: a log
@@ -2888,27 +2874,32 @@ async function launchGame(args, signal, order) {
   if (args.remote !== undefined) return declareRemote(args, signal);
   // The probe and the root settle what this session has before the target moves anywhere
   await resolveTarget();
-  const hasInstance = await instanceTargetReady();
+  const launcher = await readLauncher();
+  const hasInstance = await instanceTargetReady(launcher);
   if (!hasInstance && ownInstanceMode()) {
-    const { reason, absent } = await ownInstanceAbsence();
+    const { reason, absent } = await ownInstanceAbsence(launcher);
     throw new Error(`Nothing was launched. ${pendingRefusal(reason, absent)}`);
   }
+  if (!hasInstance && !args.steam) {
+    const pending = await targetPendingReason(launcher);
+    if (pending !== null) throw new Error(`Nothing was launched. ${pendingRefusal(pending, false)}`);
+  }
   const nextTarget = args.steam || !hasInstance ? 'steam' : 'instance';
-  if (nextTarget !== 'instance') return launchResolved({ args, signal, hasInstance, nextTarget, stopper: null });
+  if (nextTarget !== 'instance') return launchResolved({ args, signal, launcher, hasInstance, nextTarget, stopper: null });
   const stopper = instanceLaunchStopper(order);
   try {
-    return await launchResolved({ args, signal, hasInstance, nextTarget, stopper });
+    return await launchResolved({ args, signal, launcher, hasInstance, nextTarget, stopper });
   } finally {
     instanceLaunchStops.delete(stopper);
   }
 }
 
-async function launchResolved({ args, signal, hasInstance, nextTarget, stopper }) {
+async function launchResolved({ args, signal, launcher, hasInstance, nextTarget, stopper }) {
   const previousTarget = reportedTarget();
   const config = nextTarget === 'instance' ? sessionInstance() : userGame();
   // A launch that meant to start this session's instance and could not has to say why, in the
   // same words game_state gives for it
-  const instanceReason = !args.steam && !hasInstance ? (await instanceField()).instanceReason : null;
+  const instanceReason = !args.steam && !hasInstance ? (await instanceField(launcher)).instanceReason : null;
   if (nextTarget === 'steam') refuseUserGameUnderWsl('launch_game');
 
   refuseWhileInFlight('launch');
@@ -2946,8 +2937,8 @@ async function launchResolved({ args, signal, hasInstance, nextTarget, stopper }
 
   // The user's game is every Broforce process this server cannot place in an instance, so with
   // the launcher's instances unaccounted for it cannot say whether that game is running at
-  // all — a stranger's would read as the user's, broken. Asking also drives the retries
-  const unplaceable = await unplaceableInstancesReason(nextTarget);
+  // all — a stranger's would read as the user's, broken
+  const unplaceable = await unplaceableInstancesReason(nextTarget, launcher);
   if (unplaceable !== null) {
     return withTargetNotes({
       success: false,
@@ -3000,7 +2991,7 @@ async function launchResolved({ args, signal, hasInstance, nextTarget, stopper }
   try {
     await setTarget(nextTarget);
     if (config.isAgentInstance) release = await acquireInstanceOp();
-    return await launchOnTarget({ args, signal, config, nextTarget, hasInstance, launch, requested, vanilla, withTargetNotes, beforeSwitch, releaseInstance, stopped: stopper?.signal ?? null });
+    return await launchOnTarget({ args, signal, launcher, config, nextTarget, hasInstance, launch, requested, vanilla, withTargetNotes, beforeSwitch, releaseInstance, stopped: stopper?.signal ?? null });
   } finally {
     await withdrawWrapperArgs(launch.prepare);
     releaseInstance();
@@ -3040,7 +3031,17 @@ function launchEndedByStop({ config, launch, withTargetNotes, note = null, spawn
   });
 }
 
-async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, launch, requested, vanilla, withTargetNotes, beforeSwitch, releaseInstance, stopped }) {
+async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasInstance, launch, requested, vanilla, withTargetNotes: targetNotes, beforeSwitch, releaseInstance, stopped }) {
+  let launcherStderr = null;
+  let spawned = 0;
+  const withTargetNotes = async (payload) => {
+    if (config.isAgentInstance && spawned > 0) {
+      const output = launcherStderr?.atExit ? await launchOutputText(launcherStderr) : null;
+      const seq = Number([...(output?.text ?? '').matchAll(LAUNCH_SEQ_TOKEN)].at(-1)?.[1]);
+      payload = { ...payload, instance: { id: config.id, ...payload.instance, seq: Number.isSafeInteger(seq) ? seq : null } };
+    }
+    return targetNotes(payload);
+  };
   if (stopped?.aborted) {
     throwIfCanceled(signal, 'launch_game');
     return launchEndedByStop({ config, launch, withTargetNotes });
@@ -3136,9 +3137,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
   let stoppedFirst = false;
   if (args.restart && (config.isAgentInstance || gameRunning || (await isGameRunning(config)) === true)) {
     unityClient.disconnect('launch_game restarted the game before this command was answered');
-    // As in stop_game: the refusal check can settle the root, and the kill takes the config
-    // that leaves behind
-    const signalRefusal = await steamKillRefusal();
+    const signalRefusal = await steamKillRefusal(launcher);
     const killResult = await killGame({ config: activeConfig(), signalRefusal });
     stoppedFirst = !config.isAgentInstance || killResult.killed === true;
     console.error(`launch_game: ${killResult.detail}`);
@@ -3165,10 +3164,8 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
   let claimed = false;
   if (config.isAgentInstance) claimed = (await claimInstance(config)) !== null;
 
-  let launcherStderr = null;
   let spawnedAt = null;
   let launchLogMark = null;
-  let spawned = 0;
   const carried = carriedByLaunch(launch, requested, args.launchArgs);
   const spawnLauncher = async () => {
     try {
@@ -3178,6 +3175,7 @@ async function launchOnTarget({ args, signal, config, nextTarget, hasInstance, l
       if (config.isAgentInstance) await fs.rm(goneInstanceMarker(), { force: true });
       const child = await spawnDetached(launch.command, launch.args, {
         stderrTo: outputFile ? { file: outputFile, limitBytes: LAUNCH_OUTPUT_LIMIT_BYTES } : null,
+        stdoutToo: config.isAgentInstance,
       });
       if (config.isAgentInstance) {
         runningInstanceLaunches++;
@@ -3666,6 +3664,8 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
     let seedRemoved = false;
     let runSeedRemoved = false;
     const teardown = (async () => {
+      // The client sends one command at a time, so a command still in flight would hold the removals past the budget
+      if (unityClient.inFlightCommands().length > 0) unityClient.disconnect('The MCP server shut down before this command was answered');
       if (sweepTeardown) {
         if (sweep.spawnSeed) await removeSpawnSeed(sweep.client, SHUTDOWN_TEARDOWN_COMMAND_MS).then(() => { hookRemoved = true; }, () => {});
         if (sweep.levelSeed) {
@@ -3683,8 +3683,6 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
         if (sweep.lockstep) await sweep.client.sendCommand('lockstep', { action: 'end' }, SHUTDOWN_TEARDOWN_COMMAND_MS).catch(() => {});
       }
       if (seededRuns.length > 0) {
-        // The client sends one command at a time, so a step still in flight would hold the removal past the budget
-        if (unityClient.inFlightCommands().length > 0) unityClient.disconnect('The MCP server shut down before this command was answered');
         await unityClient.sendCommand('execute_code', { code: LEVEL_SEED_UNHOOK_CODE }, SHUTDOWN_TEARDOWN_COMMAND_MS)
           .then((reply) => { runSeedRemoved = reply?.success !== false; }, () => {});
       }
@@ -3900,7 +3898,7 @@ function newestLinesWithin(lines, max, available = lines.length) {
 const SERVER_CODE_FILES = serverCodeFiles();
 
 export function staleCodeNotice(changed, { isError = false } = {}) {
-  const stale = `The server's code changed on disk after this server started (${changed.join(', ')}), so it is running older code than its checkout`;
+  const stale = `${STALE_CODE_NOTICE_START} (${changed.join(', ')}), so it is running older code than its checkout`;
   const advice = isError
     ? ' and can refuse files the newer code wrote. Call restart_server once no other call is running, then repeat this call unless it may already have acted.'
     : '. This call ran, so do not repeat it. Call restart_server once no other call is running.';
@@ -4193,14 +4191,12 @@ async function callTool(request, signal) {
         }
         const running = { script, levelSeed: false };
         const config = activeConfig();
-        const resultsFile = testResultsFile(script);
         activeTestScripts.add(running);
         try {
           result = await withHeldMirror(async (endpoint) => compactTestScriptReply(
             await runTestScript(script, unityClient, {
               args: args.args ?? {},
               clip: args.clip,
-              resultsFile,
               logPaths: endpoint ? () => logMirrorPaths(endpoint) : () => targetLogPaths(),
               gameStart: () => gameStartTime(activeConfig()),
               crashLog: (sinceMs) => gameStdoutTail(activeConfig(), sinceMs),
@@ -4215,7 +4211,7 @@ async function callTool(request, signal) {
               signal,
               running,
             }),
-            { script, resultsFile },
+            { script },
           ));
         } finally {
           activeTestScripts.delete(running);

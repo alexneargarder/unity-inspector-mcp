@@ -7,14 +7,11 @@ paths:
   - "lib/steam-launch.js"
   - "lib/launch-record.js"
   - "lib/session-stores.js"
-  - "test/game-process.test.js"
-  - "test/process-*.test.js"
   - "test/steam-launch.test.js"
   - "test/launch-*.test.js"
   - "test/instance-*.test.js"
   - "test/placed-instance.test.js"
   - "test/wait-for-game-states.test.js"
-  - "test/server-shutdown.test.js"
   - "test/support/fake-proc.js"
 ---
 
@@ -24,18 +21,19 @@ paths:
 
 - Processes are spawned in `lib/`, never by the tool layer in `index.js`.
 - **stdout is never piped from a spawn**: it carries the MCP protocol. Spawns use `stdio: "ignore"` or `runChild`'s capture, with an `error` handler; never `exec()` inheriting stdio.
-- **A launch command that `waitsOnExit` (paths 1, 2 and 5) writes its stderr to a detached drain** (`lib/stderr-drain.js`), never to a pipe the server reads: what the command starts inherits the stream, so a full unread pipe would block it and the server's exit would turn its next write into a SIGPIPE that can kill the game. On Linux and macOS the stream is a FIFO, so a launch script's `> /dev/stderr` works.
-- **The failure reply quotes the launch command's error output**: its last 20 lines up to the marker written at the command's exit, waiting at most `launchTiming.launchOutputMs` (2s) for it. The drain keeps the first 1 MiB and the quote says when that cut it. On an instance the `launch.log` tail comes first and the output is called the launcher's.
+- **A launch command that `waitsOnExit` (paths 1, 2 and 5) writes its stderr to a detached drain** (`lib/stderr-drain.js`), never to a pipe the server reads: what the command starts inherits the stream, so a full unread pipe would block it and the server's exit would turn its next write into a SIGPIPE that can kill the game. On Linux and macOS the stream is a FIFO, so a launch script's `> /dev/stderr` works. An instance's launch writes stdout to the same drain end and capture file.
+- **The failure reply quotes the launch command's error output**: its last 20 lines up to the marker written at the command's exit, waiting at most `launchTiming.launchOutputMs` (2s) for it. The drain keeps the first 1 MiB and the quote says when that cut it. On an instance the `launch.log` tail comes first, then the launcher's output, with every standalone `launch=<n>` token removed.
 - **A hand-off that cannot be set up never fails the launch**: the command runs with every stream closed, and the reply carries no quote. The Steam executable (`waitsOnExit` false) always runs with every stream closed, since it may become the Steam client.
-- **`runChild()` settles on the child's `exit`**, giving its pipes 250ms to drain, so a command that exits 0 while something it started holds its stdout or stderr is judged by its exit; a timeout carries `code: 'ETIMEDOUT'`.
+- **`runChild()` settles on the child's `exit`**, giving its pipes 250ms and then one more event-loop poll to drain, so one that exits 0 while something it started holds its stdout or stderr is judged by its exit; once its exit is seen its timeout no longer applies, and a timeout carries `code: 'ETIMEDOUT'`.
 - **`/proc/<pid>/cmdline` and `environ` reads give up after 500ms**: they take the process's mmap lock, which a process stuck in the kernel holds, and each hung read holds one of libuv's four fs threads, so a pid whose read still hangs is not asked again.
 - **Windows** start time and the Doorstop-target lookup ask CIM through PowerShell (`-EncodedCommand`), since WMIC is off by default on current Windows 11, falling back to `wmic`.
 - **Bracket trick** (macOS only, where there is no `/proc`): pgrep/pkill patterns bracket their first character *and* the extension (`[B]roforce.*[.]e[x]e`) so the wrapping `sh -c` command line can't match itself. Verify any new pattern with the game closed and confirm a non-zero exit.
-- **`index.js` shuts down on its own** through `installShutdownTriggers()`, called from `main()` only so importing tests are untouched: `shutdownServer()` runs once on SIGINT, SIGTERM, SIGHUP, stdin end, and a stdout `error` (EPIPE from a wrapper that died without signaling).
+- Keep `index.js` starting its transport only when run directly.
+- **`index.js` shuts down on its own** through `installShutdownTriggers()`, called from `main()` only: `shutdownServer()` runs once on SIGINT, SIGTERM, SIGHUP, stdin end, and a stdout `error` (EPIPE from a wrapper that died without signaling).
 
 ## Detection
 
-- **Ownership, not names** on Linux (`instances.md`): `isGameRunning`, `gameStartTime`, `killGame`, `activeUmmLog` and `gameDataLocations` take the target's config and go through `ownedGameProcesses()`, which reads `/proc` through `createProcReader()`, so tests feed fake `/proc` data (`test/support/fake-proc.js`). A process in stat state `Z` is not running.
+- **Ownership, not names** on Linux (`instances.md`): `isGameRunning`, `gameStartTime`, `killGame`, `activeUmmLog` and `gameDataLocations` take the target's config and go through `ownedGameProcesses()`, which reads `/proc` through `createProcReader()`. A process in stat state `Z` is not running.
 - **A game this machine cannot see**: `userGameOutOfReach()` names why for a config carrying `remote` (`remote.md`), the user's game under WSL, and an instance with an endpoint record. Then `isGameRunning`, `gameStartTime`, `activeUmmLog` and `runningGameDir` answer null, `gameDataLocations()` nothing, `ownedGameProcesses()` throws it and `killGame` answers `unknown: true` naming it, except that `isGameRunning` and `killGame` read an instance's endpoint record first (`instances.md`).
 - **Scan cache**: `scanGameProcesses()` and `readEndpointRecord()` memoize for 750ms; `invalidateGameProcessScan()` drops both, and `killGame` runs it.
 - **Which host**: the instance's is `127.0.0.1` or its endpoint record's `host`, a remote config's its own. The user's game takes `UNITY_INSPECTOR_HOST`, else `127.0.0.1`, and on WSL `127.0.0.1` then the default route's gateway, tried only when the TCP connect itself fails, within one connect budget. The failure's `reachHint()` names the hosts tried, the LAN setting, the Windows firewall and `UNITY_INSPECTOR_HOST`.

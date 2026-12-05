@@ -324,7 +324,7 @@ public class AnimationCapture : MonoBehaviour
             }
             catch (Exception ex)
             {
-                Log("Could not keep the sweep's pooled effects fresh: " + ex.Message);
+                Log("Could not set the effect pools' earlier banks aside for the sweep: " + ex.Message);
             }
             HarmonyMethod seedParticles = new HarmonyMethod(AccessTools.Method(typeof(AnimationCapture), "SeedMadeParticles"));
             foreach (Type[] overload in LevelSeed.InstantiateOverloads)
@@ -983,6 +983,7 @@ public class AnimationCapture : MonoBehaviour
                 RetireStateObjects(retireRecord);
                 retireRecord = null;
             }
+            FreshPool.Release(Log);
 
             stateIndex++;
             if (stateIndex >= states.Count)

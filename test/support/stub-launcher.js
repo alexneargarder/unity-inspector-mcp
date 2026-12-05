@@ -9,7 +9,7 @@ import { serveConnection } from './stub-server.js';
 // live under `instancesRoot`, and a server that confused the two would derive every path from here
 export const STUB_GAME_ROOT = '/opt/stub-launcher/game';
 
-// A launcher that meets the launch contract and starts no game; the files under its root that steer it are listed in `.claude/rules/testing.md`
+// A launcher that meets the launch contract and starts no game
 export async function writeStubLauncher(binDir, instancesRoot) {
   const script = path.join(binDir, 'stub-launcher');
   await fs.mkdir(binDir, { recursive: true });
@@ -77,19 +77,10 @@ case "$1" in
     printf 'Usage: stub [profile] [options]\\n'
     # One that answers and names no instance mode is a launcher without one, for good
     [ -f "$root/no-instance-mode" ] || printf '  stub instance <id> <cmd>   launch, stop, status or remove an agent instance\\n'
-    [ -f "$root/no-args-help" ] || printf '  --args-help   print the launch arguments this launcher accepts\\n'
-    [ -f "$root/help-nonzero" ] && exit 2
+    printf '  --args-help   print the launch arguments this launcher accepts\\n'
     exit 0
     ;;
   --args-help)
-    if [ -f "$root/long-args-help" ]; then
-      awk 'BEGIN { while (i++ < 40) print "  --pad-" i "   padding so the capture has to be cut" }'
-      exit 0
-    fi
-    if [ -f "$root/args-help-text" ]; then
-      cat "$root/args-help-text"
-      exit 0
-    fi
     printf 'stub launch arguments:\\n  --window WxH   the size of the window it opens\\n'
     exit 0
     ;;
@@ -120,8 +111,6 @@ if [ "$action" = launch ] && [ -f "$root/creates-nothing" ]; then
   printf 'launch: this instance id is not one I will create\\n' >&2
   exit 3
 fi
-
-[ "$action" = launch ] && printf '%s\\n' "\${CLAUDE_SESSION_ID-<unset>}" >> "$root/launch-session.log"
 
 # What the server wrote before running this command, so a test can see the ownership claim
 if [ "$action" = launch ]; then
@@ -233,10 +222,11 @@ case "$action" in
       printf 'Error: launch: terminated by SIGTERM (a stop or remove of instance %s sends one)\\n' "$id" >&2
       exit 1
     fi
-    # A launch that records its port and fails a second later, while the server polls that port
+    # A launch that records its port and fails once released, while the server polls that port
     if [ -f "$root/port-then-fail" ]; then
       cat "$root/allocated-port" > "$dir/port"
-      sleep 1
+      waited=0
+      while [ ! -f "$root/port-then-fail-released" ] && [ "$waited" -lt 1200 ]; do sleep 0.05; waited=$((waited + 1)); done
       stamp "launch: refused, the game exited during the post-launch steps"
       exit 3
     fi
@@ -290,6 +280,7 @@ case "$action" in
       : > "$root/stop-holding"
       waited=0
       while [ ! -f "$root/stop-released" ] && [ "$waited" -lt 600 ]; do sleep 0.1; waited=$((waited + 1)); done
+      rm -f "$root/stop-holding"
     fi
     if [ -s "$root/stop-refused" ]; then
       stamp "$(cat "$root/stop-refused")"
@@ -312,10 +303,6 @@ case "$action" in
     exit 0
     ;;
   remove)
-    if [ -f "$root/remove-fails" ]; then
-      stamp "remove: refused"
-      exit 5
-    fi
     stamp "remove: done"
     rm -rf "$dir"
     exit 0

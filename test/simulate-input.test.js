@@ -11,6 +11,7 @@ import {
   INPUT_PLAN_CANCEL_BUDGET_MS,
 } from '../lib/unity-client.js';
 import { startStubServer, reply } from './support/stub-server.js';
+import { until } from './support/until.js';
 
 const MARGIN_MS = 2000;
 
@@ -18,13 +19,11 @@ function connectedClient(port) {
   return new UnityInspectorClient({ host: '127.0.0.1', port, connectTimeoutMs: 2000 });
 }
 
-async function until(condition, what) {
-  const deadline = Date.now() + 5000;
-  while (!condition()) {
-    if (Date.now() > deadline) assert.fail(`timed out waiting until ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
+const settledOf = (promise) => {
+  const seen = { outcome: null };
+  promise.then(() => { seen.outcome = 'resolved'; }, (err) => { seen.outcome = err; });
+  return seen;
+};
 
 const betweenPolls = (client, seen, requests) => () => seen.length === requests && client.pending.size === 0;
 
@@ -318,13 +317,21 @@ test('a canceled call stops its plan in the game and returns at once', { timeout
   const client = connectedClient(stub.port);
   t.after(async () => { client.disconnect(); await stub.close(); });
 
+  // The poll sleeps on this clock, so while the test holds it only the abort can wake the poll
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const controller = new AbortController();
-  const plan = client.runCall(controller.signal, () => client.sendCommand('simulate_input', { action: 'right', duration: 5000 }));
-  await until(betweenPolls(client, seen, 1), 'the plan is accepted and between polls');
-  const abortedAt = Date.now();
-  controller.abort();
-  await assert.rejects(plan, /simulate_input was canceled/);
-  assert.ok(Date.now() - abortedAt < 250, 'the sleep between polls wakes on the abort');
+  let plan;
+  try {
+    const call = client.runCall(controller.signal, () => client.sendCommand('simulate_input', { action: 'right', duration: 5000 }));
+    plan = settledOf(call);
+    await until(betweenPolls(client, seen, 1), t, call, 'the plan is accepted and between polls');
+    controller.abort();
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    t.mock.timers.reset();
+  }
+  assert.ok(plan.outcome !== null, 'the sleep between polls slept on after the abort');
+  assert.match(String(plan.outcome), /simulate_input was canceled/);
 
   await new Promise((resolve) => setTimeout(resolve, 700));
   assert.deepEqual(seen.map((r) => r.method), ['simulate_input', 'cancel_input_plan'], 'no poll is sent after the abort');
@@ -338,17 +345,25 @@ test('a cancel the game never answers holds nothing up, and its budget drops the
   const client = connectedClient(stub.port);
   t.after(async () => { client.disconnect(); await stub.close(); });
 
+  // The cancel's budget runs on this clock, so while the test holds it the cancel stays unanswered
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const controller = new AbortController();
-  const plan = client.runCall(controller.signal, () => client.sendCommand('simulate_input', { action: 'right', duration: 5000 }));
-  await until(betweenPolls(client, seen, 1), 'the plan is accepted and between polls');
-  const abortedAt = Date.now();
-  controller.abort();
-  await assert.rejects(plan, /simulate_input was canceled/);
-  assert.ok(Date.now() - abortedAt < 250, 'the canceled call waits for no answer');
-  assert.deepEqual(client.inFlightCommands(), [], 'the cancel blocks no launch or wait');
+  let plan;
+  try {
+    const call = client.runCall(controller.signal, () => client.sendCommand('simulate_input', { action: 'right', duration: 5000 }));
+    plan = settledOf(call);
+    await until(betweenPolls(client, seen, 1), t, call, 'the plan is accepted and between polls');
+    controller.abort();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(plan.outcome !== null, 'the canceled call waited on the cancel\'s answer');
+    assert.match(String(plan.outcome), /simulate_input was canceled/);
+    assert.deepEqual(client.inFlightCommands(), [], 'the cancel blocks no launch or wait');
 
-  await new Promise((resolve) => setTimeout(resolve, INPUT_PLAN_CANCEL_BUDGET_MS + 300));
-  assert.equal(client.isConnected(), false);
+    t.mock.timers.tick(INPUT_PLAN_CANCEL_BUDGET_MS);
+    assert.equal(client.isConnected(), false);
+  } finally {
+    t.mock.timers.reset();
+  }
 });
 
 test('a plan already finished, or a cancel the game refuses, is no error', { timeout: 10000 }, async (t) => {
@@ -364,10 +379,10 @@ test('a plan already finished, or a cancel the game refuses, is no error', { tim
   for (let run = 0; run < 2; run++) {
     const controller = new AbortController();
     const plan = client.runCall(controller.signal, () => client.sendCommand('simulate_input', { action: 'right', duration: 5000 }));
-    await until(betweenPolls(client, seen, 2 * run + 1), `plan ${run + 1} is accepted and between polls`);
+    await until(betweenPolls(client, seen, 2 * run + 1), t, plan, `plan ${run + 1} is accepted and between polls`);
     controller.abort();
     await assert.rejects(plan, /simulate_input was canceled/);
-    await until(() => seen.length === 2 * run + 2 && client.pending.size === 0, `the cancel of plan ${run + 1} is answered`);
+    await until(() => seen.length === 2 * run + 2 && client.pending.size === 0, t, null, `the cancel of plan ${run + 1} is answered`);
   }
   assert.equal(seen.filter((r) => r.method === 'cancel_input_plan').length, 2);
   assert.equal(client.isConnected(), true);
@@ -384,7 +399,7 @@ test('a call canceled with its poll running sends no cancel: the socket it drops
 
   const controller = new AbortController();
   const plan = client.runCall(controller.signal, () => client.sendCommand('simulate_input', { action: 'right', duration: 5000 }));
-  await until(() => seen.length === 2, 'the poll is in flight');
+  await until(() => seen.length === 2, t, plan, 'the poll is in flight');
   assert.deepEqual(seen, ['simulate_input', 'input_plan']);
   controller.abort();
   await assert.rejects(plan, /simulate_input was canceled/);
@@ -410,12 +425,12 @@ test('a call canceled with its poll queued behind another command still cancels 
   const plan = client.runCall(controller.signal, () => client.sendCommand('simulate_input', { action: 'right', duration: 5000 }));
   await new Promise((resolve) => setTimeout(resolve, 5));
   const slow = client.sendCommand('execute_code', { code: 'return;' });
-  await until(() => seen.includes('execute_code'), 'the slower command is running');
+  await until(() => seen.includes('execute_code'), t, plan, 'the slower command is running');
   assert.equal(seen.at(-1), 'execute_code', 'the poll is queued behind the slower command');
   controller.abort();
   await assert.rejects(plan, /simulate_input was canceled/);
   await slow;
-  await until(() => seen.includes('cancel_input_plan'), 'the cancel arrives');
+  await until(() => seen.includes('cancel_input_plan'), t, null, 'the cancel arrives');
   assert.equal(seen.at(-1), 'cancel_input_plan');
   assert.ok(!seen.includes('input_plan'), 'the queued poll was never written');
 });
@@ -427,7 +442,7 @@ test('a plan past its budget is canceled too, so the game stops pressing when th
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   await assert.rejects(client.sendCommand('simulate_input', { action: 'fire' }, 300), /had not finished input plan 12/);
-  await until(() => seen.some((request) => request.method === 'cancel_input_plan'), 'the cancel arrives');
+  await until(() => seen.some((request) => request.method === 'cancel_input_plan'), t, null, 'the cancel arrives');
   assert.equal(seen.at(-1).method, 'cancel_input_plan');
 });
 
@@ -450,7 +465,7 @@ test('a plan that ends by itself sends no cancel', { timeout: 10000 }, async (t)
 test('a plan queued behind a slower command keeps its whole budget', { timeout: 10000 }, async (t) => {
   const stub = await startStubServer((request, socket) => {
     if (request.method === 'execute_code') {
-      setTimeout(() => reply(socket, request.id, { resultSet: false }), 800);
+      setTimeout(() => reply(socket, request.id, { resultSet: false }), 4000);
     } else if (request.method === 'simulate_input') {
       reply(socket, request.id, { pending: true, planId: 8, remainingMs: 100 });
     } else {
@@ -461,7 +476,7 @@ test('a plan queued behind a slower command keeps its whole budget', { timeout: 
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   const slow = client.sendCommand('execute_code', { code: 'return;' });
-  const plan = client.sendCommand('simulate_input', { action: 'fire' }, 500);
+  const plan = client.sendCommand('simulate_input', { action: 'fire' }, 3000);
   await slow;
   const result = await plan;
   assert.equal(result.framesRead, 2, 'the budget counts from the plan being sent, not from its wait in the queue');

@@ -2,7 +2,7 @@
 
 Node.js MCP server bridging an MCP client to the Unity Inspector Mod, the C# mod inside Broforce, a project in [BroforceMods](https://github.com/alexneargarder/BroforceMods) built and installed separately.
 
-**Test**: `npm test`; `.claude/rules/testing.md` has the fixtures and the set to run before a pull request.
+**Test**: `npm test`. A change to `index.js` or `lib/` adds a server test for every input class it introduces. Before a tool change's PR, follow `.claude/rules/testing.md`.
 
 After editing `index.js` or anything under `lib/`, call `restart_server` instead of reconnecting the client; after editing `wrapper.js`, reconnect the client (`/mcp` in Claude Code).
 
@@ -12,7 +12,7 @@ After editing `index.js` or anything under `lib/`, call `restart_server` instead
 MCP client --stdio/MCP--> wrapper.js --stdio--> index.js --TCP:9999--> Unity Inspector Mod (C#) --> Unity Game
 ```
 
-- `wrapper.js` is a hot-reload proxy that injects `restart_server`, started by the MCP client or, with `--own-instance`, by `game.js serve`, the command-line client. `index.js` starts its transport only when run directly, so tests import from it.
+- `wrapper.js` is a hot-reload proxy that injects `restart_server`, started by the MCP client or, with `--own-instance`, by `game.js serve`, the command-line client.
 - **stdio carries the MCP protocol** — NEVER let a child process write to stdout.
 
 ### Adding a New MCP Tool
@@ -94,7 +94,7 @@ Write one-off scripts to the system temp directory. A reusable utility can go in
 - `gameOut` must be absolute, in either path style; set it whenever the server's and the game's path spaces differ (Proton, WSL). A wrong one surfaces as the script's `state file not found` refusal. On a declared remote, or a `UNITY_INSPECTOR_HOST` naming another machine outside WSL, `gameOut` is refused and the server picks the game's folder itself (`.claude/rules/remote.md`).
 - `settle` waits after the level reports its player, who goes live about a second before the world renders. A bro's intro cutscene starts about half a second after `go_to_level` replies where the bro spawns straight in; a `settle` shorter than that misses it and the readiness wait refuses it. Raise `settle` for a bro still on the level-start helicopter.
 - **Lockstep**: the sweep refuses a mod without lockstep before it changes anything, and ends lockstep on every path but a game gone.
-- **Seeding**: with `level`, the sweep seeds the load with `LevelSeed.Set` (`lib/AGENTS.md`), whose patches come out, and what it held goes back, at the sweep's end on the same paths.
+- **Seeding**: with `level`, the sweep seeds the load with `LevelSeed.Set` (`lib/AGENTS.md`), whose seeding stops, and what it held goes back, at the sweep's end on the same paths.
 - `bro` is the `list_bros` roster name. The swap respawns the slot's character even when it already holds that bro, and the sweep removes the recalled one from the crop, so a sweep naming a bro works at any game speed, 0 included. A swap `swap_bro` refuses as `unreachable` is retried once with `swap_bro`'s `ignoreUnlocks`, which lets in a locked bro or a disabled custom bro but not one Swap Bros Mod's filter or roster options leave out, and leaves Swap Bros Mod's selection unchanged, so a respawn brings the selected bro back. A slot left holding another bro (a BroMaker substitution that left plain Rambro) fails the run before any sweep.
 - `states` layers (a single string is one layer; a relative name must stay inside `lib/animation-capture/states/`, an absolute path is used as given) merge by name, later winning: a same-name entry replaces the earlier one whole, in its position. Names whose strip files would collide (`a b` and `a_b`, `Run` and `run`) fail the run. `only` filters the merged list; a repeated name, or one the list lacks, fails the run; `includeLethal` and `allowSideEffects` still gate what it names. The class layers for the swept bro's class and its base classes (`lib/animation-capture/AGENTS.md`) apply automatically, before `only`.
 - `allowSideEffects`: without it the swept bro's attack and special calls and the game's damaging `Map`/`MapController` calls are skipped and counted on each state's `suppressed`; with it they run, counted on `damageCalls`.
@@ -104,7 +104,7 @@ Write one-off scripts to the system temp directory. A reusable utility can go in
 
 Reply: `success` is true only when the sentinel was `done` and no state errored; a cell mismatch is a finding, not a failure. `broClass`, `classLayers` and `offsets` name the class the probe read, the class layers applied with the states each replaced, and the offset values used, as `report.md` does, and `variant`, present only for a BroMaker bro with more than one, the variant he spawned as, which a swap pins to 0 for a `CustomHero`; a script that swept another class than the probe read turns a `done` into `status: "error"`. A state that errors is filed as `skipped: "error: …"` and the sweep moves on. `status` is `done`, `error`, `timeout` or `game-gone`; `report` is `report.md`'s text. `report.md` and `capture.json` land even when the client stops waiting, but a canceled call writes no `report.md`. A run that never reaches the script is a tool error with no report, as is one `Main()` refuses. One whose recalled bro is still in the crop when the script's frame bound runs out answers `status: "error"` naming the bro, and its report reads the capture incomplete with every state never reached.
 
-A sweep holds the game exclusively: while it runs, every tool that could change the game is refused, a highlighted `take_screenshot` included, and only `stop_game`, the read-only tools in `SWEEP_SAFE_TOOLS` and a `take_screenshot` without `highlight` pass, `wait_for_game` not among them. `stop_game` ends every wait within one poll: the sentinel wait with `status: "game-gone"`, a setup wait with a tool error saying the game stopped. Another server's sweep or setup in the same game fails the run before it changes anything. `capture_animations` is refused while a `run_test_script` or a `launch_game` runs. A server stopped mid-sweep tries to unload the spawn hook, take the level seeding out, unload the script, which puts the clock back, and end lockstep; when the unload fails, the teardown sets the speed read at readiness (the pre-sweep `timeScale`, 1 when that was 0). Each command gets 800ms and the whole teardown 2s, then the server exits anyway and can leave the game frozen or the hook or seeding in place, warning only in the wrapper log.
+A sweep holds the game exclusively: while it runs, every tool that could change the game is refused, a highlighted `take_screenshot` included, and only `stop_game`, the read-only tools in `SWEEP_SAFE_TOOLS` and a `take_screenshot` without `highlight` pass, `wait_for_game` not among them. `stop_game` ends every wait within one poll: the sentinel wait with `status: "game-gone"`, a setup wait with a tool error saying the game stopped. Another server's sweep or setup in the same game fails the run before it changes anything. `capture_animations` is refused while a `run_test_script` or a `launch_game` runs. A server stopped mid-sweep tries to unload the spawn hook, take the level seeding out, unload the script, which puts the clock back, and end lockstep; when the unload fails, the teardown sets the speed read at readiness (the pre-sweep `timeScale`, 1 when that was 0). Each command gets 800ms and the whole teardown 2s, then the server exits anyway and can leave the game frozen, the spawn seeding gated on or the level seeding in place, warning only in the wrapper log.
 
 In `index.js`, nothing is awaited between `capture_animations`' refusals and its `activeSweep` record, and `refuseDuringSweep()` runs before and after a call's target wait and after `execute_script`'s and `unload_script`'s file reads: keep both, or a call sent in the sweep's turn slips past.
 
@@ -117,14 +117,21 @@ Claude Code loads each when a file matching its `paths:` is read; otherwise read
 - `.claude/rules/connection.md` — the handshake and token search, command timeouts, cancellation
 - `.claude/rules/wrapper.md` — `restart_server`, the respawn lockout, the wrapper's log, the reaper at session end, `--own-instance`: the minted id, the id descriptor, its claim file, reaper, stop and file clean-up
 - `.claude/rules/game-cli.md` — `game.js`: its commands, socket, line protocol, canceling, `serve`'s start, its ends and what they remove, what `call` and `stop` print, exit statuses
+- `.claude/rules/checks.md` — the check runner, the proof of loaded builds
+- `.claude/rules/check-logs.md` — a check's launch logs and known lines
+- `.claude/rules/check-compare.md` — a check's comparisons and expected results
+- `.claude/rules/reads.md` — the pre-run check, declared reads, event patches and the event hook, and the conditions a step waits for or acts on
 - `.claude/rules/tool-behavior.md` — per-tool behavior and reply fields, argument checking, `list_enemies`, the `execute_code` contract
 - `.claude/rules/input.md` — `simulate_input`: plan limits, frame reads, takeover, stops, tracks, which controller reads a press, the pause rule, bindings
+- `.claude/rules/plan-runner.md` — conditions in plans: the runner's mod calls, ticks and frame offsets, end paths, result shape, `planBound()`
 - `.claude/rules/scripts.md` — the C# script library, `execute_script`, `run_test_script`'s shape, cleanup and `logs`, and its `clip` recordings
+- `.claude/rules/clip-recorder.md` — the clip recorder: its names, frame end, plan runner, contracts, real-time readers, fixed step, random streams, resident and tie-break
 - `.claude/rules/logs.md` — `read_log`: which file, in what order, staleness, an instance's logs, `onlyNew`
 - `.claude/rules/remote.md` — the remote game target, and what of it an instance on another machine shares: declaration, the env path, reach, the token search and the connection's failure replies, the `run-script.js` client, file transfers and local copies, screenshots, the log mirror, `run_test_script` and `capture_animations` on it, restart
-- `.claude/rules/testing.md` — the test fixtures and fences, the wrapper harness and stubs, the in-game set to run before a pull request, the rule for changes
+- `.claude/rules/test-suite.md` — the test fixtures and fences, the stub launcher, the wrapper harness and fake mods, waits and cleanup
+- `.claude/rules/testing.md` — the in-game set to run before a pull request, the rule for changes
 
 ## Folder AGENTS.md files
 
-- `lib/AGENTS.md` — the TCP protocol and command queue, the animation-capture sweep driver (claim, cutscenes, swap), the backdrop render, the clip recorder, the level seed, the scene crop, the remote file transfers and the shared command and log helpers
+- `lib/AGENTS.md` — the TCP protocol and command queue, the animation-capture sweep driver (claim, cutscenes, swap), imports and includes, game-side patches (residents, inlined targets, clock readers, pools), the level seed, the backdrop render, the scene crop, the remote file transfers and the shared command and log helpers
 - `lib/animation-capture/AGENTS.md` — animation-capture state lists and the in-game capture script's mechanics

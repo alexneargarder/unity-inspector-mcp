@@ -138,24 +138,28 @@ function refusedOn(host, port) {
   });
 }
 
-// An ephemeral port bound on 127.0.0.2 can be one another file's listen(0) holds or takes on
-// 127.0.0.1, so this stub's port comes from below the ephemeral range, where no listen(0) lands
-export async function startStubBesideLoopback(onRequest, options = {}) {
-  const [low] = (await readFile('/proc/sys/net/ipv4/ip_local_port_range', 'utf8')).trim().split(/\s+/).map(Number);
+// Another file's listen(0) can take a port the moment it is freed, so a port that must refuse comes from below the ephemeral range
+export async function refusedPort() {
+  const range = await readFile('/proc/sys/net/ipv4/ip_local_port_range', 'utf8').catch(() => '49152');
+  const [low] = range.trim().split(/\s+/).map(Number);
   if (low <= 1024) throw new Error(`the ephemeral port range starts at ${low}, leaving no port below it`);
   for (let attempt = 0; attempt < 50; attempt++) {
     const port = 1024 + Math.floor(Math.random() * (low - 1024));
-    let stub;
-    try {
-      stub = await startStubServer(onRequest, { ...options, host: '127.0.0.2', port });
-    } catch (err) {
-      if (err.code === 'EADDRINUSE' || err.code === 'EACCES') continue;
-      throw err;
-    }
-    if (await refusedOn('127.0.0.1', port)) return stub;
-    await stub.close();
+    if (await refusedOn('127.0.0.1', port)) return port;
   }
-  throw new Error(`no port below ${low} was free on both 127.0.0.2 and 127.0.0.1`);
+  throw new Error(`no port below ${low} refused a connection on 127.0.0.1`);
+}
+
+// An ephemeral port bound on 127.0.0.2 can be one another file's listen(0) holds or takes on 127.0.0.1
+export async function startStubBesideLoopback(onRequest, options = {}) {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    try {
+      return await startStubServer(onRequest, { ...options, host: '127.0.0.2', port: await refusedPort() });
+    } catch (err) {
+      if (err.code !== 'EADDRINUSE' && err.code !== 'EACCES') throw err;
+    }
+  }
+  throw new Error('no port below the ephemeral range was free on both 127.0.0.2 and 127.0.0.1');
 }
 
 export function reply(socket, id, result) {

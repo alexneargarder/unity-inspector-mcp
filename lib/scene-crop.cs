@@ -39,7 +39,7 @@
         return center + character.TransformVector(local);
     }
 
-    private static Camera ViewCamera()
+    public static Camera ViewCamera()
     {
         return Camera.main != null ? Camera.main : Camera.current;
     }
@@ -115,6 +115,21 @@
         crop.m13 = (1f - a.y - b.y) / (b.y - a.y);
 
         texture = SizedTexture(texture, spanX, spanY);
+        return Draw(crop, hidden);
+    }
+
+    public int RenderScreen(List<Renderer> hidden)
+    {
+        readX = 0;
+        readY = 0;
+        readWidth = Screen.width;
+        readHeight = Screen.height;
+        texture = SizedTexture(texture, readWidth, readHeight);
+        return Draw(Matrix4x4.identity, hidden);
+    }
+
+    private int Draw(Matrix4x4 crop, List<Renderer> hidden)
+    {
         List<Renderer> opaque = UnityEngine.Object.FindObjectsOfType<Renderer>().Where(r => r.enabled && r.gameObject.activeInHierarchy && r.sharedMaterial != null && r.sharedMaterial.renderQueue <= 2500).ToList();
         int[] ownOrders = opaque.Select(r => r.sortingOrder).ToArray();
         // Unity sorts the opaque queue by sorting layer and order, queue, the view depth's float exponent, shader, then the low 12 bits of the material's instance id

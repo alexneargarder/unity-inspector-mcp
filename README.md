@@ -82,12 +82,13 @@ All of these are optional and go in the `env` block. `~/.local/state` below mean
 | `BROFORCE_LAUNCH_TYPE` | `auto` | `native` or `proton`: how the Steam launch runs the game on Linux. |
 | `BROFORCE_STOP_CMD` | unset | Command line `stop_game` runs to stop your own game. Unset, the server signals the game's process. |
 | `BROFORCE_INSTANCE_CMD` | unset | The launcher for [separate game instances](#separate-game-instances). |
+| `BROFORCE_BUILD_CMD` | unset | Command line of a builder implementing [docs/builder-contract.md](docs/builder-contract.md), which `node game.js check` runs to build a check's repo roles. None ships with the server. |
 | `UNITY_INSPECTOR_INSTANCE_ID` | unset | Instance id the server runs under in place of the session's; set, the server never serves your own game. |
 | `UNITY_INSPECTOR_HOST` | `127.0.0.1` | Host your own game runs on ([docs/remote-game.md](docs/remote-game.md#environment-variables)). |
 | `UNITY_INSPECTOR_TOKEN_FILE` | searched for | Path to the token file the mod writes. |
 | `UNITY_INSPECTOR_LOG` | searched for | Path to the log `read_log` reads. |
 | `UNITY_INSPECTOR_TEST_RESULTS_DIR` | `~/.local/state/unity-inspector-mcp/test-results` | Folder `run_test_script` writes full results under. |
-| `UNITY_INSPECTOR_FFMPEG` | `ffmpeg` on `PATH` | The encoder `run_test_script`'s `clip` recordings use; it needs libx264. |
+| `UNITY_INSPECTOR_FFMPEG` | `ffmpeg` on `PATH` | The ffmpeg `run_test_script` uses; clips need libx264, and stills with `crop`, `scale` or `edges` and `image` screenshots with `crop` or `scale` the `png` encoder. |
 | `UNITY_INSPECTOR_REMOTE_DIR` | `~/.local/state/unity-inspector-mcp/remote` | Folder files fetched from a game on another machine go under. |
 | `UNITY_INSPECTOR_LAUNCHES_DIR` | `~/.local/state/unity-inspector-mcp/launches` | Folder each session's record of its last launch goes in. |
 
@@ -100,6 +101,8 @@ When `BROFORCE_LAUNCH_CMD` isn't set, `launch_game` starts your own game with mo
 On Linux, each Claude Code session can get its own game instance: a second copy of the game with its own profile, saves, logs, port and virtual display, so an agent can play its own game while you play yours. `BROFORCE_INSTANCE_CMD` turns this on by naming the launcher that creates and runs instances. `launch_game` then starts the session's instance, and `launch_game { steam: true }` points the server at your own game instead. [docs/launcher-contract.md](docs/launcher-contract.md) is what a launcher has to implement.
 
 `game.js` runs a server with a game instance of its own and drives it from the shell, so one caller can run several games: `node game.js serve` prints the instance id, and `call <id> <tool> <json>`, `tools <id>` and `stop <id>` use it.
+
+`node game.js check <check file>... --out <folder>` runs check files unattended on the builds they name, with each run's results and run file under the folder: see [docs/checks.md](docs/checks.md). It runs on Linux only, with `CLAUDE_SESSION_ID` set, ffmpeg ([`UNITY_INSPECTOR_FFMPEG`](#environment-variables)) and a launcher in `BROFORCE_INSTANCE_CMD` that implements [docs/launcher-contract.md](docs/launcher-contract.md) with its composed receipt, build sets, log archive and `residue`; a check that builds a repository also needs a builder in `BROFORCE_BUILD_CMD`.
 
 ## Remote game
 

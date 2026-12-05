@@ -1,6 +1,7 @@
 import { NO_LISTENER_PORT, NO_OP_LAUNCH_CMD } from './support/session.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'child_process';
 import { existsSync } from 'fs';
 import fs from 'fs/promises';
 import os from 'os';
@@ -8,9 +9,10 @@ import path from 'path';
 
 import { conditionalProcReader, fakeProcReader } from './support/fake-proc.js';
 import { reply, startStubServer } from './support/stub-server.js';
+import { cancelAtEnd, until } from './support/until.js';
 
 const { configureLaunchTiming, handleToolCall, setLaunchResolver, unityClient } = await import('../index.js');
-const { LINUX_GAME_COMM, composeExtraLaunchArgs, lastSpawnOptions, resolveLaunchCommand, setProcReader, wineserverHoldsPrefix } = await import('../lib/game-process.js');
+const { LINUX_GAME_COMM, composeExtraLaunchArgs, lastSpawnOptions, resolveLaunchCommand, setCommandSpawner, setProcReader, wineserverHoldsPrefix } = await import('../lib/game-process.js');
 const { LAUNCH_REFUSED, parseRegQuery, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, realFlatpakDataRoot, realOnPath, realProfilesRoot, resolveSteamLaunch, withWinhttpOverride, withdrawWrapperArgs } = await import('../lib/steam-launch.js');
 const { COMMAND_CANCELED, FLATPAK_STEAM_ROOT, SNAP_STEAM_ROOT } = await import('../lib/unity-client.js');
 
@@ -785,7 +787,7 @@ test('a native launch makes the profile\'s scripts executable, through a symlink
 
 const isLinux = process.platform === 'linux';
 const textOf = (response) => response.content.map((c) => c.text).join('\n');
-const launch = (args) => handleToolCall({ params: { name: 'launch_game', arguments: args } });
+const launch = (t, args) => cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'launch_game', arguments: args } }, { signal }));
 const noGame = () => setProcReader(fakeProcReader({}));
 
 function clearLaunch() {
@@ -798,6 +800,9 @@ function clearLaunch() {
   configureLaunchTiming({ steamStartMs: 120000, startConfirmMs: 15000, startStableMs: 2000, startPollMs: 500, vanillaExitWaitMs: 45000, wineserverExitMs: 10000, wineserverPollMs: 250 });
 }
 
+// Only for a test whose reply comes when the cold-start budget runs out, since a game it waits for may start later than this
+const startBudgetRunsOut = () => configureLaunchTiming({ steamStartMs: 800, startConfirmMs: 100 });
+
 async function stubSteam(t, script, options = {}) {
   const f = await fixture(options);
   const root = path.join(f.home, 'steam-root');
@@ -806,38 +811,62 @@ async function stubSteam(t, script, options = {}) {
   const lookups = { ...f.lookups, onPath: async () => false, steamRoots: () => [root] };
   setLaunchResolver((requested, _env, platform, config) => resolveLaunchCommand(requested, {}, 'linux', config, lookups));
   delete process.env.BROFORCE_LAUNCH_CMD;
-  configureLaunchTiming({ steamStartMs: 800, startConfirmMs: 100, startStableMs: 150, startPollMs: 50, vanillaExitWaitMs: 60000 });
+  configureLaunchTiming({ steamStartMs: 120000, startConfirmMs: 15000, startStableMs: 150, startPollMs: 50, vanillaExitWaitMs: 60000 });
   t.after(clearLaunch);
   return { ...f, steamSh: path.join(root, 'steam.sh') };
 }
 
-const gameOnceLaunched = (marker) => setProcReader(conditionalProcReader({}, {
-  when: () => fs.access(marker).then(() => true, () => false),
-  extra: { 801: { comm: LINUX_GAME_COMM, cwd: '/home/x/.steam/Broforce', startTicks: 200 } },
-}));
+function watchedSpawns(t) {
+  const seen = { exited: false, child: null };
+  setCommandSpawner((command, args, options) => {
+    seen.child = spawn(command, args, options);
+    seen.child.once('exit', () => { seen.exited = true; });
+    return seen.child;
+  });
+  t.after(() => {
+    setCommandSpawner();
+    if (!seen.exited) seen.child?.kill();
+  });
+  return seen;
+}
+
+// The game is up once the launch's script wrote the marker; a look after the spawn waits for it, since a loaded host starts sh late
+const gameOnceLaunched = (t, marker) => {
+  const before = lastSpawnOptions();
+  setProcReader(conditionalProcReader({}, {
+    when: async () => {
+      if (lastSpawnOptions() === before) return false;
+      await until(() => existsSync(marker), t).catch(() => {});
+      return existsSync(marker);
+    },
+    extra: { 801: { comm: LINUX_GAME_COMM, cwd: '/home/x/.steam/Broforce', startTicks: 200 } },
+  }));
+};
 
 test('a vanilla launch through a Steam that never exits is confirmed by the game\'s process, not by its exit', { timeout: 30000, skip: !isLinux }, async (t) => {
   const marker = path.join(scratch, `never-exits-${++counter}`);
-  await stubSteam(t, `: > '${marker}'\nexec sleep 5`);
-  gameOnceLaunched(marker);
+  await stubSteam(t, `: > '${marker}'\nexec sleep 15`);
+  const steam = watchedSpawns(t);
+  gameOnceLaunched(t, marker);
 
-  const started = Date.now();
-  const payload = JSON.parse(textOf(await launch({ vanilla: true })));
+  const payload = JSON.parse(textOf(await launch(t, { vanilla: true })));
+  const exitedBeforeReply = steam.exited;
 
   assert.equal(payload.success, true, payload.message);
   assert.equal(payload.vanilla, true);
   assert.match(payload.message, /without mods/);
   assert.doesNotMatch(payload.message, /still running/);
   assert.match(payload.launchCommand, /-applaunch 274190 --doorstop-enabled false$/);
-  assert.ok(Date.now() - started < 4000, 'the launch command\'s exit was never waited for');
+  assert.equal(exitedBeforeReply, false, 'the launch waited for the launch command\'s exit');
 });
 
 test('a vanilla launch through Steam that leaves no game is no-process after the cold-start budget, naming the likely causes', { timeout: 30000, skip: !isLinux }, async (t) => {
   await stubSteam(t, 'exit 0', { gameFiles: { 'Broforce.exe': '' } });
+  startBudgetRunsOut();
   noGame();
 
   const started = Date.now();
-  const payload = JSON.parse(textOf(await launch({ vanilla: true })));
+  const payload = JSON.parse(textOf(await launch(t, { vanilla: true })));
 
   assert.equal(payload.success, false, payload.message);
   assert.equal(payload.state, 'no-process');
@@ -850,41 +879,50 @@ test('a vanilla launch through Steam that leaves no game is no-process after the
 });
 
 test('a canceled vanilla launch through Steam stops waiting out the cold-start budget', { timeout: 30000, skip: !isLinux }, async (t) => {
-  await stubSteam(t, 'exit 0');
+  const spawned = path.join(scratch, `steam-canceled-${++counter}`);
+  await stubSteam(t, `: > '${spawned}'\nexit 0`);
   noGame();
-  configureLaunchTiming({ steamStartMs: 20000 });
   const controller = new AbortController();
 
-  const started = Date.now();
   const pending = handleToolCall({ params: { name: 'launch_game', arguments: { vanilla: true } } }, { signal: controller.signal });
-  setTimeout(() => controller.abort(), 200);
+  t.after(() => {
+    controller.abort();
+    return pending;
+  });
+  await until(() => existsSync(spawned), t, pending);
+  controller.abort();
   const response = await pending;
 
   assert.equal(response.isError, true, textOf(response));
   assert.match(textOf(response), /launch_game was canceled/);
-  assert.ok(Date.now() - started < 5000, 'the wait woke on the cancel');
 });
 
 test('a Steam executable that exits non-zero ends a vanilla launch\'s wait as launcher-failed', { timeout: 30000, skip: !isLinux }, async (t) => {
   await stubSteam(t, 'sleep 0.1\nexit 9');
-  noGame();
-  configureLaunchTiming({ steamStartMs: 20000 });
+  const steam = watchedSpawns(t);
+  let looksAfterExit = 0;
+  setProcReader({
+    ...fakeProcReader({}),
+    async pids() {
+      if (steam.exited) looksAfterExit++;
+      return [];
+    },
+  });
 
-  const started = Date.now();
-  const payload = JSON.parse(textOf(await launch({ vanilla: true })));
+  const payload = JSON.parse(textOf(await launch(t, { vanilla: true })));
 
   assert.equal(payload.success, false);
   assert.equal(payload.state, 'launcher-failed');
   assert.match(payload.message, /exited with status 9/);
-  assert.ok(Date.now() - started < 5000, 'the failure ends the wait');
+  // A look already under way at the exit may finish; the one after it is where the wait must have ended
+  assert.ok(looksAfterExit <= 1, `the wait looked for the game ${looksAfterExit} times after the command failed`);
 });
 
 test('a Steam executable that exits non-zero ends a modded launch\'s poll as launcher-failed', { timeout: 30000, skip: !isLinux }, async (t) => {
   await stubSteam(t, "printf 'steam: client chatter\\n' >&2\nexit 3");
   noGame();
-  configureLaunchTiming({ steamStartMs: 60000 });
 
-  const payload = JSON.parse(textOf(await launch({})));
+  const payload = JSON.parse(textOf(await launch(t, {})));
 
   assert.equal(payload.state, 'launcher-failed', payload.message);
   assert.match(payload.message, /exited with status 3/);
@@ -907,16 +945,17 @@ test('a modded launch through a Steam that never exits is ready when the inspect
     await new Promise((done) => setTimeout(done, 300));
     return realChmod(...args);
   });
-  gameOnceLaunched(marker);
-  configureLaunchTiming({ steamStartMs: 15000 });
+  gameOnceLaunched(t, marker);
+  // Nothing answers before the spawn; after it the poll's first attempt can come before Steam's script has run, so the game answers that attempt once the script has
+  const before = lastSpawnOptions();
   const game = await startStubServer((request, socket) => {
-    if (existsSync(marker)) reply(socket, request.id, {});
-    else socket.destroy();
+    if (lastSpawnOptions() === before) socket.destroy();
+    else until(() => existsSync(marker), t).then(() => reply(socket, request.id, {}), () => socket.destroy());
   });
   process.env.UNITY_INSPECTOR_PORT = String(game.port);
   t.after(() => game.close());
 
-  const payload = JSON.parse(textOf(await launch({ launchArgs: '-x' })));
+  const payload = JSON.parse(textOf(await launch(t, { launchArgs: '-x' })));
 
   assert.equal(payload.success, true, payload.message);
   assert.ok(payload.launchCommand.endsWith(`--doorstop-target-assembly ${f.preloader} --r2profile Default -x`), payload.launchCommand);
@@ -925,9 +964,10 @@ test('a modded launch through a Steam that never exits is ready when the inspect
 
 test('a modded launch through Steam that leaves no process polls the cold-start budget and names the likely causes', { timeout: 30000, skip: !isLinux }, async (t) => {
   await stubSteam(t, 'exit 0');
+  startBudgetRunsOut();
   noGame();
 
-  const payload = JSON.parse(textOf(await launch({})));
+  const payload = JSON.parse(textOf(await launch(t, {})));
 
   assert.equal(payload.state, 'no-process', payload.message);
   assert.match(payload.message, /Allow game launch\?/);
@@ -938,9 +978,10 @@ test('a modded launch through Steam that leaves no process polls the cold-start 
 test('a modded launch through Steam whose game runs with nothing listening names only the Launch Options', { timeout: 30000, skip: !isLinux }, async (t) => {
   const marker = path.join(scratch, `no-mod-${++counter}`);
   await stubSteam(t, `: > '${marker}'`);
-  gameOnceLaunched(marker);
+  startBudgetRunsOut();
+  gameOnceLaunched(t, marker);
 
-  const payload = JSON.parse(textOf(await launch({})));
+  const payload = JSON.parse(textOf(await launch(t, {})));
 
   assert.equal(payload.state, 'connection-refused', payload.message);
   assert.match(payload.message, /Steam Launch Options must run r2modman's linux_wrapper\.sh before %command%/);
@@ -951,7 +992,8 @@ test('a modded launch through Steam whose game runs with nothing listening names
 test('a modded launch through Steam whose port never answers blames neither the confirmation nor the Launch Options', { timeout: 30000, skip: !isLinux }, async (t) => {
   const marker = path.join(scratch, `silent-${++counter}`);
   await stubSteam(t, `: > '${marker}'`);
-  gameOnceLaunched(marker);
+  startBudgetRunsOut();
+  gameOnceLaunched(t, marker);
   const game = await startStubServer((request, socket) => {
     if (!existsSync(marker)) socket.destroy();
     else setTimeout(() => socket.destroy(), 10);
@@ -959,7 +1001,7 @@ test('a modded launch through Steam whose port never answers blames neither the 
   process.env.UNITY_INSPECTOR_PORT = String(game.port);
   t.after(() => game.close());
 
-  const payload = JSON.parse(textOf(await launch({})));
+  const payload = JSON.parse(textOf(await launch(t, {})));
 
   assert.equal(payload.state, 'connection-dropped', payload.message);
   assert.doesNotMatch(payload.message, /Allow game launch|Launch Options|Likely causes/);
@@ -967,9 +1009,10 @@ test('a modded launch through Steam whose port never answers blames neither the 
 
 test('a vanilla launch with nothing to switch off is polled as modded and says it ignored --vanilla', { timeout: 30000, skip: !isLinux }, async (t) => {
   await stubSteam(t, 'exit 0', { profile: null });
+  startBudgetRunsOut();
   noGame();
 
-  const payload = JSON.parse(textOf(await launch({ vanilla: true })));
+  const payload = JSON.parse(textOf(await launch(t, { vanilla: true })));
 
   assert.notEqual(payload.vanilla, true);
   assert.equal(payload.state, 'no-process', payload.message);
@@ -978,13 +1021,14 @@ test('a vanilla launch with nothing to switch off is polled as modded and says i
 
 test('the Proton override is written, and a prefix with none yet reaches the reply as a note', { timeout: 30000, skip: !isLinux }, async (t) => {
   const f = await stubSteam(t, 'exit 0', { gameFiles: { 'Broforce.exe': '' } });
+  startBudgetRunsOut();
   noGame();
-  const payload = JSON.parse(textOf(await launch({})));
+  const payload = JSON.parse(textOf(await launch(t, {})));
   assert.match(payload.note, /No Proton prefix holds a user\.reg yet/);
 
   const userReg = path.join(f.steamapps, 'compatdata/274190/pfx/user.reg');
   await write(userReg, USER_REG + OVERRIDES);
-  const second = JSON.parse(textOf(await launch({})));
+  const second = JSON.parse(textOf(await launch(t, {})));
   assert.equal(second.note, undefined);
   assert.ok((await fs.readFile(userReg, 'utf8')).includes('"winhttp"="native,builtin"'));
 });
@@ -992,13 +1036,14 @@ test('the Proton override is written, and a prefix with none yet reaches the rep
 test('a launch waits for the prefix\'s wineserver before it writes, and past the bound says the override may be lost', { timeout: 30000, skip: !isLinux }, async (t) => {
   const copy = path.join(scratch, `user-reg-held-${++counter}`);
   const f = await stubSteam(t, (fixed) => `cp '${path.join(fixed.steamapps, 'compatdata/274190/pfx/user.reg')}' '${copy}'\nexit 0`, { gameFiles: { 'Broforce.exe': '' } });
+  startBudgetRunsOut();
   const userReg = path.join(f.steamapps, 'compatdata/274190/pfx/user.reg');
   await write(userReg, USER_REG + OVERRIDES);
   setProcReader(fakeProcReader({ 900: WINESERVER(`${path.dirname(userReg)}/`) }));
   configureLaunchTiming({ wineserverExitMs: 300, wineserverPollMs: 20 });
 
   const started = Date.now();
-  const payload = JSON.parse(textOf(await launch({})));
+  const payload = JSON.parse(textOf(await launch(t, {})));
 
   assert.ok(Date.now() - started >= 300);
   assert.match(payload.note, /still held the Proton prefix/);
@@ -1014,7 +1059,7 @@ test('a refused launch names its own settings, once, and stops nothing', { timeo
   setLaunchResolver((requested, _env, platform, config) =>
     resolveLaunchCommand(requested, { BROFORCE_PROFILE: 'Absent' }, 'linux', config, lookups));
 
-  const response = await launch({});
+  const response = await launch(t, {});
 
   assert.equal(response.isError, true, textOf(response));
   assert.match(textOf(response), /BROFORCE_PROFILE/);
@@ -1030,7 +1075,7 @@ test('a profile in both r2modman folders launches nothing through launch_game', 
     const lookups = { ...f.lookups, onPath: async () => false, steamRoots: () => [path.dirname(f.steamSh)] };
     setLaunchResolver((requested, _env, platform, config) => resolveLaunchCommand(requested, env, 'linux', config, lookups));
 
-    const response = await launch({ launchArgs: '' });
+    const response = await launch(t, { launchArgs: '' });
 
     assert.equal(response.isError, true, textOf(response));
     assert.ok(textOf(response).includes(f.preloader) && textOf(response).includes(f.flatpakPreloader), textOf(response));
@@ -1049,7 +1094,7 @@ test('a preparation that fails launches nothing and is a tool error', { timeout:
     return { ...resolved, prepare: { scriptsDir: path.join(scratch, 'no-such-profile') } };
   });
 
-  const response = await launch({});
+  const response = await launch(t, {});
 
   assert.equal(response.isError, true, textOf(response));
   assert.match(textOf(response), /Could not prepare the Steam launch/);
@@ -1066,17 +1111,18 @@ async function stubFlatpak(t, script, options = {}) {
   setLaunchResolver(async (requested, _env, platform, config) =>
     ({ ...await resolveLaunchCommand(requested, {}, 'linux', config, f.lookups), command, args: [] }));
   delete process.env.BROFORCE_LAUNCH_CMD;
-  configureLaunchTiming({ steamStartMs: 800, startConfirmMs: 100, startStableMs: 150, startPollMs: 50, vanillaExitWaitMs: 60000 });
+  configureLaunchTiming({ steamStartMs: 120000, startConfirmMs: 15000, startStableMs: 150, startPollMs: 50, vanillaExitWaitMs: 60000 });
   t.after(clearLaunch);
   return { ...f, file };
 }
 
 test('a Flatpak launch Steam never read is withdrawn: wrapper_args.txt blanked, and the no-process reply says so and names web_start_wrapper.sh alone', { timeout: 30000, skip: !isLinux }, async (t) => {
   const f = await stubFlatpak(t, 'exit 0');
+  startBudgetRunsOut();
   noGame();
 
   for (const vanilla of [false, true]) {
-    const payload = JSON.parse(textOf(await launch({ vanilla, launchArgs: '-x "two words"' })));
+    const payload = JSON.parse(textOf(await launch(t, { vanilla, launchArgs: '-x "two words"' })));
 
     assert.equal(payload.state, 'no-process', payload.message);
     assert.equal(payload.launchCommand, 'xdg-open steam://run/274190/');
@@ -1094,9 +1140,10 @@ test('a Flatpak launch Steam never read is withdrawn: wrapper_args.txt blanked, 
 test('a Flatpak launch whose wrapper read the file leaves it alone: with the game up and nothing listening it names web_start_wrapper.sh', { timeout: 30000, skip: !isLinux }, async (t) => {
   const marker = path.join(scratch, `flatpak-read-${++counter}`);
   const f = await stubFlatpak(t, (fixed) => `echo '' > '${fixed.file}'\n: > '${marker}'`);
-  gameOnceLaunched(marker);
+  startBudgetRunsOut();
+  gameOnceLaunched(t, marker);
 
-  const payload = JSON.parse(textOf(await launch({})));
+  const payload = JSON.parse(textOf(await launch(t, {})));
 
   assert.equal(payload.state, 'connection-refused', payload.message);
   assert.ok(payload.message.includes(`Steam Launch Options must run "${path.join(f.flatpakRoot, 'web_start_wrapper.sh')}" before %command%, as r2modman's setup screen gives them`), payload.message);
@@ -1106,20 +1153,25 @@ test('a Flatpak launch whose wrapper read the file leaves it alone: with the gam
 
   await fs.rm(marker);
   noGame();
-  const gone = JSON.parse(textOf(await launch({})));
+  const gone = JSON.parse(textOf(await launch(t, {})));
   assert.equal(gone.state, 'no-process', gone.message);
   assert.doesNotMatch(gone.message, /withdrawn/, 'the wrapper had read the arguments, so the game did start with them');
   assert.equal(await fs.readFile(f.file, 'utf8'), '\n');
 });
 
 test('a canceled Flatpak launch withdraws the arguments Steam never read', { timeout: 30000, skip: !isLinux }, async (t) => {
-  const f = await stubFlatpak(t, 'exit 0');
+  const spawned = path.join(scratch, `flatpak-canceled-${++counter}`);
+  const f = await stubFlatpak(t, `: > '${spawned}'\nexit 0`);
   noGame();
-  configureLaunchTiming({ steamStartMs: 20000 });
   const controller = new AbortController();
 
   const pending = handleToolCall({ params: { name: 'launch_game', arguments: {} } }, { signal: controller.signal });
-  setTimeout(() => controller.abort(), 200);
+  t.after(() => {
+    controller.abort();
+    return pending;
+  });
+  await until(() => existsSync(spawned), t, pending);
+  controller.abort();
   const response = await pending;
 
   assert.equal(response.isError, true, textOf(response));
@@ -1137,7 +1189,7 @@ test('a wrapper_args.txt write that fails launches nothing and names the file', 
     return realWriteFile(file, ...rest);
   });
 
-  const response = await launch({});
+  const response = await launch(t, {});
 
   assert.equal(response.isError, true, textOf(response));
   assert.ok(textOf(response).includes(`Could not write the launch arguments to ${f.file}: EACCES`), textOf(response));

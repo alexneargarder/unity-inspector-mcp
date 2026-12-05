@@ -1,21 +1,20 @@
 #!/usr/bin/env node
-import { spawn } from 'child_process';
 import { chmodSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from 'fs';
 import net from 'net';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import { parseArgs } from 'util';
 
 import { SESSION_ID_RE, serverStateDir } from './lib/instance.js';
+import { CHECK_USAGE, checkCommand } from './lib/check/command.js';
+import { readLines, send, startGameServer } from './lib/game-server.js';
 import { isMainModule } from './lib/main-module.js';
-
-const WRAPPER_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'wrapper.js');
 const USAGE = [
   'Usage:',
   '  node game.js serve [--socket <path>] [--idle <minutes>]',
   '  node game.js call <id | --socket <path>> <tool> <json|@file|->',
   '  node game.js tools <id | --socket <path>> [name]',
   '  node game.js stop <id | --socket <path>>',
+  CHECK_USAGE,
 ].join('\n');
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -23,51 +22,16 @@ const EXIT_USAGE = 2;
 
 const DEFAULT_IDLE_MINUTES = 30;
 const MAX_TIMER_MS = 2 ** 31 - 1;
-const PROTOCOL_VERSION = '2025-06-18';
-const START_TIMEOUT_MS = 60000;
-const WRAPPER_END_WAIT_MS = millisecondsSetting('UNITY_INSPECTOR_MCP_WRAPPER_END_WAIT_MS', 15000);
-const KILLED_WRAPPER_WAIT_MS = 3000;
-const ID_FD = 3;
 const STOP_METHOD = 'serve/stop';
+// The shortest length a supported Node's libuv cuts a longer path to (Node 18's does), so a longer path names another socket
+const SOCKET_PATH_MAX = process.platform === 'darwin' ? 103 : 107;
 const FORWARDED = new Set(['tools/call', 'tools/list']);
-
-function millisecondsSetting(name, fallback) {
-  const configured = String(process.env[name] ?? '').trim();
-  const value = configured === '' ? NaN : Number(configured);
-  return Number.isFinite(value) && value >= 0 ? value : fallback;
-}
 
 const log = (line) => {
   try { process.stderr.write(`${line}\n`); } catch {}
 };
 
 class UsageError extends Error {}
-
-function readLines(stream, onLine) {
-  let buffer = '';
-  stream.setEncoding('utf8');
-  stream.on('data', (text) => {
-    buffer += text;
-    let at;
-    while ((at = buffer.indexOf('\n')) !== -1) {
-      const line = buffer.slice(0, at).trim();
-      buffer = buffer.slice(at + 1);
-      if (!line) continue;
-      let message;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (message === null || typeof message !== 'object' || Array.isArray(message)) continue;
-      onLine(message);
-    }
-  });
-}
-
-const send = (stream, message) => {
-  if (stream.writable) stream.write(`${JSON.stringify(message)}\n`);
-};
 
 function gamesDir() {
   return path.join(serverStateDir(), 'games');
@@ -79,6 +43,14 @@ function socketForId(id) {
     throw new UsageError(`${JSON.stringify(id)} is not a server's id: give the id its serve printed, or its last 8 hex digits`);
   }
   return path.join(gamesDir(), `${match[1]}.sock`);
+}
+
+function checkedSocket(socket) {
+  const bytes = Buffer.byteLength(socket);
+  if (process.platform !== 'win32' && bytes > SOCKET_PATH_MAX) {
+    throw new UsageError(`Socket path ${socket} is ${bytes} bytes, over the ${SOCKET_PATH_MAX}-byte socket path limit: use a shorter path, such as one under the system temp directory`);
+  }
+  return socket;
 }
 
 function parse(argv, options) {
@@ -95,11 +67,11 @@ function targetSocket(argv, { min, max }) {
   let rest;
   if (values.socket !== undefined) {
     if (!values.socket) throw new UsageError('--socket must not be empty');
-    socket = path.resolve(values.socket);
+    socket = checkedSocket(path.resolve(values.socket));
     rest = positionals;
   } else {
     if (positionals.length === 0) throw new UsageError('No server given: an id or --socket <path>');
-    socket = socketForId(positionals[0]);
+    socket = checkedSocket(socketForId(positionals[0]));
     rest = positionals.slice(1);
   }
   if (rest.length < min) throw new UsageError('Missing arguments');
@@ -308,7 +280,8 @@ function parseServe(argv) {
       throw new UsageError(`--idle takes a positive number of minutes up to ${Math.floor(MAX_TIMER_MS / 60000)}, got ${values.idle}`);
     }
   }
-  return { socket: values.socket === undefined ? null : path.resolve(values.socket), idleMs };
+  if (values.socket === undefined) checkedSocket(socketForId('00000000'));
+  return { socket: values.socket === undefined ? null : checkedSocket(path.resolve(values.socket)), idleMs };
 }
 
 function socketAt(socketPath) {
@@ -383,69 +356,12 @@ async function serveCommand(argv) {
     }
   }
 
-  const wrapper = spawn(process.execPath, [WRAPPER_PATH, '--own-instance'], {
-    stdio: ['pipe', 'pipe', 'inherit', 'pipe'],
-    env: { ...process.env, UNITY_INSPECTOR_MCP_ID_FD: String(ID_FD) },
-  });
-  wrapper.stdin.on('error', () => {});
-  const wrapperExit = new Promise((resolve) => wrapper.once('exit', (code, signal) => resolve({ code, signal })));
-  wrapper.once('error', (err) => log(`Could not start wrapper.js: ${err.message}`));
-
-  let idText = '';
-  wrapper.stdio[ID_FD].setEncoding('utf8');
-  wrapper.stdio[ID_FD].on('data', (text) => { idText += text; });
-  const idHanded = new Promise((resolve) => wrapper.stdio[ID_FD].once('close', () => resolve(idText.trim() || null)));
-
-  let nextUpstreamId = 1;
-  const upstream = new Map();
-  readLines(wrapper.stdout, (message) => {
-    if (message.id === undefined || message.id === null || message.method !== undefined) return;
-    const waiting = upstream.get(message.id);
-    if (!waiting) return;
-    upstream.delete(message.id);
-    waiting(message);
-  });
-  const request = (method, params) => {
-    const id = nextUpstreamId++;
-    const answered = new Promise((resolve) => upstream.set(id, resolve));
-    send(wrapper.stdin, { jsonrpc: '2.0', id, method, params });
-    return { id, answered };
-  };
-  const within = (promise, ms) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(null), ms).unref())]);
-  const ended = wrapperExit.then((exit) => ({ exit }));
-
-  const id = await Promise.race([idHanded, ended.then(() => null)]);
-  if (id === null) {
-    const exit = await within(wrapperExit, WRAPPER_END_WAIT_MS);
-    wrapper.kill('SIGKILL');
-    log(`The server did not start${exit ? `: wrapper.js exited with ${exit.signal ?? `status ${exit.code}`}` : ''}`);
+  const started = await startGameServer();
+  if (started.error) {
+    log(started.error);
     return EXIT_FAILED;
   }
-
-  const abandon = async (why) => {
-    log(why);
-    wrapper.stdin.end();
-    if (!(await within(wrapperExit, WRAPPER_END_WAIT_MS))) wrapper.kill('SIGKILL');
-    return EXIT_FAILED;
-  };
-
-  const init = request('initialize', {
-    protocolVersion: PROTOCOL_VERSION,
-    capabilities: {},
-    clientInfo: { name: 'game.js', version: '1.0.0' },
-  });
-  const initialized = await Promise.race([within(init.answered, START_TIMEOUT_MS), ended]);
-  if (!initialized || initialized.exit || initialized.error) {
-    return abandon(`The server did not answer initialize${initialized?.error ? `: ${initialized.error.message}` : initialized?.exit ? ': wrapper.js exited' : ` within ${START_TIMEOUT_MS / 1000}s`}`);
-  }
-  send(wrapper.stdin, { jsonrpc: '2.0', method: 'notifications/initialized' });
-
-  const state = await Promise.race([within(request('tools/call', { name: 'game_state', arguments: {} }).answered, START_TIMEOUT_MS), ended]);
-  if (state?.exit) return abandon('The server ended before it answered game_state');
-  let stage = null;
-  try {
-    stage = JSON.parse(state?.result?.content?.[0]?.text ?? 'null')?.instance?.stage ?? null;
-  } catch {}
+  const { id, stage, request, exited: wrapperExit, end: endWrapper } = started.server;
 
   const socketPath = options.socket ?? socketForId(id);
   const owner = socketOwner(socketPath);
@@ -463,16 +379,15 @@ async function serveCommand(argv) {
 
   const settleCall = (upstreamId) => {
     inFlight.delete(upstreamId);
-    upstream.delete(upstreamId);
     armIdle();
   };
 
   const forward = (client, message, onAnswer, { outlivesClient = false } = {}) => {
     const sent = request(message.method, message.params);
-    inFlight.set(sent.id, { client, clientId: message.id, outlivesClient });
+    inFlight.set(sent.id, { client, clientId: message.id, outlivesClient, sent });
     clearTimeout(idleTimer);
     sent.answered.then((answer) => {
-      if (!inFlight.has(sent.id)) return;
+      if (answer === null || !inFlight.has(sent.id)) return;
       settleCall(sent.id);
       onAnswer({ ...answer, id: message.id });
     });
@@ -480,8 +395,8 @@ async function serveCommand(argv) {
   };
 
   const cancelUpstream = (upstreamId, reason) => {
+    inFlight.get(upstreamId)?.sent.cancel(reason);
     settleCall(upstreamId);
-    send(wrapper.stdin, { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: upstreamId, reason } });
   };
 
   const server = net.createServer((client) => {
@@ -521,18 +436,13 @@ async function serveCommand(argv) {
     owner.release();
     for (const [upstreamId, call] of [...inFlight]) {
       inFlight.delete(upstreamId);
-      upstream.delete(upstreamId);
       send(call.client, {
         jsonrpc: '2.0',
         id: call.clientId,
         error: { code: -32000, message: `The game.js server ended (${reason}) before this call was answered; the command may already have run in the game.` },
       });
     }
-    wrapper.stdin.end();
-    if (!(await within(wrapperExit, WRAPPER_END_WAIT_MS))) {
-      wrapper.kill('SIGKILL');
-      await within(wrapperExit, KILLED_WRAPPER_WAIT_MS);
-    }
+    await endWrapper();
     for (const client of clients) client.end();
     process.exitCode = code;
     setTimeout(() => process.exit(code), 1000).unref();
@@ -571,7 +481,7 @@ async function serveCommand(argv) {
   return null;
 }
 
-const COMMANDS = { serve: serveCommand, call: callCommand, tools: toolsCommand, stop: stopCommand };
+const COMMANDS = { serve: serveCommand, call: callCommand, tools: toolsCommand, stop: stopCommand, check: checkCommand };
 
 async function main([command, ...argv]) {
   const run = COMMANDS[command];

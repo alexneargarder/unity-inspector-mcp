@@ -43,18 +43,10 @@ const CHILD_STOP_GRACE_MS = 3000;
 // On Windows kill() is abrupt, so the child's own stdin-end shutdown is the only graceful one it has
 const WINDOWS_STDIN_GRACE_MS = 2500;
 
-function millisecondsSetting(name, fallback) {
-  // An empty setting is an unset one, not the zero Number('') would make of it
-  const configured = String(process.env[name] ?? '').trim();
-  const value = configured === '' ? NaN : Number(configured);
-  return Number.isFinite(value) && value >= 0 ? value : fallback;
-}
-
-const STOP_WAIT_MS = millisecondsSetting('UNITY_INSPECTOR_MCP_STOP_WAIT_MS', 15000);
+const STOP_WAIT_MS = 15000;
 const STOP_POLL_MS = 500;
 const REAP_FLAG = '--reap';
 const REAP_OWN_INSTANCE_FLAG = '--reap-own-instance';
-const OWN_CHILD_KILL_WAIT_MS = millisecondsSetting('UNITY_INSPECTOR_MCP_CHILD_KILL_WAIT_MS', CHILD_STOP_GRACE_MS);
 const WRAPPER_POLL_MS = 250;
 
 const SERVER_INFO = { name: 'unity-inspector-mcp', version: '1.0.0' };
@@ -737,7 +729,9 @@ function instanceModeProblem(config) {
   });
   if (help.error) return { problem: `the configured launcher's --help could not be run (${help.error.message})`, answered: false };
   if (help.status !== 0) return { problem: `the configured launcher's --help exited with ${help.status === null ? `signal ${help.signal}` : `status ${help.status}`}`, answered: false };
-  return INSTANCE_HELP_RE.test(`${help.stdout ?? ''}${help.stderr ?? ''}`) ? null : { problem: "the configured launcher's --help names no instance mode", answered: true };
+  const text = `${help.stdout ?? ''}${help.stderr ?? ''}`;
+  if (text.trim() === '') return { problem: "the configured launcher's --help exited 0 and printed nothing", answered: false };
+  return INSTANCE_HELP_RE.test(text) ? null : { problem: "the configured launcher's --help names no instance mode", answered: true };
 }
 
 async function removeServerFiles(id, since) {
@@ -765,7 +759,7 @@ async function reapOwnInstance({ id, owner }, claimFile) {
 
   const claim = claimedChild(claimFile);
   if (claim.problem) log(`No server of instance ${id} to wait for: ${claim.problem}`);
-  await waitForServerGone(claim.child, endedAt, OWN_CHILD_KILL_WAIT_MS, `wrapper ${owner.pid} ended`);
+  await waitForServerGone(claim.child, endedAt, CHILD_STOP_GRACE_MS, `wrapper ${owner.pid} ended`);
 
   if (!config.isAgentInstance) {
     log(`Instance ${id} has nothing to stop: ${config.reason}, ${since()}`);

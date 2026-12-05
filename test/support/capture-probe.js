@@ -1,5 +1,5 @@
-import { PROBE_MARK, SPAWN_SEED_SCRIPT } from '../../lib/animation-capture.js';
-import { LEVEL_SEED_UNHOOK_CODE } from '../../lib/script-include.js';
+import { PROBE_MARK, SPAWN_SEED_SCRIPT, claimLeaseMs, fetchLeaseMs } from '../../lib/animation-capture.js';
+import { LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE } from '../../lib/script-include.js';
 import { reply } from './stub-server.js';
 
 export const CLASS_DEFAULTS = { gunSpriteHangingFrame: 6, 'dancingFramesSheetPosition.x': 15, 'dancingFramesSheetPosition.y': 14 };
@@ -40,40 +40,23 @@ export function answerSpawnSeed(request, socket, seen = null) {
   return true;
 }
 
-export const isLevelSeed = (request) => request.method === 'execute_code' && /\nLevelSeed\.Set\(\d+\);$/.test(request.params?.code ?? '');
+export const isLevelSeed = (request) => request.method === 'execute_code' && /^LevelSeed\.Set\(\d+\);$/.test(request.params?.code ?? '');
+export const isLevelSeedHold = (request) => request.method === 'execute_code' && /\nLevelSeed\.Hold\((true|false)\);$/.test(request.params?.code ?? '');
+export const isLevelSeedSlice = (request) => request.method === 'execute_code' && request.params?.code === LEVEL_SEED_SLICE_CODE;
 export const isLevelUnhook = (request) => request.method === 'execute_code' && request.params?.code === LEVEL_SEED_UNHOOK_CODE;
+const INSTALLED = JSON.stringify({ done: true, stage: 'done', progress: 1 });
 
 // A sweep's lockstep and level seeding, answered apart as the mod answers them, so a stub's own handler sees the rest
 export function answerSweepHold(request, socket, seen = null) {
-  if (request.method !== 'lockstep' && !isLevelSeed(request) && !isLevelUnhook(request)) return false;
+  if (request.method !== 'lockstep' && !isLevelSeed(request) && !isLevelSeedHold(request) && !isLevelSeedSlice(request) && !isLevelUnhook(request)) return false;
   if (seen) seen.push(request);
   if (request.method === 'lockstep') reply(socket, request.id, { success: true, frame: 1 });
+  else if (isLevelSeedSlice(request)) reply(socket, request.id, { success: true, resultSet: true, result: INSTALLED });
   else reply(socket, request.id, { success: true, resultSet: true, result: isLevelSeed(request) ? 1 : null });
   return true;
 }
 
-const LIVE_SLOT = {
-  scene: 'Test Evan2', isInGame: true, levelFinished: false, pauseState: 'UnPaused', levelIndex: 0, timeScale: 1,
-  players: [{ playerIndex: 0, broName: 'Rambo(Clone) [local]', className: 'Rambro', isAlive: true, state: 'alive', piloting: null }],
-};
-
-export function captureGameHandler({ probe = {}, capture, writeFile, seen = [] }) {
-  return (request, socket) => {
-    if (answerSpawnSeed(request, socket) || answerSweepHold(request, socket)) return;
-    seen.push(request);
-    if (answerProbe(request, socket, probe)) return;
-    if (request.method === 'execute_code') {
-      reply(socket, request.id, { success: true, resultSet: true, result: null });
-      return;
-    }
-    if (request.method === 'game_state') {
-      reply(socket, request.id, LIVE_SLOT);
-      return;
-    }
-    if (request.method === 'execute_script') {
-      writeFile(`${request.params.args.outDir}/capture.json`, JSON.stringify(capture));
-      writeFile(`${request.params.args.outDir}/done`, '');
-    }
-    reply(socket, request.id, { success: true });
-  };
+export function sweepCeiling(options, sweeps = 1, { remote = false } = {}) {
+  const each = remote ? claimLeaseMs(options, {}) + options.timeoutMs + fetchLeaseMs() : claimLeaseMs(options) + options.timeoutMs;
+  return sweeps * each;
 }

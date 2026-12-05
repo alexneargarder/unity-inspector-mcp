@@ -1,65 +1,41 @@
     private static readonly System.Reflection.FieldInfo Bank = AccessTools.Field(typeof(Effects.EffectPool), "_bank");
-    private static readonly System.Reflection.FieldInfo Alive = AccessTools.Field(typeof(Effects.EffectPool), "_alive");
-    private static readonly System.Reflection.MethodInfo RemoveAt = AccessTools.Method(typeof(Effects.EffectPool), "RemoveFromListAtIndex");
-    private static readonly HashSet<Effects.IPoolableEffect> fresh = new HashSet<Effects.IPoolableEffect>();
+    private static readonly System.Reflection.FieldInfo BankRoot = AccessTools.Field(typeof(Effects.EffectPool), "_bankRoot");
+    private static readonly Dictionary<Effects.EffectPool, List<Effects.IPoolableEffect>> setAside = new Dictionary<Effects.EffectPool, List<Effects.IPoolableEffect>>();
     private static Func<bool> held;
 
     public static void Patch(Harmony harmony, Func<bool> whileHeld)
     {
         held = whileHeld;
-        harmony.Patch(AccessTools.Method(typeof(Effects.EffectPool), "Request"), prefix: new HarmonyMethod(AccessTools.Method(typeof(FreshPool), "EmptyBank")),
-            postfix: new HarmonyMethod(AccessTools.Method(typeof(FreshPool), "FreshTaken")), finalizer: new HarmonyMethod(AccessTools.Method(typeof(FreshPool), "RefillBank")));
-        harmony.Patch(AccessTools.Method(typeof(Effects.EffectPool), "Return"), postfix: new HarmonyMethod(AccessTools.Method(typeof(FreshPool), "FreshReturned")));
+        HarmonyMethod setBankAside = new HarmonyMethod(AccessTools.Method(typeof(FreshPool), "SetBankAside"));
+        harmony.Patch(AccessTools.Method(typeof(Effects.EffectPool), "Request"), prefix: setBankAside);
+        harmony.Patch(AccessTools.Method(typeof(Effects.EffectPool), "Return"), prefix: setBankAside);
     }
 
-    // An effect out of its pool is destroyed at its end by the code that would have returned it; a DoodadPiece deactivates instead
     public static void Release(Action<string> log)
     {
-        foreach (Effects.IPoolableEffect effect in fresh)
+        foreach (KeyValuePair<Effects.EffectPool, List<Effects.IPoolableEffect>> pool in setAside)
         {
-            if ((effect as Component) == null || effect.ParentPool == null) continue;
-            if (effect.PoolIndex != -1)
+            try
             {
-                try
-                {
-                    RemoveAt.Invoke(effect.ParentPool, new object[] { Alive.GetValue(effect.ParentPool), effect.PoolIndex });
-                }
-                catch (Exception ex)
-                {
-                    log("Could not take a fresh effect out of its pool: " + ex.Message);
-                    continue;
-                }
+                Transform root = BankRoot.GetValue(pool.Key) as Transform;
+                if ((object)root != null && root == null) continue;
+                List<Effects.IPoolableEffect> bank = new List<Effects.IPoolableEffect>(pool.Value);
+                List<Effects.IPoolableEffect> heldBank = Bank.GetValue(pool.Key) as List<Effects.IPoolableEffect>;
+                if (heldBank != null) bank.AddRange(heldBank);
+                Bank.SetValue(pool.Key, bank);
             }
-            effect.PoolIndex = -1;
-            effect.ParentPool = null;
+            catch (Exception ex)
+            {
+                log("Could not put a pool's earlier bank back: " + ex.Message);
+            }
         }
-        fresh.Clear();
+        setAside.Clear();
     }
 
     // A banked instance keeps whatever its last use left in the fields its reuse does not reset (a landing poof's flip)
-    private static void EmptyBank(Effects.EffectPool __instance, out List<Effects.IPoolableEffect> __state)
+    private static void SetBankAside(Effects.EffectPool __instance)
     {
-        __state = null;
-        if (held == null || !held()) return;
-        __state = Bank.GetValue(__instance) as List<Effects.IPoolableEffect>;
+        if (held == null || !held() || setAside.ContainsKey(__instance)) return;
+        setAside[__instance] = Bank.GetValue(__instance) as List<Effects.IPoolableEffect> ?? new List<Effects.IPoolableEffect>();
         Bank.SetValue(__instance, new List<Effects.IPoolableEffect>());
-    }
-
-    private static void FreshTaken(Effects.IPoolableEffect __result, List<Effects.IPoolableEffect> __state)
-    {
-        if (__state != null && __result != null) fresh.Add(__result);
-    }
-
-    private static void RefillBank(Effects.EffectPool __instance, List<Effects.IPoolableEffect> __state)
-    {
-        if (__state != null) Bank.SetValue(__instance, __state);
-    }
-
-    private static void FreshReturned(Effects.EffectPool __instance, Effects.IPoolableEffect effect)
-    {
-        if (!fresh.Remove(effect)) return;
-        List<Effects.IPoolableEffect> bank = Bank.GetValue(__instance) as List<Effects.IPoolableEffect>;
-        if (bank != null) bank.Remove(effect);
-        Component returned = effect as Component;
-        if (returned != null) UnityEngine.Object.Destroy(returned.gameObject);
     }

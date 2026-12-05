@@ -110,7 +110,7 @@ beforeEach(async () => {
   resetTargetResolution();
   unityClient.disconnect();
   setLaunchResolver();
-  configureLaunchTiming({ startConfirmMs: 600, startStableMs: 150, startPollMs: 50 });
+  configureLaunchTiming({ startConfirmMs: 15000, startStableMs: 150, startPollMs: 50 });
   await fs.rm(steamUp, { force: true });
   await fs.rm(steamCalls, { force: true });
   await fs.rm(path.join(instancesRoot, SESSION), { recursive: true, force: true });

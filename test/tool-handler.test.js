@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { startStubServer, reply } from './support/stub-server.js';
+import { cancelAtEnd, until } from './support/until.js';
 import { CSHARP_SCRIPTS_DIR, validateTestScriptSteps } from '../lib/script-library.js';
 import { wslMountRoot } from '../lib/unity-client.js';
 import { BACKDROP_SOURCE_PATH } from '../lib/backdrop.js';
@@ -25,7 +26,7 @@ const stub = await startStubServer((request, socket) => {
 // The module-level client reads the port once at import, so the stub has to be listening before index.js loads
 process.env.UNITY_INSPECTOR_PORT = String(stub.port);
 
-const { handleToolCall, toolArguments, unityClient, resetPlatformDetection } = await import('../index.js');
+const { handleToolCall, toolArguments, unityClient } = await import('../index.js');
 
 after(() => stub.close());
 
@@ -267,8 +268,9 @@ test('capture_animations is refused while a test script runs, its waits included
     name: 'slow', steps: [{ command: 'ping', params: {}, wait: 1500 }],
   }));
 
-  const running = call('run_test_script', { script: scriptPath });
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  const before = requests.length;
+  const running = cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'run_test_script', arguments: { script: scriptPath } } }, { signal }));
+  await until(() => requests.length !== before, t, running);
 
   const refused = await call('capture_animations', { out: path.join(dir, 'out') });
   assert.equal(refused.isError, true);
@@ -276,7 +278,7 @@ test('capture_animations is refused while a test script runs, its waits included
 
   const finished = await running;
   assert.ok(!finished.isError, textOf(finished));
-  const after = await call('capture_animations', { out: path.join(dir, 'out'), timeout: 0.01 });
+  const after = await cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'capture_animations', arguments: { out: path.join(dir, 'out'), timeout: 0.01 } } }, { signal }));
   assert.doesNotMatch(textOf(after), /while test script/, 'the record is cleared when the script ends');
 });
 
@@ -289,8 +291,8 @@ test('a capture sweep and a test script sent together do not both run', { timeou
   }));
 
   const [capture, script] = await Promise.all([
-    call('capture_animations', { out: path.join(dir, 'out'), timeout: 1 }),
-    call('run_test_script', { script: scriptPath }),
+    cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'capture_animations', arguments: { out: path.join(dir, 'out'), timeout: 1 } } }, { signal })),
+    cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'run_test_script', arguments: { script: scriptPath } } }, { signal })),
   ]);
   const refusals = [capture, script].filter((response) => /Cannot (start an animation capture sweep|run run_test_script) while/.test(textOf(response)));
   assert.equal(refusals.length, 1, `capture: ${textOf(capture)}\nscript: ${textOf(script)}`);
@@ -754,7 +756,7 @@ test('take_screenshot reads a null highlight as none', async () => {
 test('take_screenshot translates the game-side path the way the platform needs', async (t) => {
   t.after(() => {
     answers.delete('take_screenshot');
-    resetPlatformDetection();
+    unityClient.resetDetection();
   });
   const shot = async (gamePath, platform, protonPrefix = null) => {
     answers.set('take_screenshot', { path: gamePath });
@@ -776,7 +778,7 @@ test('take_screenshot translates the game-side path the way the platform needs',
 test('take_screenshot with backdrop sends the render as one execute_code and answers its path and color', async (t) => {
   t.after(() => {
     answers.delete('execute_code');
-    resetPlatformDetection();
+    unityClient.resetDetection();
   });
   answers.set('execute_code', { success: true, resultSet: true, result: 'Z:/tmp/shot.png', output: '' });
   unityClient.platform = 'linux';

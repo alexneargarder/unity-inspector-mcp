@@ -1046,7 +1046,10 @@
       },
       "expect": {
         "notContains": [
-          "\"warnings\""
+          "\"warnings\"",
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
         ]
       }
     },
@@ -1057,7 +1060,10 @@
       },
       "expect": {
         "notContains": [
-          "\"warnings\""
+          "\"warnings\"",
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
         ]
       }
     }

@@ -3,9 +3,7 @@ paths:
   - "wrapper.js"
   - "lib/stale-code.js"
   - "lib/session-stores.js"
-  - "test/wrapper*.test.js"
   - "test/support/wrapper-harness.js"
-  - "test/support/stub-child.js"
 ---
 
 # Hot Reload (wrapper.js)
@@ -28,14 +26,13 @@ paths:
 - Each start, never a reaper's, deletes this user's `mcp-wrapper-<pid>.log` and `.claim` files unwritten for 7 days, in that directory and in `/tmp` off Windows, unless that pid is a live process; a `.claim` goes only once its `.log` is that old too.
 - The client logs each command as its method, id, params byte count and the first 200 characters of its params.
 - **The logger never throws**: a dead stderr or stdout is dropped and noted once in the log file, so a shutdown after the client took its pipes still completes. Twenty fatal reports within 5s exit the wrapper.
-- Test settings: `UNITY_INSPECTOR_MCP_CHILD` and `UNITY_INSPECTOR_MCP_WRAPPER_LOG` drive the wrapper against a stub child; `UNITY_INSPECTOR_MCP_STOP_WAIT_MS` and `UNITY_INSPECTOR_MCP_CHILD_KILL_WAIT_MS` shorten the reapers' waits, and `UNITY_INSPECTOR_MCP_WRAPPER_END_WAIT_MS` the 15s `game.js serve` waits for the wrapper's end before it SIGKILLs it.
 
 ## The session-end stop
 
 - **The wrapper, not the child, stops the instance at session end.** Every trigger (stdin end, SIGINT, SIGTERM, SIGHUP, the fatal-burst exit) goes through one once-guarded `shutdown()`: without `--own-instance`, when the session has an instance, it spawns a reaper, `wrapper.js --reap <job>`, detached with stdio ignored so neither a group hangup nor the client's SIGKILL reaches it; then it stops the child and exits. `restart_server` never reaches any of this.
 - **Clients signal**: Claude Code sends the wrapper SIGINT, SIGTERM 100ms later and SIGKILL 400ms after that, with no stdin close, on exit and on a `/mcp` reconnect alike; the MCP SDK client ends stdin and sends SIGTERM 2s later. Nothing the wrapper itself waits on survives the session end.
 - **The reaper** waits for the child to be gone, killing it 3s after the trigger, so a launch the child had in flight is serialized ahead of the stop by the launcher's id lock. Then it reads its claim file (`UNITY_INSPECTOR_MCP_CLAIM_FILE`, written 0600 by the server, holding the absolute `owner.pid` path) and that `owner.pid`, and leaves when either is missing, unreadable (logged with the error's code) or names another pid.
-- While `owner.pid` names the wrapper's pid and start time it polls every 500ms until `UNITY_INSPECTOR_MCP_STOP_WAIT_MS` (15s) after the trigger, so a server reconnecting on `/mcp` can take the id over; then, if it still names the wrapper, it runs `instance <id> stop` with stdio ignored under `INSTANCE_STOP_TIMEOUT_MS` (60s), logging how it ended.
+- While `owner.pid` names the wrapper's pid and start time it polls every 500ms until 15s after the trigger, so a server reconnecting on `/mcp` can take the id over; then, if it still names the wrapper, it runs `instance <id> stop` with stdio ignored under `INSTANCE_STOP_TIMEOUT_MS` (60s), logging how it ended.
 - It never removes `owner.pid` and deletes the claim file as it exits; the wrapper deletes the claim file itself only when it spawned no reaper and runs without `--own-instance`.
 - Every elapsed-time log line names its trigger (`after stdin end`, `after SIGINT`, `after SIGTERM`, `after SIGHUP`).
 - **The wrapper imports nothing from `lib/` but `lib/instance.js`, `lib/session-stores.js` and `lib/stale-code.js`**, and those import only `os`, `path`, `fs`, `crypto`, `url`, `lib/command-line.js` and each other, which keeps `WRAPPER_CODE_FILES` complete.
@@ -46,12 +43,11 @@ paths:
 - A session id that is unset, malformed or too long for the minted id to match the pattern refuses the start: exit 1, the reason on stderr, nothing spawned or logged. With no launcher, or one without instance mode, the wrapper still starts.
 - **The id descriptor**: when `UNITY_INSPECTOR_MCP_ID_FD` names a descriptor of 3 or more, the wrapper writes the id and a newline there and closes it; the setting leaves the environment before any child starts, and a failed write is only logged.
 - **The claim file**, `mcp-wrapper-<wrapper pid>.claim` beside the log (0600), holds the current child's `<pid> <starttime>` (the pid alone when its stat cannot be read), rewritten through a `.tmp` and a rename at every spawn. An inherited `UNITY_INSPECTOR_MCP_CLAIM_FILE` is dropped from the child's environment. Only the reaper deletes the file.
-- **The reaper** (`reapOwnInstance()`, `wrapper.js --reap-own-instance <job> <claim file>`) is started detached before stdin is read, so a wrapper killed outright still has its instance stopped, and `shutdown()` hands nothing off under the flag. It polls every 250ms for the wrapper's end, then waits for the claimed child, killing it `UNITY_INSPECTOR_MCP_CHILD_KILL_WAIT_MS` (3s) after that end. It has no takeover wait and acts on the minted id alone.
+- **The reaper** (`reapOwnInstance()`, `wrapper.js --reap-own-instance <job> <claim file>`) is started detached before stdin is read, so a wrapper killed outright still has its instance stopped, and `shutdown()` hands nothing off under the flag. It polls every 250ms for the wrapper's end, then waits for the claimed child, killing it 3s after that end. It has no takeover wait and acts on the minted id alone.
 - **The stop**: only after the launcher's `--help` exits 0 naming `instance <id>` within 5s does the reaper run `instance <id> stop` and, after an exit 0, `instance <id> remove`, each under `INSTANCE_STOP_TIMEOUT_MS`; each outcome is logged.
 - **An instance its server saw gone**: when the directory the id's gone marker (`instances.md`) names is absent, the reaper asks the launcher nothing.
-- **The file clean-up**: when the stop and remove both exit 0, the instance was already gone, or there was nothing to stop, `removeSessionStores()` deletes the id's server files (the launch record, both launcher captures, the gone marker, a FIFO a crash left, the test results and the remote folder) for that exact id and no id it prefixes. After a failed `--help`, stop or remove it logs that it left them for the age-based prunes. Its own log stays, and its log lines count from `wrapper <pid> ended`.
+- **The file clean-up**: when the stop and remove both exit 0, the instance was already gone, or there was nothing to stop, `removeSessionStores()` deletes the id's server files (the launch record, both launcher captures, the gone marker, a FIFO a crash left, the test results and the remote folder) for that exact id and no id it prefixes. After a `--help` that failed or printed nothing, or a failed stop or remove, it logs that it left them for the age-based prunes. Its own log stays, and its log lines count from `wrapper <pid> ended`.
 
-## Tests and gotchas
+## Gotchas
 
-- The reaper paths are tested against both clients' real sequences: `claudeCodeClose()` and `sdkClientClose()` in `test/support/wrapper-harness.js`, `startWrapper(env, { detached: true })` for a group hangup, and `waitForReaper()` for the detached process's end.
 - **id=0 gotcha**: MCP uses `id: 0` for init — check ids with `!== undefined && !== null`, never truthiness.

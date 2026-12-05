@@ -3,9 +3,6 @@ paths:
   - "index.js"
   - "lib/unity-client.js"
   - "test/support/stub-server.js"
-  - "test/unity-client.test.js"
-  - "test/connection-lifecycle.test.js"
-  - "test/handshake*.test.js"
   - "test/placed-instance.test.js"
   - "test/simulate-input.test.js"
 ---
@@ -36,10 +33,10 @@ paths:
 
 ## Cancellation
 
-- The SDK aborts a request's `extra.signal` on `notifications/cancelled`, which `wrapper.js` forwards, and sends no reply for it. `handleToolCall()` runs the call inside `unityClient.runCall(signal, ...)`: aborting drops that call's commands still queued and the command the mod is running, which drops the socket. Commands sent after the abort run normally.
+- The SDK aborts a request's `extra.signal` on `notifications/cancelled`, which `wrapper.js` forwards, and sends no reply for it. `handleToolCall()` runs the call inside `unityClient.runCall(signal, ...)`: aborting drops that call's commands still queued and releases it from the command the mod is running. That command drops the socket unless the connection holds live state the mod ends when its connection closes and no canceled call owns; then it stays on the wire and its reply is discarded. Commands sent after the abort run normally.
 - New waits use `within()` and `pause()` in `index.js`, which wake on the signal.
-- **A canceled `simulate_input`** stops polling at once and sends `cancel_input_plan` under a 1s budget, not waited on and not counted by `inFlightCommands()`; a budget that runs out drops the socket. A plan past its own budget is canceled the same way.
-- The cancel runs only on the connection the plan started on, since the mod ties a plan to its connection, and sends nothing when the abort caught the request or a poll on the socket. It goes out behind any command the connection is running; a plan already finished answers `canceled: false`, and a failed cancel is only logged. A `simulate_input` sent after its call was canceled, as a canceled run's cleanup step is, polls its plan to the end.
+- **A canceled `simulate_input`** stops polling at once and sends `cancel_input_plan` under a 1s budget, not waited on and not counted by `inFlightCommands()`; a budget that runs out drops the socket unless the connection holds other live state. A plan past its own budget is canceled the same way.
+- The cancel runs only on the connection the plan started on, since the mod ties a plan to its connection, and sends nothing once that socket is dropped. It goes out behind any command the connection is running; a plan already finished answers `canceled: false`, and a failed cancel is only logged. A `simulate_input` sent after its call was canceled, as a canceled run's cleanup step is, polls its plan to the end.
 - `pollUntilResponsive()` checks the signal each attempt and wakes its sleep on it. `launch_game` checks it before the restart's kill and before every cap relaunch, and wakes every wait on it, a signal already aborted included; an instance `stop_game` sent after it ends it too (`instances.md`).
 - `capture_animations`: every wait wakes on the signal and throws, no further setup command is sent, a canceled setup releases its claim and a canceled sweep's `finally` runs the teardown.
 - **`run_test_script`** sends no step after the abort, checking after every step and between `until` attempts, and its waits wake on it. A step the abort cut short fails with `canceled: true` whatever its `expect`, and `continueOnFailure` stops there too. The cleanup still runs, unsignaled, and the run answers `passed: false` with `canceled` naming the step; the SDK sends that answer nowhere, so it is read from the run's `resultsFile`.

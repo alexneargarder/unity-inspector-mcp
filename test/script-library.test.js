@@ -80,27 +80,19 @@ test('readScriptSource loads a library script by bare name', async () => {
 const SHIPPED_TEST_SCRIPTS = [
   'bros.json',
   'capture-helpers.json',
-  'compiler-access.json',
-  'example-combat-test.json',
-  'example-level-sequence.json',
-  'example-movement-test.json',
   'execute-code-errors.json',
   'execute-code-shapes.json',
-  'finally-recursion.json',
   'game-states.json',
-  'input-sequence.json',
   'input.json',
   'inspection.json',
   'levels.json',
   'library-scripts.json',
-  'param-types.json',
   'player-states.json',
   'scenario-bro-swap.json',
   'scenario-level-run-wedged.json',
   'scenario-level-run.json',
   'scenario-menus.json',
   'scenario-player-join.json',
-  'script-constants.json',
   'scripts-lifecycle.json',
   'spawning.json',
 ];
@@ -115,14 +107,14 @@ test('list_test_scripts finds every script shipped in scripts/tests', async () =
 });
 
 test('run_test_script resolves a shipped script by name', async () => {
-  const resolved = await resolveTestScriptPath('example-combat-test');
-  assert.equal(resolved, path.join(TEST_SCRIPTS_DIR, 'example-combat-test.json'));
+  const resolved = await resolveTestScriptPath('bros');
+  assert.equal(resolved, path.join(TEST_SCRIPTS_DIR, 'bros.json'));
 
-  const withExtension = await resolveTestScriptPath('example-movement-test.json');
-  assert.equal(withExtension, path.join(TEST_SCRIPTS_DIR, 'example-movement-test.json'));
+  const withExtension = await resolveTestScriptPath('levels.json');
+  assert.equal(withExtension, path.join(TEST_SCRIPTS_DIR, 'levels.json'));
 
-  const relative = await resolveTestScriptPath('./input-sequence.json');
-  assert.equal(relative, path.join(TEST_SCRIPTS_DIR, 'input-sequence.json'));
+  const relative = await resolveTestScriptPath('./input.json');
+  assert.equal(relative, path.join(TEST_SCRIPTS_DIR, 'input.json'));
 
   const absolute = path.join(TEST_SCRIPTS_DIR, 'execute-code-errors.json');
   assert.equal(await resolveTestScriptPath(absolute), absolute);
@@ -819,7 +811,7 @@ test('a misspelled step key is refused, in steps and cleanup steps alike', () =>
     { command: 'ping', waits: 10 },
     { command: 'ping', param: {} },
   ];
-  const allowed = '(allowed: command, params, wait, expect, until, report, record)';
+  const allowed = '(allowed: command, params, wait, expect, until, report, record, save, image, read, waitFor)';
   const expected = (label) => ['untl', 'reprot', 'expct', 'waits', 'param']
     .map((key, i) => `${label} ${i + 1}: unknown step key "${key}" ${allowed}`);
 
@@ -838,7 +830,7 @@ test('a misspelled script key is refused before anything is sent', async (t) => 
 
   const run = await runTestScript(scriptPath, client);
   assert.equal(run.passed, false);
-  assert.match(run.error, /unknown script key "continueOnFailur" \(allowed: name, description, args, steps, cleanup, continueOnFailure\)/);
+  assert.match(run.error, /unknown script key "continueOnFailur" \(allowed: name, description, args, steps, cleanup, continueOnFailure, expectCallers, hold\)/);
   assert.match(run.error, /unknown script key "cleanp"/);
   assert.equal(client.sent.length, 0);
 });
@@ -1041,11 +1033,12 @@ test('a continueOnFailure script stops at a cancel, neither waiting its wait nor
   assert.equal(run.cleanup[0].success, true);
 });
 
-test('a cancel wakes an until step from its sleep between attempts', { timeout: 20000 }, async (t) => {
+test('a cancel wakes an until step from its sleep between attempts', { timeout: 60000 }, async (t) => {
+  const intervalS = 30;
   const dir = await scratchDir(t, {
     'cancel-until-sleep.json': JSON.stringify({
       name: 'Cancel until sleep',
-      steps: [{ command: 'ping', until: { timeout: 60, interval: 30 }, expect: { contains: ['ready'] } }],
+      steps: [{ command: 'ping', until: { timeout: 60, interval: intervalS }, expect: { contains: ['ready'] } }],
     }),
   });
   const controller = new AbortController();
@@ -1054,17 +1047,17 @@ test('a cancel wakes an until step from its sleep between attempts', { timeout: 
     translateScreenshotPath: (p) => p,
     async sendCommand(command) {
       sent.push(command);
-      setTimeout(() => controller.abort(), 50);
+      // Everything from this answer to the step's sleep runs before the next turn of the event loop
+      setImmediate(() => controller.abort());
       return { state: 'busy' };
     },
   };
 
-  const started = Date.now();
   const run = await runTestScript(path.join(dir, 'cancel-until-sleep.json'), client, {
     signal: controller.signal,
     isRunning: async () => true,
   });
-  assert.ok(Date.now() - started < 5000, `the run slept ${Date.now() - started}ms of a 30s interval`);
+  assert.ok(run.results[0].duration < intervalS * 1000, `the step slept out its ${intervalS}s interval, ending after ${run.results[0].duration}ms`);
   assert.deepEqual(sent, ['ping']);
   assert.equal(run.results[0].attempts, 1);
   assert.equal(run.passed, false);

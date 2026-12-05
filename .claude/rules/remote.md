@@ -8,9 +8,7 @@ paths:
   - "lib/animation-capture.js"
   - "lib/script-library.js"
   - "run-script.js"
-  - "test/remote*.test.js"
   - "test/placed-instance.test.js"
-  - "test/run-script.test.js"
 ---
 
 # Remote game target
@@ -35,7 +33,7 @@ An instance whose configured launcher runs its game where this machine cannot re
 
 ## Reach
 
-- **Nothing reads the process table for a remote config** (`game-process.md`): the default proc reader is built only after the reach check, and the tests' `recordingProcReader()` asserts no call on any tool.
+- **Nothing reads the process table for a remote config** (`game-process.md`): the default proc reader is built only after the reach check.
 - The client runs no crash poll, so `wait_for_game` and the declaration end `unknown` (`Could not reach <target> …`), never `no-process` or `connection-refused`. `game_state`'s `build` carries the running version with a null `store`, `storeBuild` and `gameDir`.
 - `stop_game` returns `success: false` naming the reason, touching nothing on either machine.
 - The session's instance fields and its `owner.pid` claim still describe this machine, and the reaper stops the instance at session end as without a remote.

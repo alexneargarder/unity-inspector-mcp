@@ -1,5 +1,5 @@
 // #name Utility Mod Save Guard
-// #description While loaded, makes every save of Utility Mod's settings write the recorded disableEnemySpawn and the changeSpawn and changeSpawnFinal found at load, so a test script that changes them in memory never reaches the file. spawning.json and player-states.json load and unload it
+// #description While loaded, makes every save of Utility Mod's settings write the recorded disableEnemySpawn and the changeSpawn and changeSpawnFinal found at load, so a test script that changes them in memory never reaches the file
 // #tags test
 // #args recordSlots: "true" also records Utility Mod's enabled and disableEnemySpawn in the uimtest.u3.ums slots, for a script that restores them from there
 

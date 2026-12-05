@@ -1,6 +1,6 @@
 {
   "name": "Scene-dependent tools across game states",
-  "description": "Probes the scene-dependent tools in a level, while a level loads, at the main menu, on the world map and at a finished level. While a level loads and on the world map player 0 is still playing with no Player of its own, so it is listed as joined. From the main menu it also presses fire through Start, Continue Campaign, the save slot and Play Offline to the join screen, where it reads game_state, a fire joins player 0 on controller 4 and it reads game_state and inspect_player again, the slot being listed as joined; with the start countdown reset, a fire for player 1 then joins the second slot through controller 5, the lowest gamepad controller no joined slot owns, game_state counts two players, and player 1 drops out again before the countdown ends, leaving player 0 alone as before; then it returns from the join screen to the main menu so the next level load puts player 0 back on controller 0. Loading is reached by requesting a level load, once the bro of the level before it is alive, past the start-up its blocks and effects run in their first frames, without waiting for it, and checking that the LoadingScreen scene is up; the world map by loading it with Utility Mod's enabled flag, a static no save writes, off in memory, since its helicopter skip moves the world map on to the next briefing within two seconds, polling every tenth of a second until it is up, probing it, and putting the flag back while the world map is still up. The finished level is held with game speed 0 and its outcome held off, so finishing it writes nothing to the save, and the last step checks the territory's start level is the one the run found. Needs campaign 0, Swap Bros Mod and BroMakerLib. Its first step presses cancel until a frame reads it, so a run started during the loading screen waits that out; the next steps undo whatever an earlier run left changed and wait until the scene has stood unchanged for 4 s, outside the loading screen and, in a level, with the level built and not moving on, so a run started during a load, or from the world map as it moves on, records the level the game settles in; its last steps restore the speed and the Swap Bros selection and reload the level it started in. Its cleanup runs the restore again whatever ended the steps: pause, speed, the second player, IronBro, the lock, Utility Mod's enabled flag and the Swap Bros selection, then reloads the level it started in.",
+  "description": "Probes the scene-dependent tools in a level, while a level loads, at the main menu, on the world map and at a finished level. While a level loads and on the world map player 0 is still playing with no Player of its own, so it is listed as joined. From the main menu it also presses fire through Start, Continue Campaign, the save slot and Play Offline to the join screen, where it reads game_state, a fire joins player 0 on controller 4 and it reads game_state and inspect_player again, the slot being listed as joined; with the start countdown reset, a fire for player 1 then joins the second slot through controller 5, the lowest gamepad controller no joined slot owns, game_state counts two players, and player 1 drops out again before the countdown ends, leaving player 0 alone as before; then it returns from the join screen to the main menu so the next level load puts player 0 back on controller 0. Loading is reached by requesting a level load, once the bro of the level before it is alive, past the start-up its blocks and effects run in their first frames, without waiting for it, and checking that the LoadingScreen scene is up and polling until the patch has refused the level's assets at least once, with the load held there until the probe has run by a patch that keeps the game waiting for the level's assets; the world map by loading it with Utility Mod's enabled flag, a static no save writes, off in memory, since its helicopter skip moves the world map on to the next briefing within two seconds, polling every tenth of a second until it is up, probing it, and putting the flag back while the world map is still up. The finished level is held with game speed 0 and its outcome held off, so finishing it writes nothing to the save, and the last step checks the territory's start level is the one the run found. Needs campaign 0, Swap Bros Mod and BroMakerLib. Its first step presses cancel until a frame reads it, so a run started during the loading screen waits that out; the next steps undo whatever an earlier run left changed and wait until the game is outside the loading screen, with no fade to another scene and, in a level, with the level built and not moving on, so a run started during a load into a level records that level; its last steps restore the speed and the Swap Bros selection and reload the level it started in. Its cleanup runs the restore again whatever ended the steps: the load hold, pause, speed, the second player, IronBro, the lock, Utility Mod's enabled flag and the Swap Bros selection, then reloads the level it started in.",
   "steps": [
     {
       "command": "simulate_input",
@@ -13,6 +13,17 @@
       },
       "expect": {
         "success": true
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "game-states-load-hold"
+      },
+      "expect": {
+        "notContains": [
+          "\"warnings\""
+        ]
       }
     },
     {
@@ -30,7 +41,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nvar camp = LevelSelectionController.currentCampaign;\nstring key = sc + \"|\" + (camp == null ? \"\" : camp.name) + \"|\" + LevelSelectionController.CurrentLevelNum;\nvar ic = System.Globalization.CultureInfo.InvariantCulture;\nfloat now = UnityEngine.Time.realtimeSinceStartup;\nvar last = d.GetData(\"uimtest.settle\") as string;\nint cut = last == null ? -1 : last.LastIndexOf('|');\nif (last == null || last.Substring(0, cut) != key) {\n  d.SetData(\"uimtest.settle\", key + \"|\" + now.ToString(ic));\n  return \"waiting: \" + sc + \" just came up\";\n}\nfloat since = now - float.Parse(last.Substring(cut + 1), ic);\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nif (since < 4f) return \"waiting: \" + sc + \" unchanged for \" + since.ToString(\"0.0\", ic) + \" s\";\nreturn \"settled in \" + sc;"
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
       },
       "until": {
         "timeout": 90,
@@ -46,7 +57,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar set = Swap_Bros_Mod.Main.settings;\nSwap_Bros_Mod.API.EnsureBroListUpdated();\nvar l = Swap_Bros_Mod.Main.currentBroList;\nstring sw = set.alwaysChosen + \"|\" + set.ignoreCurrentUnlocked;\nfor (int i = 0; i < 4; i++) sw += \"|\" + l[set.selGridInt[i]];\nd.SetData(\"uimtest.swap\", sw);\nd.SetData(\"uimtest.found\", sw);\nstring lv = \"0|1\";\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) lv = i + \"|\" + LevelSelectionController.CurrentLevelNum;\n}\nd.SetData(\"uimtest.level\", lv);\nvar save = GameState.Instance == null ? null : GameState.Instance.currentWorldmapSave;\nvar wp = save == null ? null : save.currentWorldMapProgress;\nvar tp = wp == null || string.IsNullOrEmpty(wp.currentTerritoryName) ? null : wp.GetTerritoryProgress(wp.currentTerritoryName);\nd.SetData(\"uimtest.startlevel\", tp == null ? null : wp.currentTerritoryName + \"|\" + tp.startLevel);\nd.SetData(\"uimtest.settle\", null);\nreturn \"recorded swap=\" + sw + \" level=\" + d.GetData(\"uimtest.level\") + \" startLevel=\" + d.GetData(\"uimtest.startlevel\");"
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar set = Swap_Bros_Mod.Main.settings;\nSwap_Bros_Mod.API.EnsureBroListUpdated();\nvar l = Swap_Bros_Mod.Main.currentBroList;\nstring sw = set.alwaysChosen + \"|\" + set.ignoreCurrentUnlocked;\nfor (int i = 0; i < 4; i++) sw += \"|\" + l[set.selGridInt[i]];\nd.SetData(\"uimtest.swap\", sw);\nd.SetData(\"uimtest.found\", sw);\nstring lv = \"0|1\";\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) lv = i + \"|\" + LevelSelectionController.CurrentLevelNum;\n}\nd.SetData(\"uimtest.level\", lv);\nvar save = GameState.Instance == null ? null : GameState.Instance.currentWorldmapSave;\nvar wp = save == null ? null : save.currentWorldMapProgress;\nvar tp = wp == null || string.IsNullOrEmpty(wp.currentTerritoryName) ? null : wp.GetTerritoryProgress(wp.currentTerritoryName);\nd.SetData(\"uimtest.startlevel\", tp == null ? null : wp.currentTerritoryName + \"|\" + tp.startLevel);\nreturn \"recorded swap=\" + sw + \" level=\" + d.GetData(\"uimtest.level\") + \" startLevel=\" + d.GetData(\"uimtest.startlevel\");"
       },
       "expect": {
         "success": true,
@@ -113,9 +124,22 @@
       }
     },
     {
+      "command": "execute_script",
+      "params": {
+        "name": "game-states-load-hold",
+        "source": "public static class GameStatesLoadHold\n{\n    public static float Until;\n    public static int Checks;\n    public static string LastRelease;\n\n    public static void Main()\n    {\n        ScriptContext.Harmony.Patch(AccessTools.Method(typeof(TFBGames.Systems.ResourceManager), \"HasAssetsToEnterScene\"),\n            prefix: new HarmonyMethod(typeof(GameStatesLoadHold).GetMethod(\"Parked\")));\n        ScriptContext.Harmony.Patch(AccessTools.Method(typeof(GameState), \"LoadLevel\"),\n            prefix: new HarmonyMethod(typeof(GameStatesLoadHold).GetMethod(\"OnLoad\")));\n    }\n\n    public static void Hold()\n    {\n        Until = Time.realtimeSinceStartup + 30f;\n        Checks = 0;\n        LastRelease = null;\n    }\n\n    public static string Release()\n    {\n        string scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\n        LastRelease = Time.realtimeSinceStartup < Until ? \"released in \" + scene + \" after \" + Checks + \" held checks\" : \"no hold in force in \" + scene;\n        Until = 0f;\n        return LastRelease;\n    }\n\n    public static bool Parked(ref bool __result)\n    {\n        if (Time.realtimeSinceStartup >= Until) return true;\n        Checks++;\n        __result = false;\n        return false;\n    }\n\n    public static void OnLoad()\n    {\n        if (Until > 0f) Release();\n    }\n}\n"
+      },
+      "expect": {
+        "success": true,
+        "notContains": [
+          "\"warnings\""
+        ]
+      }
+    },
+    {
       "command": "execute_code",
       "params": {
-        "code": "var r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "var r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
       },
       "expect": {
         "success": true,
@@ -137,6 +161,22 @@
       }
     },
     {
+      "command": "execute_code",
+      "params": {
+        "code": "if (GameStatesLoadHold.Checks > 0) return \"parked after \" + GameStatesLoadHold.Checks + \" held checks\";\nreturn \"waiting: the hold has not refused the load's assets yet\";"
+      },
+      "until": {
+        "timeout": 10,
+        "interval": 0.2
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "parked after"
+        ]
+      }
+    },
+    {
       "command": "game_state",
       "params": {},
       "expect": {
@@ -154,7 +194,22 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "return GameStatesLoadHold.Release();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "released in LoadingScreen after"
+        ],
+        "notContains": [
+          "after 0 held checks"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
       },
       "until": {
         "timeout": 60,
@@ -180,6 +235,22 @@
       }
     },
     {
+      "command": "execute_code",
+      "params": {
+        "code": "if (GameStatesLoadHold.Checks > 0) return \"parked after \" + GameStatesLoadHold.Checks + \" held checks\";\nreturn \"waiting: the hold has not refused the load's assets yet\";"
+      },
+      "until": {
+        "timeout": 10,
+        "interval": 0.2
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "parked after"
+        ]
+      }
+    },
+    {
       "command": "inspect_player",
       "params": {},
       "expect": {
@@ -187,6 +258,21 @@
           "\"playerIndex\": 0",
           "\"state\": \"joined\"",
           "\"isAlive\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return GameStatesLoadHold.Release();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "released in LoadingScreen after"
+        ],
+        "notContains": [
+          "after 0 held checks"
         ]
       }
     },
@@ -212,7 +298,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
       },
       "until": {
         "timeout": 60,
@@ -234,6 +320,22 @@
         "success": true,
         "contains": [
           "scene LoadingScreen as needed"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "if (GameStatesLoadHold.Checks > 0) return \"parked after \" + GameStatesLoadHold.Checks + \" held checks\";\nreturn \"waiting: the hold has not refused the load's assets yet\";"
+      },
+      "until": {
+        "timeout": 10,
+        "interval": 0.2
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "parked after"
         ]
       }
     },
@@ -249,7 +351,22 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "return GameStatesLoadHold.Release();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "released in LoadingScreen after"
+        ],
+        "notContains": [
+          "after 0 held checks"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
       },
       "until": {
         "timeout": 60,
@@ -271,6 +388,22 @@
         "success": true,
         "contains": [
           "scene LoadingScreen as needed"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "if (GameStatesLoadHold.Checks > 0) return \"parked after \" + GameStatesLoadHold.Checks + \" held checks\";\nreturn \"waiting: the hold has not refused the load's assets yet\";"
+      },
+      "until": {
+        "timeout": 10,
+        "interval": 0.2
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "parked after"
         ]
       }
     },
@@ -289,7 +422,22 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "return GameStatesLoadHold.Release();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "released in LoadingScreen after"
+        ],
+        "notContains": [
+          "after 0 held checks"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
       },
       "until": {
         "timeout": 60,
@@ -311,6 +459,22 @@
         "success": true,
         "contains": [
           "scene LoadingScreen as needed"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "if (GameStatesLoadHold.Checks > 0) return \"parked after \" + GameStatesLoadHold.Checks + \" held checks\";\nreturn \"waiting: the hold has not refused the load's assets yet\";"
+      },
+      "until": {
+        "timeout": 10,
+        "interval": 0.2
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "parked after"
         ]
       }
     },
@@ -333,7 +497,22 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "return GameStatesLoadHold.Release();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "released in LoadingScreen after"
+        ],
+        "notContains": [
+          "after 0 held checks"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
       },
       "until": {
         "timeout": 60,
@@ -355,6 +534,22 @@
         "success": true,
         "contains": [
           "scene LoadingScreen as needed"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "if (GameStatesLoadHold.Checks > 0) return \"parked after \" + GameStatesLoadHold.Checks + \" held checks\";\nreturn \"waiting: the hold has not refused the load's assets yet\";"
+      },
+      "until": {
+        "timeout": 10,
+        "interval": 0.2
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "parked after"
         ]
       }
     },
@@ -368,7 +563,22 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "return GameStatesLoadHold.Release();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "released in LoadingScreen after"
+        ],
+        "notContains": [
+          "after 0 held checks"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
       },
       "until": {
         "timeout": 60,
@@ -390,6 +600,22 @@
         "success": true,
         "contains": [
           "scene LoadingScreen as needed"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "if (GameStatesLoadHold.Checks > 0) return \"parked after \" + GameStatesLoadHold.Checks + \" held checks\";\nreturn \"waiting: the hold has not refused the load's assets yet\";"
+      },
+      "until": {
+        "timeout": 10,
+        "interval": 0.2
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "parked after"
         ]
       }
     },
@@ -407,7 +633,22 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "return GameStatesLoadHold.Release();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "released in LoadingScreen after"
+        ],
+        "notContains": [
+          "after 0 held checks"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
       },
       "until": {
         "timeout": 60,
@@ -429,6 +670,22 @@
         "success": true,
         "contains": [
           "scene LoadingScreen as needed"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "if (GameStatesLoadHold.Checks > 0) return \"parked after \" + GameStatesLoadHold.Checks + \" held checks\";\nreturn \"waiting: the hold has not refused the load's assets yet\";"
+      },
+      "until": {
+        "timeout": 10,
+        "interval": 0.2
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "parked after"
         ]
       }
     },
@@ -445,7 +702,22 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "return GameStatesLoadHold.Release();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "released in LoadingScreen after"
+        ],
+        "notContains": [
+          "after 0 held checks"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
       },
       "until": {
         "timeout": 60,
@@ -471,6 +743,22 @@
       }
     },
     {
+      "command": "execute_code",
+      "params": {
+        "code": "if (GameStatesLoadHold.Checks > 0) return \"parked after \" + GameStatesLoadHold.Checks + \" held checks\";\nreturn \"waiting: the hold has not refused the load's assets yet\";"
+      },
+      "until": {
+        "timeout": 10,
+        "interval": 0.2
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "parked after"
+        ]
+      }
+    },
+    {
       "command": "go_to_level",
       "params": {
         "campaignIndex": 0,
@@ -481,6 +769,30 @@
         "contains": [
           "Level 3"
         ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return GameStatesLoadHold.LastRelease ?? \"no release recorded\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "released in LoadingScreen after"
+        ],
+        "notContains": [
+          "after 0 held checks"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "game-states-load-hold"
+      },
+      "expect": {
+        "success": true
       }
     },
     {
@@ -1276,6 +1588,20 @@
     }
   ],
   "cleanup": [
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "game-states-load-hold"
+      },
+      "expect": {
+        "notContains": [
+          "\"warnings\"",
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
     {
       "command": "execute_code",
       "params": {

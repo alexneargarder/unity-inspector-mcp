@@ -20,31 +20,36 @@
 
     public static bool Running { get { return on && Time.frameCount >= from; } }
 
-    public static void Patch(Harmony harmony, Action<string> log)
+    public static void Patch(Harmony harmony, Action<string> log, int priority = -1)
     {
-        PatchReaders(harmony, ClockReaders, ReadsTime, new HarmonyMethod(AccessTools.Method(typeof(PhaseClock), "ToPhaseClock")), "Time.time", log);
+        PatchReaders(harmony, ClockReaders, ReadsTime, new HarmonyMethod(AccessTools.Method(typeof(PhaseClock), "ToPhaseClock")), "Time.time", log, priority);
     }
 
-    public static void PatchReaders(Harmony harmony, string[] entries, Func<CodeInstruction, bool> reads, HarmonyMethod transpiler, string clockName, Action<string> log)
+    public static void PatchReaders(Harmony harmony, string[] entries, Func<CodeInstruction, bool> reads, HarmonyMethod transpiler, string clockName, Action<string> log, int priority = -1)
     {
+        transpiler.priority = priority;
         foreach (string entry in entries)
         {
             string[] part = entry.Split(':');
             try
             {
                 Type type = typeof(InvulnerabilityFlash).Assembly.GetType(part[0]);
-                System.Reflection.MethodInfo method = type == null ? null : AccessTools.DeclaredMethod(type, part[1]);
+                int open = part[1].IndexOf('(');
+                string name = open < 0 ? part[1] : part[1].Substring(0, open);
+                System.Reflection.MethodInfo method = type == null ? null : open < 0 ? AccessTools.DeclaredMethod(type, name)
+                    : AccessTools.GetDeclaredMethods(type).FirstOrDefault(m => m.Name == name
+                        && "(" + string.Join(",", m.GetParameters().Select(parameter => parameter.ParameterType.Name).ToArray()) + ")" == part[1].Substring(open));
                 int count = method == null ? 0 : PatchProcessor.GetOriginalInstructions(method).Count(reads);
                 if (count != int.Parse(part[2]))
                 {
-                    log("Left " + part[0] + "." + part[1] + " on the game clock: it reads " + clockName + " " + count + " times, expected " + part[2]);
+                    log("Left " + part[0] + "." + part[1] + " as the game has it: it reads " + clockName + " " + count + " times, expected " + part[2]);
                     continue;
                 }
                 harmony.Patch(method, transpiler: transpiler);
             }
             catch (Exception ex)
             {
-                log("Could not put " + part[0] + "." + part[1] + " on the stand-in for " + clockName + ": " + ex.Message);
+                log("Could not patch " + part[0] + "." + part[1] + " for its reads of " + clockName + ": " + ex.Message);
             }
         }
     }

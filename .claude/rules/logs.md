@@ -3,7 +3,6 @@ paths:
   - "index.js"
   - "lib/log-delta.js"
   - "test/read-log.test.js"
-  - "test/log-delta.test.js"
   - "test/placed-instance.test.js"
 ---
 

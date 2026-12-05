@@ -7,11 +7,7 @@ paths:
   - "lib/unity-client.js"
   - "docs/launcher-contract.md"
   - "test/instance*.test.js"
-  - "test/own-instance.test.js"
   - "test/placed-instance.test.js"
-  - "test/wrapper-instance-stop.test.js"
-  - "test/launch-help.test.js"
-  - "test/process-identity.test.js"
   - "test/support/stub-launcher.js"
 ---
 
@@ -21,7 +17,7 @@ paths:
 - **Which instance**: `UNITY_INSPECTOR_INSTANCE_ID` names it whenever it is set, even empty or malformed (own-instance mode, below), else `CLAUDE_SESSION_ID`; `sessionInstanceId()` and `sessionFolder()` in `lib/instance.js` are the only readers of either.
 - A server has an instance when the platform is Linux, the id matches `^[A-Za-z0-9_-]{1,64}$`, `BROFORCE_INSTANCE_CMD` names a launcher, and that launcher's `--help` names `instance <id>`. Outside own-instance mode anything else serves the user's game, never a refusal (an unanswered `--help` is pending, under Target); a malformed `CLAUDE_SESSION_ID` is logged to stderr once and treated as absent.
 - The server never derives a port and never passes `--port`: the launcher allocates it and the server reads `port` back.
-- **Per-id stores**: the launch record, the launcher's stderr capture, the remote copies and the test results are one each per `sessionFolder()` (the id when it matches the pattern, else `pid-<parent pid>`), so two servers never share one. Every such path lives in `lib/session-stores.js`.
+- **Per-id stores**: the launch record, the launcher's output capture, the remote copies and the test results are one each per `sessionFolder()` (the id when it matches the pattern, else `pid-<parent pid>`), so two servers never share one. Every such path lives in `lib/session-stores.js`.
 - **Own-instance mode**: `UNITY_INSPECTOR_INSTANCE_ID` in the environment at all, even empty (`wrapper.js --own-instance` sets it, `wrapper.md`), keeps the server off the user's game: the target is `instance` or nothing. `CLAUDE_SESSION_ID` stays in the launcher's environment.
 - **Own-instance mode with no usable instance** (not Linux, no launcher, one without instance mode, an empty or malformed id): every tool but `list_scripts` and `list_test_scripts` is refused naming the reason, with `_meta: { instanceAbsent: true }`; `game_state` answers it as a non-error reply with `target: null` and `instanceReason`. A valid id whose launcher's `--help` or list went unanswered is pending (Target), never a fallback.
 - **`launch_game` in own-instance mode**: `steam: true` is refused, and `{}` while no instance is ready, saying nothing was launched. `remote` works with or without an instance, and `launch_game {}` from it goes back to the instance or is refused with the target left on the remote.
@@ -29,7 +25,7 @@ paths:
 ## Target
 
 - The server holds one target, `instance`, `steam` or `remote` (`remote.md`). `resolveTarget()` settles it once: `instance` when `instanceTargetReady()` (an id of its own, the probe passed, the root known), else `steam`, or nothing in own-instance mode, adopting a running instance. Only `launch_game` changes it after that, pointing at a game already running rather than relaunching it unless `restart` is true.
-- **Pending**: while the server has an instance id and a usable launcher whose `--help` went unanswered or whose list gave no root (`targetPendingReason()`), the target stays open. Every tool but `game_state`, `launch_game`, `list_scripts` and `list_test_scripts` is refused with that reason, `game_state` reports `target: null` and the reason, and the next call past the cooldown resolves again.
+- **Pending**: while the server has an instance id and a usable launcher whose `--help` went unanswered or whose list gave no root (`targetPendingReason()`), the target stays open. Every tool but `game_state`, `list_scripts` and `list_test_scripts` is refused with that reason, `launch_game` only without `steam: true`, `game_state` reports `target: null` and the reason, and the next call past the cooldown resolves again. A call decides from one read of the probe and the root (`readLauncher()`).
 - **A tool call keeps its target**: `launch_game` refuses a switch while any call but `launch_game`, `stop_game` and the target-free ones is running (`boundCalls`), checked again with nothing awaited before `setTarget()`; `launch_game` counts itself from just before its own switch, so a second launch cannot switch back inside that switch's await.
 - **A launch validates everything before it switches** (the unplaceable-instances refusal, `launchArgs`, the launch command, the restart pre-flight); a refusal, a failed pre-flight or a failed first spawn puts the previous target back (`restoreTarget()`).
 - Every detection, kill, log and launch call takes `activeConfig()`. With no port, every tool fails with `noPortMessage()`'s reason, the one `pollUntilResponsive()` gives.
@@ -39,7 +35,7 @@ paths:
 ## The launcher probe and the instances root
 
 - **`--help` is the only question safe to put to a launcher that may have no instance mode**: one without it takes any other first word for a profile name and launches the user's game. The verdict is that phrase anywhere in an exit-0 `--help`'s output; the setting's leading arguments go to `--help` as to every verb.
-- The probe runs once per server process, started at startup, and commands await it. A `--help` that could not spawn, timed out (5s) or exited non-zero is asked again after 15s (`launchTiming.probeRetryMs`), and how it ended is appended to every reason naming it; a clean answer without the phrase is final for the process. `restart_server` re-asks.
+- The probe runs once per server process, started at startup, and commands await it. A `--help` that could not spawn, timed out (5s), exited non-zero or printed nothing is asked again after 15s (`launchTiming.probeRetryMs`), and how it ended is appended to every reason naming it; a clean answer printing text without the phrase is final for the process. `restart_server` re-asks.
 - **The instances root**: `discoverInstancesRoot()` runs `instance list --json` (4s) only after the probe passed, and reads `instancesRoot` and `stageRoot` from the header, both resolved through symlinks since `/proc/<pid>/cwd` reads the resolved path. A non-absolute one is null; no `stageRoot` means no stage.
 - **The probe and the discovery run whenever `BROFORCE_INSTANCE_CMD` is set**, whatever the id, on Linux only. With no launcher every Broforce process counts as the user's.
 - A failed discovery is retried after 15s (`launchTiming.rootRetryMs`). Until it answers, a server with an id is pending, one without serves the user's game under the unplaceable-instances guard, and the reason reaches `game_state`'s `instanceReason` and `launch_game`'s reply.
@@ -65,14 +61,15 @@ paths:
 
 - **`restart` always runs the launcher's stop first**; one that could not stop the game (`unknown`, or survivors) launches nothing and reports the survivors, and the reply says `restarted` only when a game was stopped. No `unknown` refusal applies to an instance, a `lost` record included.
 - Whether a game is already running is the cwd rule's answer or the record's, never a ping. A validated pidfile naming a live game refuses the launch; a listener on the instance's port does not.
-- **The launch command is waited out**: 180s (`launchTiming.instanceBudgetMs`), then on while the launch is pending (`launchPending()`) up to 600s (`launchTiming.launchCommandMs`), the reply giving the time waited past 180s. Its stderr goes to the drain (`game-process.md`), so a launch outlives its server: a second launch meets the launcher's lock and quotes it, and the next call once the record is written adopts the game.
+- **The launch command is waited out**: 180s (`launchTiming.instanceBudgetMs`), then on while the launch is pending (`launchPending()`) up to 600s (`launchTiming.launchCommandMs`), the reply giving the time waited past 180s. A launch outlives its server: a second launch meets the launcher's lock and quotes it, and the next call once the record is written adopts the game.
 - **Launch and stop are serialized** (`acquireInstanceOp()`). A `stop_game` of the instance started after an instance `launch_game` ends that launch before its verdict (at once on the command or between cap relaunches, unrun if still queued for the lock), and the launch answers `state: "stopped"`. A stop started before the launch never ends it; one arriving after the command exited runs once the launch lets go.
 - **Exit 75 is the launcher's refusal at its cap**: the server launches again every 5s (`launchTiming.capPollMs`) for up to 120s (`launchTiming.capWaitMs`), then answers `cap-reached` quoting the last refusal and how many launches were refused over how long, with no `runningInstances`. A relaunch failing another way ends the loop as that failure, and a cancel wakes the pause.
 - **A failed launch command**: any other non-zero exit is answered as `launcher-failed` with the launcher's run time, plus the poll's `lastError` when it failed during the poll; a vanilla launch's reply gives no run time.
-- **The failure's quote** (`launchFailureTail()`): the last 20 timestamped lines this launch wrote to `launch.log` (the whole file when the launcher emptied it), from at most its last 64KB (the game's own stdout lands in `launch.log` untimestamped); then the launcher's stderr capture.
+- **The failure's quote** (`launchFailureTail()`): the last 20 timestamped lines this launch wrote to `launch.log` (the whole file when the launcher emptied it), from at most its last 64KB (the game's own stdout lands in `launch.log` untimestamped); then the launcher's output capture (`game-process.md`).
 - **After a clean exit** (not `vanilla`) the server waits up to 10s for an endpoint record or a `port` file written since the spawn (`waitForLaunchEndpoint()`). A `port` file's port stands in during that launch's own poll only, until 180s after the file's mtime (`launchTiming.portReservationMs`); a record points the client at its address.
 - Neither appearing is a `no-port` failure naming both files, worded apart for a launcher that had not finished and for a file the launch did not write, which the message dates. A vanilla launch takes only a record written since its spawn, and an older one answers `no-process` naming it.
 - A polled launch's reply carries `instance: {id, port}`, `logs` (the instance's two paths, or the mirror paths while a record has an address) and `runningInstances`; a vanilla one has no port. A launch that finds the instance already running carries the same `instance` and `logs`.
+- **`seq`**: every reply of a call that spawned `instance <id> launch` adds `seq` to `instance`, a reply with no `instance` getting `{id, seq}`. It is the last standalone `launch=<n>` token in the capture before the exit marker of the call's last spawn, else `null`.
 
 ## Unplaceable instances
 
@@ -80,7 +77,7 @@ paths:
   - `stop_game` of the user's game signals nothing and fails with `unknown: true` naming the reason; `BROFORCE_STOP_CMD` still runs first when set.
   - `launch_game` on `steam` answers `state: "root-unknown"`, launching and stopping nothing, `restart` included, before it decides whether a game is running.
   - `gameDataLocations()` derives and remembers nothing (`logs.md`).
-- Only a clean `--help` verdict of no instance mode lifts it; with no launcher, or off Linux, there is no guard. `game_state` awaits `launcherRootKnown()` whatever the id, so it drives both retries, and its `instanceReason` tells an unanswered `--help` from a launcher with no instance mode.
+- Only a clean `--help` verdict of no instance mode lifts it; with no launcher, or off Linux, there is no guard. `game_state` awaits `readLauncher()` whatever the id, so it drives both retries, and its `instanceReason` tells an unanswered `--help` from a launcher with no instance mode.
 
 ## Stop
 
@@ -105,9 +102,9 @@ paths:
 ## The help channel
 
 - `launch_game`'s description ends with launch-argument help (`launchArgumentHelp()`) from `BROFORCE_LAUNCH_CMD` and, while `instanceTargetReady()`, the instance launcher. Each is asked `--help`, then `--args-help` only when `--help` exited 0 and names it.
-- A `--help` that could not answer is re-asked by the next listing; a clean answer without the flag is cached for the process.
+- A `--help` or `--args-help` that fails in one of the probe's ways is re-asked by a later listing, at most once per 15s (`launchTiming.probeRetryMs`) and four times in all per command line; a clean answer is cached for the process, as is `BROFORCE_LAUNCH_CMD`'s exit-0 `--help` printing nothing unless the instance launcher has the same command line.
 - Only the first listing waits, up to `launchTiming.argsHelpGraceMs` (1500ms); later listings never wait. When outstanding answers change the tail, `notifications/tools/list_changed` goes out once per change, never before the first listing or while answers are outstanding, never thrown (`scheduleTailFollowUp()`).
-- Each block is capped at 1KB, so the tail adds at most 2KB: `test/tool-list.test.js` measures the tool's own text and `test/launch-help.test.js` pins the worst-case tail.
+- Each block is capped at 1KB.
 
 ## `game_state`
 

@@ -1,6 +1,6 @@
 ---
 name: unity-inspector-test-scripts
-description: Procedure for writing and debugging the JSON test scripts that the unity-inspector-mcp server's run_test_script tool runs against Broforce through the Unity Inspector Mod. Use when writing, editing or reviewing a test script in scripts/tests/, when deciding whether to script a sequence of game tool calls instead of making them by hand, when checking a mod change in the game with a scenario script, and when a run_test_script run fails, hangs on an until step, leaves the game changed, or its results, report or logs need reading. Applies even when the user doesn't name the skill.
+description: Procedure for writing and debugging the JSON test scripts that the unity-inspector-mcp server's run_test_script tool runs against Broforce through the Unity Inspector Mod. Use when writing, editing or reviewing a test script in scripts/tests/, a check file that runs scripts on named builds, or any other driver of the inspector's tools or game.js; when deciding whether to script a sequence of game tool calls instead of making them by hand, when checking a mod change in the game with a scenario script, and when a run_test_script run fails, hangs on an until step, leaves the game changed, or its results, report or logs need reading. Applies even when the user doesn't name the skill.
 ---
 
 # Unity Inspector test scripts
@@ -18,30 +18,63 @@ Read the script format and every field in [scripts/README.md](https://github.com
 1. Open with steps that undo whatever an earlier failed run of this script left changed — a pause, the game speed, a joined player, a mod setting, a loaded script — each a no-op when nothing is left.
 2. Give the first press `until` with an `expect`, so a run started on the loading screen waits the load out.
 3. Take any record of what the run found (a value its last steps compare against or restore) on every run, never only when absent.
-4. In a script that loads levels, poll after the restore steps until any load in progress has settled — the scene unchanged for 4 s, not `LoadingScreen`, and in a level, the level built and not moving on, as the third step of `scripts/tests/game-states.json` does — and only then record the level the run started in.
-5. Wait for game state by polling with `until`, never with `wait`:
+4. In a script that loads levels, poll after the restore steps until any load in progress has settled, as the `settled in` step of `scripts/tests/game-states.json` does, and only then record the level the run started in.
+5. Wait for game state by polling, never with a fixed wait: `until` in a script, a loop reading the state back through a tool in any other driver:
    - A `go_to_level` or `restart_level` step replies once a slot's bro is alive; the next step needs nothing in between. When a bro's once-only intro holds the game instead, the reply carries `cutscene: "CutscenePause"` and a `warning`. Poll an `execute_code` step with `until` for `Time.time` past the active `SkippableCutsceneControl`'s `startTime + delayBeforeSkippable`, then add a `simulate_input` `start` step and poll `game_state` with `until` for `"pauseState": "UnPaused"` and a live bro, as `scripts/tests/levels.json` does. On a level where the bro spawns straight in, the intro starts just after the reply, so the reply carries no `cutscene`. A script loading one with a bro whose intro hasn't played polls `game_state` with `until` for `"pauseState": "CutscenePause"` first, then skips it the same way.
    - After any other load whose next steps need a level or a bro — a load started from `execute_code`, menu input — add:
      ```json
      { "command": "game_state", "until": { "timeout": 60, "interval": 1 }, "expect": { "contains": ["\"state\": \"alive\""] } }
      ```
    - Before each menu press, poll an `execute_code` step with `until` for the menu to take it, as `scripts/tests/game-states.json` does: the pressed menu's `MenuActive` true and, in a `Menu` subclass that runs `Menu.RunInput`, `Time.time - Menu.LastInputTime` at least 0.2 before a direction and 0.05 before an accept or decline. `SaveSlotsMenu` and `OnlineOrOfflineMenu` don't run it: poll only their open flags, and `OnlineOrOfflineMenu`'s `canInput` and `onlineAvalable` before a direction.
-   - Make every `until` timeout at least 10 s, enough for the first load after a launch.
-   - Use `wait` only after a step whose effect no command can read back.
+   - Make every poll's timeout at least 10 s.
+   - Use a fixed wait only after a step whose effect no command can read back.
 6. Give every step that can fail an `expect`. Without one a step fails only when its command throws or returns `success: false`, so an `execute_code` step whose returned text reports a failure still passes: return a fixed word on success and `expect` it with `contains`; in an `until` step, make every other return lack at least one `contains` string. A step that should fail gets `"success": false` and a `contains` naming the error. `contains` matches the result pretty-printed as the tool returns it, a space after each key's colon.
-7. Repeat in `cleanup` every restore the steps make: settings, speed, pause, spawned objects, loaded scripts (`unload_script`, its `path` the `execute_script` step's `path` or an inline script's `name`), the run's records, and in a script that changes level, a reload of the level it started in. End `steps` with that same reload.
+7. Repeat in `cleanup` every restore the steps make: settings, speed, pause, spawned objects, loaded scripts (`unload_script`, its `path` the `execute_script` step's `path` or an inline script's `name`), the run's records, and in a script that changes level, a reload of the level it started in. End `steps` with that same reload. Give every cleanup `unload_script` step `expect: {"notContains": ["Unload() failed", "Unload() was stopped", "\"mainThreadAnswered\": false"]}`.
 8. Set `continueOnFailure: true` only when the steps are independent checks and every failure should be listed.
 
-## Recording a clip pair
+## Writing a check
 
-Use when a change to a bro, an ability or a movement is shown as a before and after video. The `record` key's fields are in the README's "Recording a Clip".
+Use to run test scripts on more than one build, and to show a change to a bro, an ability or a movement as a before and after clip pair. Read `docs/checks.md` before writing one.
 
-1. Put everything the clip shows in the plan of the `simulate_input` step carrying `record`, a `sequence` or `tracks`: later steps run after the recording. Run every setup command as an earlier step of the same script, not in a separate call.
-2. Take every recording of a build in one launch, each take's script naming its bro with `swap_bro` `nextSpawn` before the level load. Launch fresh only for a new build of a mod. Record both takes of a pair on the same machine.
-3. Seed the level load: an `execute_code` step with `// #include LevelSeed` declares the class, and the step before the `go_to_level` that loads the level runs `LevelSeed.Set(n);`, the same `n` in both takes. Load with `go_to_level`, not `restart_level`.
-4. Set `backdrop: "#404040"` when a bro is judged. Set `follow: false` when the clip must show displacement, such as a dash or a teleport, since a box following the bro on a plain backdrop shows a bro standing still.
-5. Call `run_test_script` once per build or setup with the same script and the same `record`, `clip` naming `<id>-before.mp4` for the first and `<id>-after.mp4` for the second, in a folder that exists.
-6. Read each reply's `clip`: the two `levelSeed`s must be equal, else fix step 3's seeding in both scripts and rerun both clips; `offscreenFrames` counts frames where the box ran past the screen's edge and `noCharacterFrames` frames where the player had no character; nothing counts the bro leaving the box, which a `follow: false` clip's sidecar `broX`/`broY` against the box show. Fix the `box` or `offset` and rerun both clips when frames are flagged.
+### Writing the plays
+
+1. Put each play's `swap_bro {nextSpawn: true}` after its settle step; never pick through Swap Bros Mod's selection grid.
+2. Seed the level load: an `execute_code` step with `// #include LevelSeed` declares the class, and the step before the `go_to_level` that loads the level runs `LevelSeed.Set(n);`, the same `n` on every side and take. Load with `go_to_level`, not `restart_level`.
+3. Set `backdrop: "#404040"` on a record whose bro is judged, and each still's `crop` and `scale` to the geometry the review publishes.
+4. The runner holds a play whose script has a `record` step, a `waitFor` step or a plan with `cond` or `until`; set `hold: true` in any other play's script whose `wait` and `until` steps must count frames.
+5. Compare held takes by frames, never wall time. Time anything inside a held take by frames or `Time.deltaTime`, never `Time.unscaledDeltaTime`, `Time.unscaledTime`, `Time.realtimeSinceStartup` or an absolute `Time.time`.
+
+### Declared reads
+
+1. Trial each new declaration in a `read` step before using it elsewhere.
+2. Read a value a virtual method decides with a `Name()` segment calling that method, not the fields it reads.
+3. Key a dictionary by file path with a suffix key, `[*"<folder>/<file>"]`, from a folder every machine shares, never the full path.
+4. Give a `read` step `"threw": 0` in its `expect`'s `contains` unless a read is meant to throw.
+5. In a record, give `find:` a game or mod type, not an engine one; `caller: true` only on an entry whose caller the check reads.
+
+### Acting on a condition
+
+1. In a held play, wait with a `waitFor` step wherever a state marks the moment, not a fixed `wait` or an `until` poll.
+2. `cond: "ready"` holds more than 139 frames after a release or a respawn's appearance: size `within` above that. To act on the bro's first possible frame, wait on `bro.enabled == true` after a load or `bro.health > 0` after a death.
+3. Wait for the bro at rest with `cond: "rest"`, never your own test of `xI` or `actionState`.
+4. When the moment is one member passing another, give the leaf's `value` as a member `{of, path}`, never a value saved before the step.
+5. When a hold or a pause inside one plan ends on a state, give that plan step a `cond`, or the plan an `until`; never split the plan around `waitFor` steps or press from C#.
+   - Set `else: "go"` only on a step whose cap running out is a normal outcome of the play, or one the play's `expect` judges.
+   - Repeat an action until a state as enough copies of its steps under a plan `until` on that state.
+
+### Comparisons and expected results
+
+1. Give each side pair the check judges a `compare` entry with `expected`: `differ` when the change must alter what the play shows, `match` when it must not.
+2. Start every allowance at zero, and widen one only for a difference the check's claim does not cover, never on an output meant to differ. A repeat pair that differs, or a pair failing `expected-difference-missing`, is a problem of the play or the claim: fix that, not the allowance.
+3. Judge a color change by a still.
+4. Judge a per-frame or per-call reading with `expect`, never with a C# probe.
+
+### Running and reading a check
+
+1. Run `node game.js check <check file> --out <new folder> --build head.<role>=<rev> --build base.<role>=<rev>`, the folder under the check set's `results/`.
+2. Read `summary.json`'s `status`, each play's status and `recoveries`. For a take not complete, read its try's `play.json` and `results.json` as Reading a run directs.
+3. Read each clip's `clips` entry in its try's `results.json`. When the sides' `levelSeed`s differ, fix step 2 of Writing the plays and rerun. `offscreenFrames` counts frames where the box ran past the screen's edge and `noCharacterFrames` frames where the player had no character; nothing counts the bro leaving the box, which a `follow: false` clip's sidecar `broX`/`broY` against the box show. When `offscreenFrames` is above 0 or the bro leaves the box, fix the `box` or `offset` and rerun; when `noCharacterFrames` is above 0 and the play means the bro to be there, start the record once he exists (`waitFor` on `bro.enabled == true`).
+4. On a run its accounting failed, find the entries and Issues with `new: true` in each `launches/<n>/accounting.json`. Write a known line with `match` anchored `^…$` and matching only that message, `frame` anchored on every exception, and `why` naming a script's step by what it does, never by its number. Put a line the check's own steps cause on purpose in a file the check names in `knownLines`; `scripts/checks/known-lines.json` holds only lines any check can meet, a line without `frame` only for a message the game logs by itself.
 
 ## Reading a run
 

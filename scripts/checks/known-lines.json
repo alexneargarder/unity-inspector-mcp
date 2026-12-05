@@ -1,0 +1,119 @@
+[
+  {
+    "id": "doorstop-plt-hooks",
+    "source": "output",
+    "severity": "error",
+    "match": "^Failed to hook (dlsym|fclose|dup2), ignoring it\\. Error: no such function: \\1$",
+    "why": "Unity Doorstop's preload constructor (doorstop_ctor in its src/nix/entrypoint.c) prints this for each function it hooks that a process it is loaded into does not import, the game's helper processes included, and a launch with Doorstop disabled prints none."
+  },
+  {
+    "id": "newtonsoft-xml-linq-missing",
+    "source": "output",
+    "severity": "flood",
+    "match": "^(The class Newtonsoft\\.Json\\.Converters\\.X(Object|Container|Declaration|DocumentType|Document|Text|Comment|ProcessingInstruction|Attribute|Element)Wrapper could not be loaded, used in Newtonsoft\\.Json, Version=13\\.0\\.0\\.0, Culture=neutral, PublicKeyToken=30ad4fe6b2a6aeed|Could not load file or assembly 'System\\.Xml\\.Linq, Version=3\\.5\\.0\\.0, Culture=neutral, PublicKeyToken=b77a5c561934e089' or one of its dependencies\\.)$",
+    "why": "Mono's loader prints this each time reflection loads the XML converter types of the Newtonsoft.Json 13 that RocketLib ships, which reference System.Xml.Linq 3.5, an assembly the game's Mono does not have."
+  },
+  {
+    "id": "unity-scene-unload-stats",
+    "source": "Unity (engine)",
+    "severity": "flood",
+    "match": "^(Unloading \\d+ Unused Serialized files \\(Serialized files now loaded: \\d+\\)|Unloading \\d+ unused Assets to reduce memory usage\\. Loaded Objects now: \\d+\\.|Total: [\\d.]+ ms \\(FindLiveObjects: [\\d.]+ ms CreateObjectMapping: [\\d.]+ ms MarkObjects: [\\d.]+ ms  DeleteObjects: [\\d.]+ ms\\)|UnloadTime: [\\d.]+ ms)$",
+    "why": "Unity's player logs these asset-unload statistics at every scene load, as a launch without mods also does."
+  },
+  {
+    "id": "dont-destroy-on-load-non-root",
+    "source": "Unity",
+    "severity": "warning",
+    "match": "^DontDestroyOnLoad only work for root GameObjects or components on root GameObjects\\.$",
+    "why": "The game itself calls DontDestroyOnLoad on a non-root object after its first scene loads, as a launch without mods also logs."
+  },
+  {
+    "id": "font-overrides-non-dynamic",
+    "source": "Unity",
+    "severity": "warning",
+    "match": "^Font size and style overrides are only supported for dynamic fonts\\.$",
+    "why": "The game's main menu text sets a size or style on a non-dynamic font, so Unity warns at each main-menu load."
+  },
+  {
+    "id": "map-ondestroy-nulls-lists",
+    "source": "Unity",
+    "severity": "exception",
+    "match": "^NullReferenceException: Object reference not set to an instance of an object$",
+    "frame": "^(Map\\.RemoveAlienEggExplosive|Map\\.RemoveDisturbedWildLife|Map\\.RemoveProjectile|Map\\.DamageDoodads|JigglySlimeDoodad\\.OnDestroy|Projectile\\.DeregisterProjectile)$",
+    "why": "Map.OnDestroy nulls the static lists that AlienEggExplosive.OnDestroy, AlienEggListener.OnDestroy (through WildLife.RemoveFromMap), JigglySlimeDoodad.OnDestroy and Projectile.OnDestroy (through Projectile.DeregisterProjectile and Map.RemoveProjectile, from a subclass's OnDestroy too, such as Rocket's, or PredabroSpear's through BrocheteMachete.DeregisterProjectile) remove themselves from when a level unloads or the game quits after it. During a level unload, Xebro.OnDisable kills a chakram still in flight, whose death effects reach Map.DamageDoodads after Map.OnDestroy has nulled the doodad list. BroMakerLib patches Map.RemoveProjectile, so a BroforceDevTools build whose traces leave out patched methods' frames credits Projectile.DeregisterProjectile."
+  },
+  {
+    "id": "challenge-dash-sign-post-load",
+    "source": "Unity",
+    "severity": "error",
+    "match": "^The file 'none' is corrupted! Remove it and launch unity again! \\[Position out of bounds!\\]$",
+    "why": "The game's own Challenge_Dash level holds a Jungle sign post that fails to deserialize when the level loads."
+  },
+  {
+    "id": "challenge-dash-sign-post-null",
+    "source": "Unity",
+    "severity": "exception",
+    "match": "^NullReferenceException: Object reference not set to an instance of an object$",
+    "frame": "^(ScalingBox\\.Update|ScalingBox\\.SetToMinimumSize|DoodadSignPost\\.SetupTextBox)$",
+    "why": "The Challenge_Dash sign post that fails to deserialize leaves the DoodadSignPost and ScalingBox fields null that SetupTextBox, Start and Update read every frame."
+  },
+  {
+    "id": "mook-throw-after-swap",
+    "source": "Unity",
+    "severity": "exception",
+    "match": "^IndexOutOfRangeException: Array index is out of range\\.$",
+    "frame": "^Mook\\.ThrowMook$",
+    "why": "A bro swap's RecallBro sets the swapped-out bro's playerNum to 5 but leaves its melee or mook throw under way, so a mook it throws before it fades out makes Mook.ThrowMook index the four-slot HeroController.players with 5."
+  },
+  {
+    "id": "unity-boxcollider-negative-scale",
+    "source": "Unity (engine)",
+    "severity": "flood",
+    "match": "^BoxColliders does not support negative scale or size\\.$",
+    "why": "Units get a BoxCollider when created and face left by setting their x scale to −1, so Unity warns once for each unit that turns left."
+  },
+  {
+    "id": "unity-boxcollider-forced-positive",
+    "source": "Unity (engine)",
+    "severity": "flood",
+    "match": "^The effective box size has been forced positive and is likely to give unexpected collision geometry\\.$",
+    "why": "Units get a BoxCollider when created and face left by setting their x scale to −1, so Unity warns once for each unit that turns left."
+  },
+  {
+    "id": "unity-boxcollider-negative-scale-path",
+    "source": "Unity",
+    "severity": "flood",
+    "match": "^If you absolutely need to use negative scaling you can use the convex MeshCollider\\. Scene hierarchy path \"[^\"]+\"$",
+    "why": "Units get a BoxCollider when created and face left by setting their x scale to −1, so Unity warns once for each unit that turns left."
+  },
+  {
+    "id": "utility-mod-no-spawn-warlock-portal",
+    "source": "Unity",
+    "severity": "exception",
+    "match": "^NullReferenceException: Object reference not set to an instance of an object$",
+    "frame": "^WarlockPortal\\.(SpawnUnit|Update)$",
+    "why": "Utility Mod's disableEnemySpawn makes MapController.SpawnMook_Local return null, which WarlockPortal.SpawnUnit and then WarlockPortal.Update dereference on any Hell level whose spawn trigger opens a warlock portal; Utility Mod keeps this as is: two logged exceptions per portal, nothing broken in play."
+  },
+  {
+    "id": "game-plays-disabled-audio-source",
+    "source": "Unity",
+    "severity": "warning",
+    "match": "^Can not play a disabled audio source$",
+    "why": "Unity warns when game code plays an AudioSource that is disabled, which the game does in two traced places. A bro swap's RecallBro leaves Ash Brolliams's chainsaw rampage under way, so when TestVanDammeAnim.Update destroys him at the end of his fade while the rampage's start clip still plays, AshBrolliams.Update goes on in that frame to call Play on his chainsaw AudioSource, which the destroy has disabled. B. A. Broracus's cluster grenade dying past the map's edge sets up a flame wave whose FlashBangExplosion.EffectFirstUpdate finds its first column off the map and returns it to the effect pool, which deactivates it, before it plays its looping attack sound."
+  },
+  {
+    "id": "fmod-sound-scenesshared-bundle",
+    "source": "Unity",
+    "severity": "error",
+    "match": "^Error: Cannot create FMOD::Sound instance for resource archive:/CAB-1bc7b17fff89a7c1a21b085208b1521e/CAB-1bc7b17fff89a7c1a21b085208b1521e\\.resource, \\(An error occured that wasn't supposed to\\.  Contact support\\. \\)$",
+    "why": "Unity logs this at a launch's first scene load when it cannot create an FMOD sound for one of the audio clips in the game's own scenesshared.assetbundle, which keeps every clip's audio in this resource. It appears on the mods' default-branch builds as well, and its cause is untraced."
+  },
+  {
+    "id": "mono-quit-thread-suspend-fault",
+    "source": "Unity (engine)",
+    "severity": "error",
+    "match": "^Receiving unhandled NULL exception$",
+    "frame": "^__sigaction < mono_string_hash < mono_jit_info_table_find < mono_amd64_throw_exception < __sigaction < (_dl_x86_get_cpu_features < )?mono_thread_create < mono_pthread_key_for_tls < GC_end_blocking < pthread_condattr_setpshared < __clone$",
+    "why": "When the game quits, Unity's Mono runtime sends its thread-suspend signal to every thread, and a thread-pool worker that takes it while exiting faults in the signal handler, which any launch whose mods use the thread pool can hit at quit (Runtime Unity Editor's settings timer starts the pool at load); the stack, the signal handler inside a thread's start routine, tells it apart from a crash during play."
+  }
+]
