@@ -1,11 +1,15 @@
 #!/usr/bin/env node
-import { chmodSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from 'fs';
+import { spawnSync } from 'child_process';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'fs';
 import net from 'net';
+import os from 'os';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { parseArgs } from 'util';
 
-import { SESSION_ID_RE, serverStateDir } from './lib/instance.js';
+import { SESSION_ID_RE, ownInstanceSessionProblem, serverStateDir } from './lib/instance.js';
 import { CHECK_USAGE, checkCommand } from './lib/check/command.js';
+import { tokenizeCommand } from './lib/command-line.js';
 import { readLines, send, startGameServer } from './lib/game-server.js';
 import { isMainModule } from './lib/main-module.js';
 const USAGE = [
@@ -15,12 +19,14 @@ const USAGE = [
   '  node game.js tools <id | --socket <path>> [name]',
   '  node game.js stop <id | --socket <path>>',
   CHECK_USAGE,
+  'serve and check need CLAUDE_SESSION_ID, or else CLAUDE_CODE_SESSION_ID, set to an id of 1 to 55 letters, digits, _ and -, which each server names its game instance after.',
 ].join('\n');
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
 const EXIT_USAGE = 2;
 
 const DEFAULT_IDLE_MINUTES = 30;
+const PARENT_POLL_MS = 1000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const STOP_METHOD = 'serve/stop';
 // The shortest length a supported Node's libuv cuts a longer path to (Node 18's does), so a longer path names another socket
@@ -281,6 +287,8 @@ function parseServe(argv) {
     }
   }
   if (values.socket === undefined) checkedSocket(socketForId('00000000'));
+  const sessionProblem = ownInstanceSessionProblem();
+  if (sessionProblem) throw new UsageError(sessionProblem);
   return { socket: values.socket === undefined ? null : checkedSocket(path.resolve(values.socket)), idleMs };
 }
 
@@ -481,12 +489,115 @@ async function serveCommand(argv) {
   return null;
 }
 
+const LAUNCHER_SETTINGS = ['BROFORCE_LAUNCH_CMD', 'BROFORCE_INSTANCE_CMD', 'BROFORCE_STOP_CMD'];
+const OWN_WRAPPER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'wrapper.js');
+
+const expandMcpValue = (value, env) =>
+  value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (whole, name, fallback) =>
+    typeof env[name] === 'string' ? env[name] : fallback ?? whole);
+
+function readJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function gitCheckout(dir) {
+  const run = spawnSync('git', ['-C', dir, 'rev-parse', '--show-toplevel', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const [top, common] = run.status === 0 ? run.stdout.split('\n') : [];
+  if (!top || !common) return null;
+  try {
+    return { top: realpathSync(top), common: realpathSync(path.resolve(dir, common)) };
+  } catch {
+    return null;
+  }
+}
+
+export function launcherSettingsFromMcpConfig({ env = process.env, cwd = process.cwd(), wrapper = OWN_WRAPPER } = {}) {
+  const missing = LAUNCHER_SETTINGS.filter((key) => !String(env[key] ?? '').trim());
+  if (missing.length === 0) return {};
+  let ownWrapper;
+  let here;
+  try {
+    ownWrapper = realpathSync(wrapper);
+    here = realpathSync(cwd);
+  } catch {
+    return {};
+  }
+  const ownCommon = gitCheckout(path.dirname(ownWrapper))?.common ?? null;
+  const home = env.HOME || os.homedir();
+  const claudeJson = readJson(path.join(env.CLAUDE_CONFIG_DIR || home, '.claude.json'));
+  const checkout = gitCheckout(here);
+  const root = checkout === null ? here : path.basename(checkout.common) === '.git' ? path.dirname(checkout.common) : checkout.top;
+  const projectKey = process.platform === 'win32' ? root.replaceAll('\\', '/') : root;
+  const projectFiles = [];
+  for (let dir = here; dir !== path.parse(dir).root; dir = path.dirname(dir)) projectFiles.push(readJson(path.join(dir, '.mcp.json')));
+  const effective = new Map();
+  for (const config of [Object.hasOwn(claudeJson?.projects ?? {}, projectKey) ? claudeJson.projects[projectKey] : null, ...projectFiles, claudeJson]) {
+    const servers = config?.mcpServers;
+    if (servers === null || typeof servers !== 'object' || Array.isArray(servers)) continue;
+    for (const [name, server] of Object.entries(servers)) if (!effective.has(name)) effective.set(name, server);
+  }
+  for (const server of effective.values()) {
+    if (server === null || typeof server !== 'object' || typeof server.command !== 'string') continue;
+    const tokens = [server.command, ...(Array.isArray(server.args) ? server.args : [])]
+      .filter((word) => typeof word === 'string')
+      .map((word) => expandMcpValue(word, env))
+      .flatMap((word) => {
+        try {
+          return [word, ...tokenizeCommand(word)];
+        } catch {
+          return [word];
+        }
+      });
+    const runsOwnWrapper = tokens.some((token) => {
+      if (path.basename(token) !== 'wrapper.js') return false;
+      let file;
+      try {
+        file = realpathSync(path.resolve(here, token.startsWith('~/') ? path.join(home, token.slice(2)) : token));
+      } catch {
+        return false;
+      }
+      return file === ownWrapper || (ownCommon !== null && gitCheckout(path.dirname(file))?.common === ownCommon);
+    });
+    if (!runsOwnWrapper) continue;
+    const values = server.env !== null && typeof server.env === 'object' ? server.env : {};
+    return Object.fromEntries(missing.filter((key) => typeof values[key] === 'string').map((key) => [key, expandMcpValue(values[key], env)]));
+  }
+  return {};
+}
+
 const COMMANDS = { serve: serveCommand, call: callCommand, tools: toolsCommand, stop: stopCommand, check: checkCommand };
 
 async function main([command, ...argv]) {
   const run = COMMANDS[command];
   try {
     if (!run) throw new UsageError(command === undefined ? 'No command given' : `Unknown command ${command}`);
+    if (run === serveCommand || run === checkCommand) {
+      Object.assign(process.env, launcherSettingsFromMcpConfig());
+      const parent = process.ppid;
+      let group = null;
+      if (process.platform !== 'win32' && parent > 1) {
+        try {
+          const stat = readFileSync('/proc/self/stat', 'utf8');
+          group = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2]);
+        } catch {
+          group = Number(spawnSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).stdout?.trim());
+        }
+      }
+      // A signal sent to the shell that started this process alone, nix-shell's included, never reaches it
+      if (Number.isInteger(group) && group !== process.pid) {
+        const watch = setInterval(() => {
+          if (process.ppid === parent) return;
+          clearInterval(watch);
+          log(`The process that started game.js (${parent}) is gone: ending as on SIGHUP`);
+          process.kill(process.pid, 'SIGHUP');
+        }, PARENT_POLL_MS);
+        watch.unref();
+      }
+    }
     return await run(argv);
   } catch (err) {
     if (!(err instanceof UsageError)) throw err;

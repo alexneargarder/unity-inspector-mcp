@@ -1,10 +1,3 @@
-    private static readonly string[] ClockReaders = {
-        "InvulnerabilityFlash:LateUpdate:1", "BoondockBro:Update:1", "Brobocop:RunFiring:1", "BloodWaterfall:RunAnimation:1",
-        "Flag:RunJiggle:3", "JigglyBit:RunJiggle:1", "DoodadPiece:Update:1", "StarGrow:Update:3", "AnimatedTextureSynced:Update:1",
-        "Rogueforce.PerkSystem.Perks.AddValueModifierOnBroFlex:PerkUpdate:1",
-        "Helicopter:Update:1", "AlienWormFacehuggerLauncher:SetCurrentAngle:1", "BotBrain:GetInput:3", "BillyConnolly:CheckInput:2",
-        "RobrocopTargetingSystem:Update:1", "Rogueforce.InGamePerkItem:Update:1",
-    };
     private static readonly System.Reflection.MethodInfo TimeGetter = AccessTools.PropertyGetter(typeof(Time), "time");
     // One at BeforeForwardOpaque alone does not reach the transparent pass, where the sprites draw
     private static readonly UnityEngine.Rendering.CameraEvent[] ShaderEvents = { UnityEngine.Rendering.CameraEvent.BeforeForwardOpaque, UnityEngine.Rendering.CameraEvent.BeforeForwardAlpha };
@@ -20,36 +13,32 @@
 
     public static bool Running { get { return on && Time.frameCount >= from; } }
 
-    public static void Patch(Harmony harmony, Action<string> log, int priority = -1)
+    public static void Patch(Harmony harmony, Action<string> log)
     {
-        PatchReaders(harmony, ClockReaders, ReadsTime, new HarmonyMethod(AccessTools.Method(typeof(PhaseClock), "ToPhaseClock")), "Time.time", log, priority);
-    }
-
-    public static void PatchReaders(Harmony harmony, string[] entries, Func<CodeInstruction, bool> reads, HarmonyMethod transpiler, string clockName, Action<string> log, int priority = -1)
-    {
-        transpiler.priority = priority;
-        foreach (string entry in entries)
+        HarmonyMethod transpiler = new HarmonyMethod(AccessTools.Method(typeof(PhaseClock), "ToPhaseClock"));
+        foreach (string entry in LevelSeed.ClockReaders)
         {
             string[] part = entry.Split(':');
             try
             {
                 Type type = typeof(InvulnerabilityFlash).Assembly.GetType(part[0]);
+                if (type == null && part[0].IndexOf('.') >= 0) continue;
                 int open = part[1].IndexOf('(');
                 string name = open < 0 ? part[1] : part[1].Substring(0, open);
                 System.Reflection.MethodInfo method = type == null ? null : open < 0 ? AccessTools.DeclaredMethod(type, name)
                     : AccessTools.GetDeclaredMethods(type).FirstOrDefault(m => m.Name == name
                         && "(" + string.Join(",", m.GetParameters().Select(parameter => parameter.ParameterType.Name).ToArray()) + ")" == part[1].Substring(open));
-                int count = method == null ? 0 : PatchProcessor.GetOriginalInstructions(method).Count(reads);
+                int count = method == null ? 0 : PatchProcessor.GetOriginalInstructions(method).Count(ReadsTime);
                 if (count != int.Parse(part[2]))
                 {
-                    log("Left " + part[0] + "." + part[1] + " as the game has it: it reads " + clockName + " " + count + " times, expected " + part[2]);
+                    log("Left " + part[0] + "." + part[1] + " as the game has it: it reads Time.time " + count + " times, expected " + part[2]);
                     continue;
                 }
                 harmony.Patch(method, transpiler: transpiler);
             }
             catch (Exception ex)
             {
-                log("Could not patch " + part[0] + "." + part[1] + " for its reads of " + clockName + ": " + ex.Message);
+                log("Could not patch " + part[0] + "." + part[1] + " for its reads of Time.time: " + ex.Message);
             }
         }
     }

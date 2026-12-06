@@ -439,7 +439,7 @@ test('wait_for_game reads the record again on every attempt, so one written mid-
 
   // The first attempt finds no record and no port, and points the client at none
   unityClient.pointAt({ port: null });
-  const waiting = calledInTest(t, 'wait_for_game', { timeout: 10, interval: 0.25 });
+  const waiting = calledInTest(t, 'wait_for_game', { interval: 0.25 });
   await until(() => unityClient.noPortMessage !== null, t, waiting);
   assert.equal(stub.hellos.length, 0);
   await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: stub.port, tokenFile, watch: WATCH, state: 'up' });
@@ -452,7 +452,7 @@ test('game_state names the record\'s address beside the instance, and nothing fo
   const { stub, tokenFile } = await placedGame(t, (request, socket) => reply(socket, request.id, { scene: 'Test Evan2' }));
   await resolveTarget();
 
-  const state = payload(await call('game_state'));
+  const state = payload(await call('game_state', { detail: true }));
   assert.equal(state.target, 'instance');
   assert.deepEqual(state.remote, { host: '127.0.0.1', port: stub.port, tokenFile });
   assert.deepEqual(state.logs, logMirrorPaths(`127.0.0.1:${stub.port}`));
@@ -462,7 +462,7 @@ test('game_state names the record\'s address beside the instance, and nothing fo
 
   await writeEndpointRecord(instanceDir, { watch: WATCH, state: 'up' });
   invalidateGameProcessScan();
-  const vanilla = JSON.parse((await call('game_state')).content[0].text);
+  const vanilla = JSON.parse((await call('game_state', { detail: true })).content[0].text);
   assert.equal(vanilla.target, 'instance');
   assert.equal(vanilla.remote, undefined);
   assert.equal(vanilla.port, null);
@@ -476,11 +476,12 @@ test('a running instance the launcher lists with a null port is running with no 
   ]));
   await resolveTarget();
 
-  const state = JSON.parse((await call('game_state')).content[0].text);
+  const state = JSON.parse((await call('game_state', { detail: true })).content[0].text);
   assert.deepEqual(state.runningInstances, [
     { id: 'placed-vanilla', port: null, last_launch: 1788687953, stale: 0 },
     { id: 'placed-modded', port: 9123, last_launch: 1788687954, stale: 0 },
   ]);
+  assert.equal(JSON.parse((await call('game_state')).content[0].text).runningInstances, undefined, 'only detail lists the running instances');
 });
 
 test('a listed instance carrying host, state and reason is read for its id, running, port, last_launch and stale alone', { timeout: 30000, skip: !isLinux }, async (t) => {
@@ -490,7 +491,7 @@ test('a listed instance carrying host, state and reason is read for its id, runn
   await control('list.json', `${header}${JSON.stringify(row)}\n`);
   await resolveTarget();
 
-  const state = JSON.parse((await call('game_state')).content[0].text);
+  const state = JSON.parse((await call('game_state', { detail: true })).content[0].text);
   assert.deepEqual(state.runningInstances, [{ id: 'placed-lost', port: 9124, last_launch: 1788687955, stale: 0, host: 'example.lan' }]);
 });
 
@@ -592,9 +593,9 @@ test('a launch outlives a restart_server in its middle: never signaled, its stde
   await until(() => exists('outlive-wrote'), t);
   await until(async () => (await fs.readFile(capture, 'utf8').catch(() => '')).includes('after the server that started it went'), t);
 
-  const waited = JSON.parse((await callServer('wait_for_game', { timeout: 0 })).content[0].text);
-  assert.equal(waited.state, 'no-port', waited.message);
-  assert.match(waited.message, /no game of this instance is running/);
+  const portless = await callServer('list_campaigns');
+  assert.equal(portless.isError, true, portless.content[0].text);
+  assert.match(portless.content[0].text, /no game of this instance is running/);
 
   const second = JSON.parse((await callServer('launch_game')).content[0].text);
   assert.equal(second.success, false, second.message);
@@ -618,35 +619,41 @@ test('a launch outlives a restart_server in its middle: never signaled, its stde
   assert.deepEqual(await verbs(), [`${SESSION} launch`, `${SESSION} launch`], 'the launch was stopped or signaled through the launcher');
 });
 
-test('no tool reads the process table but the watcher\'s stat, or signals anything, for an instance with a record', { timeout: 60000, skip: !isLinux }, async (t) => {
-  const { tokenFile, stub } = await placedGame(t, (request, socket) => reply(socket, request.id, {}));
+async function onlyTheWatcherRead(t, record, wait) {
   const kill = recordingKill();
   setKillSignaler(kill);
+  const { reader, calls } = watcherReader();
+  setProcReader(reader);
+  await writeEndpointRecord(instanceDir, record);
+  // Such a directory holds no game.pid; one left there must not be read
+  await fs.writeFile(path.join(instanceDir, 'game.pid'), `${WATCH_PID}\n`);
+  invalidateGameProcessScan();
 
-  for (const record of [
-    { host: '127.0.0.1', port: stub.port, tokenFile, watch: WATCH, state: 'up' },
-    { watch: WATCH, state: 'up' },
-    // An inspector that does not answer takes a launch on to the check for a second game
-    { host: '127.0.0.1', port: 1, tokenFile, watch: WATCH, state: 'up' },
-  ]) {
-    resetTargetResolution();
-    unityClient.disconnect();
-    const { reader, calls } = watcherReader();
-    setProcReader(reader);
-    await writeEndpointRecord(instanceDir, record);
-    // Such a directory holds no game.pid; one left there must not be read
-    await fs.writeFile(path.join(instanceDir, 'game.pid'), `${WATCH_PID}\n`);
-    invalidateGameProcessScan();
-
-    await call('game_state');
-    await call('wait_for_game', { timeout: 0 });
-    await calledInTest(t, 'launch_game');
-    await call('list_campaigns');
-    await call('stop_game');
-    assert.ok(calls.length > 0, 'the watcher was never read');
-    assert.deepEqual([...new Set(calls)], ['stat'], `read ${calls.join(', ')} for ${JSON.stringify(record)}`);
-  }
+  await call('game_state');
+  await calledInTest(t, 'wait_for_game', wait);
+  await calledInTest(t, 'launch_game');
+  await call('list_campaigns');
+  await call('stop_game');
+  assert.ok(calls.length > 0, 'the watcher was never read');
+  assert.deepEqual([...new Set(calls)], ['stat'], `read ${calls.join(', ')} for ${JSON.stringify(record)}`);
   assert.deepEqual(kill.calls, []);
+}
+
+test('no tool reads the process table but the watcher\'s stat, or signals anything, for an instance whose record\'s game answers', { timeout: 60000, skip: !isLinux }, async (t) => {
+  const { tokenFile, stub } = await placedGame(t, (request, socket) => reply(socket, request.id, {}));
+  await onlyTheWatcherRead(t, { host: '127.0.0.1', port: stub.port, tokenFile, watch: WATCH, state: 'up' }, {});
+});
+
+test('no tool reads the process table but the watcher\'s stat, or signals anything, for an instance whose record is a vanilla game\'s', { timeout: 60000, skip: !isLinux }, async (t) => {
+  await onlyTheWatcherRead(t, { watch: WATCH, state: 'up' }, { timeout: 0 });
+});
+
+// An inspector that does not answer takes a launch on to the check for a second game
+test('no tool reads the process table but the watcher\'s stat, or signals anything, for an instance whose record\'s inspector does not answer', { timeout: 60000, skip: !isLinux }, async (t) => {
+  const tokenFile = path.join(root, 'tokens', `${SESSION}.token`);
+  await fs.mkdir(path.dirname(tokenFile), { recursive: true });
+  await fs.writeFile(tokenFile, `${tokenOf(SESSION)}\n`);
+  await onlyTheWatcherRead(t, { host: '127.0.0.1', port: 1, tokenFile, watch: WATCH, state: 'up' }, { timeout: 0 });
 });
 
 const callsLog = async () => (await fs.readFile(path.join(root, 'calls.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean);
@@ -873,7 +880,9 @@ const errorText = (response) => {
   return response.content[0].text;
 };
 
-test('a vanilla game\'s record answers every game tool in the vanilla wording, its relaunch one the gate accepts, after a restart too', { timeout: 60000, skip: !isLinux }, async (t) => {
+const VANILLA_RELAUNCH = 'launch_game { restart: true, launchArgs: "--keep-here", vanilla: false }';
+
+test('a vanilla game\'s record answers every game tool in the vanilla wording, after a restart too', { timeout: 60000, skip: !isLinux }, async (t) => {
   setKillSignaler(recordingKill());
   await control('endpoint-watch', WATCH);
   const launched = payload(await calledInTest(t, 'launch_game', { vanilla: true, launchArgs: '--keep-here' }));
@@ -881,9 +890,8 @@ test('a vanilla game\'s record answers every game tool in the vanilla wording, i
   assert.equal(launched.vanilla, true);
   assert.deepEqual(Object.keys(await readRecord()).sort(), ['state', 'watch']);
 
-  const relaunch = 'launch_game { restart: true, launchArgs: "--keep-here", vanilla: false }';
   const vanillaWording = `The game of instance ${SESSION} was launched without mods (vanilla), so no inspector runs in it. ` +
-    `Relaunch it with ${relaunch} to drive it.`;
+    `Relaunch it with ${VANILLA_RELAUNCH} to drive it.`;
   assert.equal(errorText(await call('list_campaigns')), `Error: ${vanillaWording}`);
 
   resetTargetResolution();
@@ -895,8 +903,14 @@ test('a vanilla game\'s record answers every game tool in the vanilla wording, i
   const waited = JSON.parse((await call('wait_for_game', { timeout: 0 })).content[0].text);
   assert.equal(waited.state, 'no-port');
   assert.match(waited.message, new RegExp(`^${vanillaWording.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+});
 
-  // The relaunch the wording names is one the launch-argument gate lets through
+test('the relaunch a vanilla game\'s wording names is one the launch-argument gate lets through', { timeout: 60000, skip: !isLinux }, async (t) => {
+  setKillSignaler(recordingKill());
+  await control('endpoint-watch', WATCH);
+  assert.equal(payload(await calledInTest(t, 'launch_game', { vanilla: true, launchArgs: '--keep-here' })).success, true);
+  assert.ok(errorText(await call('list_campaigns')).includes(`Relaunch it with ${VANILLA_RELAUNCH} to drive it.`));
+
   const inspector = await startStubServer((request, socket) => reply(socket, request.id, {}));
   t.after(() => inspector.close());
   await control('endpoint-port', String(inspector.port));
@@ -1017,7 +1031,7 @@ test('wait_for_game begun between the game\'s token change and its copy waits fo
   stub.dropConnections();
   await until(() => !unityClient.isConnected(), t);
   const hellosBefore = stub.hellos.length;
-  const waiting = calledInTest(t, 'wait_for_game', { timeout: 20, interval: 0.25 });
+  const waiting = calledInTest(t, 'wait_for_game', { interval: 0.25 });
   await until(() => stub.hellos.slice(hellosBefore).filter((hello) => hello.token === token).length >= 2, t);
   await control('endpoint-token-copy', '');
 
@@ -1035,7 +1049,7 @@ test('wait_for_game waits out a missing or malformed token file', { timeout: 600
     unityClient.disconnect();
     await leave();
     const hellosBefore = stub.hellos.length;
-    const waiting = calledInTest(t, 'wait_for_game', { timeout: 20, interval: 0.25 });
+    const waiting = calledInTest(t, 'wait_for_game', { interval: 0.25 });
     await until(() => stub.hellos.slice(hellosBefore).filter((hello) => hello.token === null).length >= 2, t);
     await fs.writeFile(tokenFile, `${token}\n`);
 
@@ -1046,7 +1060,6 @@ test('wait_for_game waits out a missing or malformed token file', { timeout: 600
 });
 
 test('launch_game\'s readiness poll waits out a token refusal', { timeout: 60000, skip: !isLinux }, async (t) => {
-  configureLaunchTiming({ instanceBudgetMs: 20000 });
   const { stub, token } = await launcherPlacesGame(t);
   const next = tokenOf('the token the game wrote before the launcher copied it');
   await control('endpoint-token-late', `${next}\n`);
@@ -1090,7 +1103,7 @@ test('a local instance and a declared remote still end the wait at the first tok
   setProcReader(fakeProcReader({ 900: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
   await resolveTarget();
 
-  const local = JSON.parse((await call('wait_for_game', { timeout: 20, interval: 0.05 })).content[0].text);
+  const local = JSON.parse((await calledInTest(t, 'wait_for_game', { interval: 0.05 })).content[0].text);
   assert.equal(local.state, 'handshake-refused', local.message);
   assert.equal(local.attempts, 1);
 
@@ -1098,7 +1111,7 @@ test('a local instance and a declared remote still end the wait at the first tok
   await fs.mkdir(path.dirname(tokenFile), { recursive: true });
   await fs.writeFile(tokenFile, `${tokenOf('declared')}\n`);
   assert.equal(payload(await calledInTest(t, 'launch_game', { remote: { host: '127.0.0.1', port: stub.port, tokenFile } })).state, 'handshake-refused');
-  const declared = JSON.parse((await call('wait_for_game', { timeout: 20, interval: 0.05 })).content[0].text);
+  const declared = JSON.parse((await calledInTest(t, 'wait_for_game', { interval: 0.05 })).content[0].text);
   assert.equal(declared.state, 'handshake-refused', declared.message);
   assert.equal(declared.attempts, 1);
 });
@@ -1142,31 +1155,36 @@ test('a connect that fails, and a close during the hello, name the launcher and 
 async function recordChangedBetweenSteps(t, change) {
   const { reader } = watcherReader();
   setProcReader(reader);
-  let readBeforeStep2 = null;
+  let changed = false;
+  let readAtChange = null;
   const { stub } = await placedGame(t, async (request, socket) => {
-    reply(socket, request.id, {});
-    if (request.method !== 'list_campaigns') return;
+    if (request.method !== 'list_campaigns' || changed) return reply(socket, request.id, {});
+    changed = true;
     await change();
-    readBeforeStep2 = sessionInstance().placed?.state ?? null;
+    readAtChange = sessionInstance().placed?.state ?? null;
+    reply(socket, request.id, {});
     await stub.close();
   }, { port: await refusedPort() });
   await resolveTarget();
   const script = path.join(root, 'record-changed-between-steps.json');
   await fs.writeFile(script, JSON.stringify({
     name: 'record changed between steps',
-    steps: [{ command: 'list_campaigns', wait: 300 }, { command: 'list_campaigns' }],
+    steps: [
+      { command: 'list_campaigns', expect: { success: false }, until: { timeout: 30, interval: 0.2 } },
+      { command: 'list_campaigns' },
+    ],
     cleanup: [{ command: 'list_campaigns' }],
   }));
   const run = payload(await calledInTest(t, 'run_test_script', { script }));
-  assert.equal(readBeforeStep2, 'up', 'the record was read again before the second step, so its wording was never stale');
+  assert.equal(readAtChange, 'up', 'the record was read again after the change, so its wording was never stale');
   assert.equal(run.passed, false);
-  assert.equal(run.results[0].passed, true);
+  assert.deepEqual(run.results.map((step) => step.step), [2], 'only the second step failed');
   return { run, stub };
 }
 
-test('a connect failing after the record went, between two steps of one run, is the local not-running wording and the game gone', { timeout: 30000, skip: !isLinux }, async (t) => {
+test('a connect failing after the record went, between two steps of one run, is the local not-running wording and the game gone', { timeout: 60000, skip: !isLinux }, async (t) => {
   const { run } = await recordChangedBetweenSteps(t, () => removeEndpointRecord(instanceDir));
-  assert.equal(run.results[1].preview, 'Game is not running. Use launch_game to start it.');
+  assert.equal(run.results[0].preview, 'Game is not running. Use launch_game to start it.');
   assert.doesNotMatch(JSON.stringify(run), /endpoint record reads/);
   assert.equal(run.cleanupSkipped, 'the game is gone (Game is not running. Use launch_game to start it.), so no cleanup step ran');
 });
@@ -1175,8 +1193,7 @@ test('a reconnect after the record went, between two steps of one run, stays on 
   const { reader } = watcherReader();
   setProcReader(reader);
   const stub = await startStubBesideLoopback(async (request, socket) => {
-    reply(socket, request.id, {});
-    if (request.method !== 'list_bros') return;
+    if (request.method !== 'list_bros') return reply(socket, request.id, {});
     await removeEndpointRecord(instanceDir);
     stub.dropConnections();
   });
@@ -1190,22 +1207,22 @@ test('a reconnect after the record went, between two steps of one run, stays on 
   const script = path.join(root, 'record-gone-between-steps.json');
   await fs.writeFile(script, JSON.stringify({
     name: 'record gone between steps',
-    steps: [{ command: 'list_bros', wait: 300 }, { command: 'list_campaigns' }],
+    steps: [{ command: 'list_bros', expect: { success: false } }, { command: 'list_campaigns' }],
   }));
 
   const run = payload(await calledInTest(t, 'run_test_script', { script }));
-  assert.equal(run.results[1].passed, true, JSON.stringify(run.results[1]));
+  assert.equal(run.failedSteps, 0, JSON.stringify(run.results));
   assert.deepEqual(stub.lines.filter((line) => line.method !== 'execute_code').map((line) => line.method).slice(-2), ['list_bros', 'list_campaigns']);
   assert.ok(stub.connectionCount >= 2, 'the second step reused the dropped connection');
 });
 
-test('a connect failing after the record turned lost, between two steps of one run, quotes lost and its reason', { timeout: 30000, skip: !isLinux }, async (t) => {
+test('a connect failing after the record turned lost, between two steps of one run, quotes lost and its reason', { timeout: 60000, skip: !isLinux }, async (t) => {
   let address = null;
   const { run, stub } = await recordChangedBetweenSteps(t, async () => {
     address = { host: '127.0.0.1', port: sessionInstance().placed.port, tokenFile: sessionInstance().placed.tokenFile };
     await writeEndpointRecord(instanceDir, { ...address, watch: WATCH, state: 'lost', reason: 'the link dropped' });
   });
-  assert.equal(placedWording(run.results[1].preview), `Could not connect to instance ${SESSION}'s game at 127.0.0.1:${stub.port} ` +
+  assert.equal(placedWording(run.results[0].preview), `Could not connect to instance ${SESSION}'s game at 127.0.0.1:${stub.port} ` +
     `(ECONNREFUSED): ${hold('reads lost (the link dropped)')}.`);
 });
 
@@ -1227,14 +1244,14 @@ test('a connect that times out after the record changed, with no re-point betwee
   await resolveTarget();
 
   await writeEndpointRecord(instanceDir, { ...address, watch: WATCH, state: 'lost', reason: 'the link dropped' });
-  await assert.rejects(unityClient.sendCommand('list_campaigns', {}, 3000), (err) => {
+  await assert.rejects(unityClient.sendCommand('list_campaigns', {}), (err) => {
     assert.equal(err.message, `Timed out connecting to Unity Inspector at 192.0.2.1:9123 after 300ms. ` +
       `${hold('reads lost (the link dropped)').replace(/^t/, 'T')}.`);
     return true;
   });
 
   await removeEndpointRecord(instanceDir);
-  await assert.rejects(unityClient.sendCommand('list_campaigns', {}, 3000), (err) => {
+  await assert.rejects(unityClient.sendCommand('list_campaigns', {}), (err) => {
     assert.equal(err.message, 'Timed out connecting to Unity Inspector at 192.0.2.1:9123 after 300ms');
     return true;
   });
@@ -1248,7 +1265,7 @@ test('a token refused after the record changed, with no re-point between, is wor
   await resolveTarget();
 
   await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: stub.port, tokenFile, watch: WATCH, state: 'lost', reason: 'the link dropped' });
-  await assert.rejects(unityClient.sendCommand('list_campaigns', {}, 3000), (err) => {
+  await assert.rejects(unityClient.sendCommand('list_campaigns', {}), (err) => {
     assert.equal(placedWording(err.message), `The Unity Inspector Mod refused the token in ${tokenFile}. Invalid token The configured ` +
       `launcher copies the game's new token into tokenFile ${tokenFile} within 2s of a change, and the next command reads it ` +
       `again: ${hold('reads lost (the link dropped)')}.`);
@@ -1257,7 +1274,7 @@ test('a token refused after the record changed, with no re-point between, is wor
 
   // With the record gone the instance is a local one, whose token is in its own data folder
   await removeEndpointRecord(instanceDir);
-  await assert.rejects(unityClient.sendCommand('list_campaigns', {}, 3000), (err) => {
+  await assert.rejects(unityClient.sendCommand('list_campaigns', {}), (err) => {
     assert.equal(err.message, `Found no unity-inspector-${stub.port}.token in ${sessionInstance().unityDataDir}. ` +
       'The Unity Inspector Mod writes it when its server starts.');
     return true;
@@ -1273,11 +1290,11 @@ test('a vanilla game\'s record that changed with no re-point between is quoted a
   await resolveTarget();
 
   await writeEndpointRecord(instanceDir, { watch: WATCH, state: 'lost', reason: 'the link dropped' });
-  await assert.rejects(unityClient.sendCommand('list_campaigns', {}, 3000), new RegExp(`^Error: The game of instance ${SESSION} ` +
+  await assert.rejects(unityClient.sendCommand('list_campaigns', {}), new RegExp(`^Error: The game of instance ${SESSION} ` +
     `was launched without mods \\(vanilla\\).* to drive it\\. ${escaped(hold('reads lost (the link dropped)').replace(/^t/, 'T'))}\\.$`));
 
   await removeEndpointRecord(instanceDir);
-  await assert.rejects(unityClient.sendCommand('list_campaigns', {}, 3000), new RegExp(`^Error: No inspector port is known for ` +
+  await assert.rejects(unityClient.sendCommand('list_campaigns', {}), new RegExp(`^Error: No inspector port is known for ` +
     `instance ${SESSION} yet — the launcher has written neither a port file nor an endpoint record for it`));
 });
 
@@ -1440,7 +1457,7 @@ test('after a relaunch on the same address with a new token, the launch reply\'s
   // The same game: its mirror stays at the paths every reply gives
   const running = payload(await calledInTest(t, 'launch_game'));
   assert.deepEqual([running.alreadyRunning, running.logs], [true, mirror]);
-  assert.deepEqual(payload(await call('game_state')).logs, mirror);
+  assert.deepEqual(payload(await call('game_state', { detail: true })).logs, mirror);
   assert.deepEqual(await mirrorFiles(mirror), [true, true], 'the running game\'s mirror was removed');
 
   await control('endpoint-token', `${remote.relaunch()}\n`);
@@ -1452,7 +1469,7 @@ test('after a relaunch on the same address with a new token, the launch reply\'s
   assert.equal(restarted.success, true, restarted.message);
   assert.deepEqual(restarted.logs, mirror);
   assert.deepEqual(await mirrorFiles(mirror), [false, false], 'the launch reply named the previous game\'s logs');
-  assert.deepEqual(payload(await call('game_state')).logs, mirror);
+  assert.deepEqual(payload(await call('game_state', { detail: true })).logs, mirror);
   assert.deepEqual(await mirrorFiles(mirror), [false, false], 'game_state named the previous game\'s logs');
   assert.equal(payload(await call('read_log')).content, 'second game');
   assert.equal(await fs.readFile(mirror.umm, 'utf8'), '[UMM] second game\n');
@@ -1498,10 +1515,11 @@ test('a run_test_script whose record moves mid-run follows it for its steps, cle
   // The launcher reopens a dropped forward on another port and rewrites the record before the step's next command
   const forward = (port) => remoteFsHandler(remote, {
     list_bros: async (request, socket) => {
-      if (moveTo !== null) await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: moveTo, tokenFile, watch: WATCH, state: 'up' });
+      if (moveTo === null) return reply(socket, request.id, { on: port });
+      await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: moveTo, tokenFile, watch: WATCH, state: 'up' });
       moveTo = null;
       reply(socket, request.id, { on: port });
-      socket.end();
+      socket.destroy();
     },
     list_campaigns: (request, socket) => {
       remote.append(remote.playerLog, '[Runner] Exception: logged after the move\n');
@@ -1515,7 +1533,7 @@ test('a run_test_script whose record moves mid-run follows it for its steps, cle
   const script = path.join(root, 'moved-mid-run.json');
   await fs.writeFile(script, JSON.stringify({
     name: 'moved mid-run',
-    steps: [{ command: 'list_bros', wait: 300 }, { command: 'list_campaigns' }],
+    steps: [{ command: 'list_bros', expect: { contains: ['"on": "second"'] }, until: { timeout: 30, interval: 0.2 } }, { command: 'list_campaigns' }],
     cleanup: [{ command: 'list_campaigns' }],
   }));
 
@@ -1524,7 +1542,7 @@ test('a run_test_script whose record moves mid-run follows it for its steps, cle
   assert.equal(run.passed, true, JSON.stringify(run));
   assert.deepEqual(first.lines.filter((line) => line.method !== 'execute_code').map((line) => line.method), ['list_bros'],
     'a command after the move went to the address the record no longer names');
-  assert.deepEqual(second.lines.filter((line) => line.method !== 'execute_code').map((line) => line.method), ['list_campaigns', 'list_campaigns']);
+  assert.deepEqual(second.lines.filter((line) => line.method !== 'execute_code').map((line) => line.method), ['list_bros', 'list_campaigns', 'list_campaigns']);
   assert.ok(second.lines.some((line) => line.method === 'execute_code'), 'the log refresh after the run went to the old address');
   assert.equal(run.logs.error, undefined, JSON.stringify(run.logs));
   assert.equal(run.logs.summary.lines, 2, JSON.stringify(run.logs));
@@ -1535,10 +1553,15 @@ test('a run_test_script whose record moves mid-run follows it for its steps, cle
   await until(async () => !(await fs.access(firstMirror).then(() => true, () => false)), t);
 
   const deadPort = await refusedPort();
+  const toDead = path.join(root, 'moved-to-dead.json');
+  await fs.writeFile(toDead, JSON.stringify({
+    name: 'moved to a dead address mid-run',
+    steps: [{ command: 'list_bros', expect: { success: false }, until: { timeout: 30, interval: 0.2 } }, { command: 'list_campaigns' }],
+  }));
   moveTo = deadPort;
-  const failed = payload(await calledInTest(t, 'run_test_script', { script }));
+  const failed = payload(await calledInTest(t, 'run_test_script', { script: toDead }));
   assert.equal(failed.passed, false);
-  assert.match(failed.results[1].preview, new RegExp(`^Could not connect to instance ${SESSION}'s game at 127\\.0\\.0\\.1:${deadPort} \\(ECONNREFUSED\\): ` +
+  assert.match(failed.results.find((step) => step.step === 2).preview, new RegExp(`^Could not connect to instance ${SESSION}'s game at 127\\.0\\.0\\.1:${deadPort} \\(ECONNREFUSED\\): ` +
     `the configured launcher holds instance ${SESSION}'s connection to its game on another machine, and its endpoint record reads up\\.`));
 });
 
@@ -1598,7 +1621,7 @@ test('game_state whose token read sees the record go names the instance\'s own l
     return realStat(file, ...rest);
   });
 
-  const state = payload(await call('game_state'));
+  const state = payload(await call('game_state', { detail: true }));
   assert.equal(armed, false, 'the log paths never read the token file');
   const config = sessionInstance();
   assert.deepEqual(state.logs, { umm: config.ummLog, player: config.playerLog });
@@ -1613,10 +1636,11 @@ test('a run_test_script whose record moves mid-run keeps its mirror through a re
   let released = false;
   const forward = (port) => remoteFsHandler(remote, {
     list_bros: async (request, socket) => {
-      if (moveTo !== null) await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: moveTo, tokenFile, watch: WATCH, state: 'up' });
+      if (moveTo === null) return reply(socket, request.id, { on: port });
+      await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: moveTo, tokenFile, watch: WATCH, state: 'up' });
       moveTo = null;
       reply(socket, request.id, { on: port });
-      socket.end();
+      socket.destroy();
     },
     list_campaigns: (request, socket) => reply(socket, request.id, { released }),
     list_enemies: (request, socket) => {
@@ -1632,7 +1656,7 @@ test('a run_test_script whose record moves mid-run keeps its mirror through a re
   await fs.writeFile(script, JSON.stringify({
     name: 'moved mid-run, read meanwhile',
     steps: [
-      { command: 'list_bros', wait: 300 },
+      { command: 'list_bros', expect: { contains: ['"on": "second"'] }, until: { timeout: 30, interval: 0.2 } },
       { command: 'game_state' },
       { command: 'list_campaigns', expect: { contains: ['"released": true'] }, until: { timeout: 30, interval: 0.2 } },
       { command: 'list_enemies' },
@@ -1641,7 +1665,7 @@ test('a run_test_script whose record moves mid-run keeps its mirror through a re
 
   moveTo = second.port;
   const running = calledInTest(t, 'run_test_script', { script });
-  await until(() => second.lines.some((line) => line.method === 'list_campaigns'), t);
+  await until(() => second.lines.some((line) => line.method === 'list_campaigns'), t, running);
   // A read_log while the run waits syncs the moved address, the one every new call reads
   assert.match(payload(await call('read_log', { lines: 1 })).content, /logged before the run/);
   const firstMirror = path.dirname(logMirrorPaths(`127.0.0.1:${first.port}`).player);
@@ -1824,7 +1848,7 @@ test('capture_animations on a game on another machine takes no gameOut, sweeps i
   assert.match(refused, new RegExp(`^Error: capture_animations takes no gameOut on the game of instance ${SESSION}: the sweep writes into a folder of its own in the game's temporary cache`));
   assert.equal(stub.lines.length, sent, 'a refused sweep reached the game');
 
-  const swept = payload(await calledInTest(t, 'capture_animations', { out, states, timeout: 30 }));
+  const swept = payload(await calledInTest(t, 'capture_animations', { out, states }));
   assert.equal(swept.status, 'game-gone', swept.message);
   assert.ok(script.outDir.startsWith(`${path.posix.join(root, 'game-cache')}/`), `the sweep wrote into ${script.outDir}, not the game's own folder`);
   assert.ok(remote.callsOf('logSync').length > 0, 'the sweep\'s log mark did not sync the mirror');

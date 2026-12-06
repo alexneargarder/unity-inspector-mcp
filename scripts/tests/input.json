@@ -1105,7 +1105,16 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nreturn m == null ? \"no main menu\" : \"main menu active=\" + m.MenuActive + \" menu input ready=\" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.05f);"
+        "code": "// #include LevelSeed\n"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nreturn m == null ? \"no main menu\" : \"main menu active=\" + m.MenuActive + \" menu input ready=\" + (LevelSeed.LevelTime() - Menu.LastInputTime >= 0.05f);"
       },
       "until": {
         "timeout": 60,
@@ -1131,7 +1140,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var w = UnityEngine.Object.FindObjectOfType<WorldMapOrArcadeMenu>();\nvar s = SaveSlotsMenu.instance;\nvar o = OnlineOrOfflineMenu.instance;\nvar bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;\nreturn \"campaign menu active=\" + (w != null && w.MenuActive) + \" save slots open=\" + (s != null && (bool)typeof(SaveSlotsMenu).GetField(\"open\", bf).GetValue(s)) + \" online menu open=\" + (o != null && (bool)typeof(OnlineOrOfflineMenu).GetField(\"isOpen\", bf).GetValue(o)) + \" scene \" + UnityEngine.SceneManagement.SceneManager.GetActiveScene().name + \" menu input ready=\" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.05f);"
+        "code": "var w = UnityEngine.Object.FindObjectOfType<WorldMapOrArcadeMenu>();\nvar s = SaveSlotsMenu.instance;\nvar o = OnlineOrOfflineMenu.instance;\nvar bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;\nreturn \"campaign menu active=\" + (w != null && w.MenuActive) + \" save slots open=\" + (s != null && (bool)typeof(SaveSlotsMenu).GetField(\"open\", bf).GetValue(s)) + \" online menu open=\" + (o != null && (bool)typeof(OnlineOrOfflineMenu).GetField(\"isOpen\", bf).GetValue(o)) + \" scene \" + UnityEngine.SceneManagement.SceneManager.GetActiveScene().name + \" menu input ready=\" + (LevelSeed.LevelTime() - Menu.LastInputTime >= 0.05f);"
       },
       "until": {
         "timeout": 10,
@@ -1391,7 +1400,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "return \"pause=\" + PauseController.pauseStatus + \" menu input ready=\" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.05f);"
+        "code": "return \"pause=\" + PauseController.pauseStatus + \" menu input ready=\" + (LevelSeed.LevelTime() - Menu.LastInputTime >= 0.05f);"
       },
       "until": {
         "timeout": 5,
@@ -1841,7 +1850,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var s = \"pause=\" + PauseController.pauseStatus;\nint by = PauseController.pausedByController;\ns += \" owner=\" + (by == 0 ? \"key\" : (by >= 4 && by <= 7 ? \"gamepad\" : (by < 0 ? \"none\" : \"keyboard\"))) + \"(\" + by + \")\";\ns += \" delay=\" + PauseController.DelayInput;\nvar pm = PauseMenu.instance;\nif (pm == null) return s + \" list=none\";\nvar opt = typeof(PauseMenu).GetField(\"m_InGameOptions\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(pm) as InGameOptionsMenu;\nbool list = pm.MenuActive && pm.gameObject.activeInHierarchy;\nbool options = opt != null && opt.MenuActive && opt.gameObject.activeInHierarchy;\nreturn s + \" list=\" + (list ? \"active\" : \"inactive\") + \" options=\" + (options ? \"active\" : \"inactive\") + \" index=\" + pm.Index + \" input ready=\" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.2f && !PauseController.DelayInput);"
+        "code": "var s = \"pause=\" + PauseController.pauseStatus;\nint by = PauseController.pausedByController;\ns += \" owner=\" + (by == 0 ? \"key\" : (by >= 4 && by <= 7 ? \"gamepad\" : (by < 0 ? \"none\" : \"keyboard\"))) + \"(\" + by + \")\";\ns += \" delay=\" + PauseController.DelayInput;\nvar pm = PauseMenu.instance;\nif (pm == null) return s + \" list=none\";\nvar opt = typeof(PauseMenu).GetField(\"m_InGameOptions\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(pm) as InGameOptionsMenu;\nbool list = pm.MenuActive && pm.gameObject.activeInHierarchy;\nbool options = opt != null && opt.MenuActive && opt.gameObject.activeInHierarchy;\nreturn s + \" list=\" + (list ? \"active\" : \"inactive\") + \" options=\" + (options ? \"active\" : \"inactive\") + \" index=\" + pm.Index + \" input ready=\" + (LevelSeed.LevelTime() - Menu.LastInputTime >= 0.2f && !PauseController.DelayInput);"
       },
       "until": {
         "timeout": 20,
@@ -1985,7 +1994,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var s = \"pause=\" + PauseController.pauseStatus;\nint by = PauseController.pausedByController;\ns += \" owner=\" + (by == 0 ? \"key\" : (by >= 4 && by <= 7 ? \"gamepad\" : (by < 0 ? \"none\" : \"keyboard\"))) + \"(\" + by + \")\";\ns += \" delay=\" + PauseController.DelayInput;\nvar pm = PauseMenu.instance;\nif (pm == null) return s + \" list=none\";\nvar opt = typeof(PauseMenu).GetField(\"m_InGameOptions\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(pm) as InGameOptionsMenu;\nbool list = pm.MenuActive && pm.gameObject.activeInHierarchy;\nbool options = opt != null && opt.MenuActive && opt.gameObject.activeInHierarchy;\nreturn s + \" list=\" + (list ? \"active\" : \"inactive\") + \" options=\" + (options ? \"active\" : \"inactive\") + \" index=\" + pm.Index + \" input ready=\" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.2f && !PauseController.DelayInput);"
+        "code": "var s = \"pause=\" + PauseController.pauseStatus;\nint by = PauseController.pausedByController;\ns += \" owner=\" + (by == 0 ? \"key\" : (by >= 4 && by <= 7 ? \"gamepad\" : (by < 0 ? \"none\" : \"keyboard\"))) + \"(\" + by + \")\";\ns += \" delay=\" + PauseController.DelayInput;\nvar pm = PauseMenu.instance;\nif (pm == null) return s + \" list=none\";\nvar opt = typeof(PauseMenu).GetField(\"m_InGameOptions\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(pm) as InGameOptionsMenu;\nbool list = pm.MenuActive && pm.gameObject.activeInHierarchy;\nbool options = opt != null && opt.MenuActive && opt.gameObject.activeInHierarchy;\nreturn s + \" list=\" + (list ? \"active\" : \"inactive\") + \" options=\" + (options ? \"active\" : \"inactive\") + \" index=\" + pm.Index + \" input ready=\" + (LevelSeed.LevelTime() - Menu.LastInputTime >= 0.2f && !PauseController.DelayInput);"
       },
       "until": {
         "timeout": 20,
@@ -2060,7 +2069,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var s = \"pause=\" + PauseController.pauseStatus;\nint by = PauseController.pausedByController;\ns += \" owner=\" + (by == 0 ? \"key\" : (by >= 4 && by <= 7 ? \"gamepad\" : (by < 0 ? \"none\" : \"keyboard\"))) + \"(\" + by + \")\";\ns += \" delay=\" + PauseController.DelayInput;\nvar pm = PauseMenu.instance;\nif (pm == null) return s + \" list=none\";\nvar opt = typeof(PauseMenu).GetField(\"m_InGameOptions\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(pm) as InGameOptionsMenu;\nbool list = pm.MenuActive && pm.gameObject.activeInHierarchy;\nbool options = opt != null && opt.MenuActive && opt.gameObject.activeInHierarchy;\nreturn s + \" list=\" + (list ? \"active\" : \"inactive\") + \" options=\" + (options ? \"active\" : \"inactive\") + \" index=\" + pm.Index + \" input ready=\" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.2f && !PauseController.DelayInput);"
+        "code": "var s = \"pause=\" + PauseController.pauseStatus;\nint by = PauseController.pausedByController;\ns += \" owner=\" + (by == 0 ? \"key\" : (by >= 4 && by <= 7 ? \"gamepad\" : (by < 0 ? \"none\" : \"keyboard\"))) + \"(\" + by + \")\";\ns += \" delay=\" + PauseController.DelayInput;\nvar pm = PauseMenu.instance;\nif (pm == null) return s + \" list=none\";\nvar opt = typeof(PauseMenu).GetField(\"m_InGameOptions\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(pm) as InGameOptionsMenu;\nbool list = pm.MenuActive && pm.gameObject.activeInHierarchy;\nbool options = opt != null && opt.MenuActive && opt.gameObject.activeInHierarchy;\nreturn s + \" list=\" + (list ? \"active\" : \"inactive\") + \" options=\" + (options ? \"active\" : \"inactive\") + \" index=\" + pm.Index + \" input ready=\" + (LevelSeed.LevelTime() - Menu.LastInputTime >= 0.2f && !PauseController.DelayInput);"
       },
       "until": {
         "timeout": 5,
@@ -2087,7 +2096,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var s = \"pause=\" + PauseController.pauseStatus;\nint by = PauseController.pausedByController;\ns += \" owner=\" + (by == 0 ? \"key\" : (by >= 4 && by <= 7 ? \"gamepad\" : (by < 0 ? \"none\" : \"keyboard\"))) + \"(\" + by + \")\";\ns += \" delay=\" + PauseController.DelayInput;\nvar pm = PauseMenu.instance;\nif (pm == null) return s + \" list=none\";\nvar opt = typeof(PauseMenu).GetField(\"m_InGameOptions\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(pm) as InGameOptionsMenu;\nbool list = pm.MenuActive && pm.gameObject.activeInHierarchy;\nbool options = opt != null && opt.MenuActive && opt.gameObject.activeInHierarchy;\nreturn s + \" list=\" + (list ? \"active\" : \"inactive\") + \" options=\" + (options ? \"active\" : \"inactive\") + \" index=\" + pm.Index + \" input ready=\" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.2f && !PauseController.DelayInput);"
+        "code": "var s = \"pause=\" + PauseController.pauseStatus;\nint by = PauseController.pausedByController;\ns += \" owner=\" + (by == 0 ? \"key\" : (by >= 4 && by <= 7 ? \"gamepad\" : (by < 0 ? \"none\" : \"keyboard\"))) + \"(\" + by + \")\";\ns += \" delay=\" + PauseController.DelayInput;\nvar pm = PauseMenu.instance;\nif (pm == null) return s + \" list=none\";\nvar opt = typeof(PauseMenu).GetField(\"m_InGameOptions\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(pm) as InGameOptionsMenu;\nbool list = pm.MenuActive && pm.gameObject.activeInHierarchy;\nbool options = opt != null && opt.MenuActive && opt.gameObject.activeInHierarchy;\nreturn s + \" list=\" + (list ? \"active\" : \"inactive\") + \" options=\" + (options ? \"active\" : \"inactive\") + \" index=\" + pm.Index + \" input ready=\" + (LevelSeed.LevelTime() - Menu.LastInputTime >= 0.2f && !PauseController.DelayInput);"
       },
       "until": {
         "timeout": 5,
@@ -2139,7 +2148,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var s = \"pause=\" + PauseController.pauseStatus;\nint by = PauseController.pausedByController;\ns += \" owner=\" + (by == 0 ? \"key\" : (by >= 4 && by <= 7 ? \"gamepad\" : (by < 0 ? \"none\" : \"keyboard\"))) + \"(\" + by + \")\";\ns += \" delay=\" + PauseController.DelayInput;\nvar pm = PauseMenu.instance;\nif (pm == null) return s + \" list=none\";\nvar opt = typeof(PauseMenu).GetField(\"m_InGameOptions\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(pm) as InGameOptionsMenu;\nbool list = pm.MenuActive && pm.gameObject.activeInHierarchy;\nbool options = opt != null && opt.MenuActive && opt.gameObject.activeInHierarchy;\nreturn s + \" list=\" + (list ? \"active\" : \"inactive\") + \" options=\" + (options ? \"active\" : \"inactive\") + \" index=\" + pm.Index + \" input ready=\" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.2f && !PauseController.DelayInput);"
+        "code": "var s = \"pause=\" + PauseController.pauseStatus;\nint by = PauseController.pausedByController;\ns += \" owner=\" + (by == 0 ? \"key\" : (by >= 4 && by <= 7 ? \"gamepad\" : (by < 0 ? \"none\" : \"keyboard\"))) + \"(\" + by + \")\";\ns += \" delay=\" + PauseController.DelayInput;\nvar pm = PauseMenu.instance;\nif (pm == null) return s + \" list=none\";\nvar opt = typeof(PauseMenu).GetField(\"m_InGameOptions\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(pm) as InGameOptionsMenu;\nbool list = pm.MenuActive && pm.gameObject.activeInHierarchy;\nbool options = opt != null && opt.MenuActive && opt.gameObject.activeInHierarchy;\nreturn s + \" list=\" + (list ? \"active\" : \"inactive\") + \" options=\" + (options ? \"active\" : \"inactive\") + \" index=\" + pm.Index + \" input ready=\" + (LevelSeed.LevelTime() - Menu.LastInputTime >= 0.2f && !PauseController.DelayInput);"
       },
       "until": {
         "timeout": 20,

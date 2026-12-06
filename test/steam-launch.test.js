@@ -637,7 +637,7 @@ test('the winhttp override goes into its section, corrects a wrong value, and le
   assert.ok(atEnd.endsWith('"d3d9"="native"\n"winhttp"="native,builtin"'), atEnd);
 });
 
-const prepare = (target, options = {}) => prepareSteamLaunch(target, { waitMs: 500, pollMs: 10, sleep: (ms) => new Promise((done) => setTimeout(done, ms)), ...options });
+const prepare = (target, options = {}) => prepareSteamLaunch(target, { waitMs: configureLaunchTiming().wineserverExitMs, pollMs: 10, sleep: (ms) => new Promise((done) => setTimeout(done, ms)), ...options });
 
 async function fixturePrefix(text = USER_REG + OVERRIDES) {
   const pfx = path.join(scratch, `prefix-${++counter}/compatdata/274190/pfx`);

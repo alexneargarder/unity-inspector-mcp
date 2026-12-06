@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 
 import {
@@ -99,6 +100,8 @@ function pointServerAt(port) {
 
 // A sweep its test leaves running holds the server's one sweep record, refusing every later test's sweep
 const runningSweeps = new Set();
+
+const reportOf = async (payload) => (await fs.readFile(payload.paths.report, 'utf-8')).replace(/\n$/, '');
 
 async function callCapture(args, context = undefined) {
   const running = { out: args.out, port: process.env.UNITY_INSPECTOR_PORT };
@@ -259,12 +262,12 @@ test('dismissCutscene reads the game once when no cutscene is up, and shrugs off
   const ok = { sendCommand: async (method, params) => { asked.push({ method, params }); return state; } };
   const sleeps = [];
   const sleep = async (ms) => { sleeps.push(ms); };
-  assert.deepEqual(await dismissCutscene({ client: ok, timeoutMs: 5000, settleMs: 3000, sleep, cutscene: {} }), state);
+  assert.deepEqual(await dismissCutscene({ client: ok, timeoutMs: DEFAULT_TIMEOUT_MS, settleMs: 3000, sleep, cutscene: {} }), state);
   assert.deepEqual(asked, [{ method: 'game_state', params: {} }], 'once, not a poll');
   assert.deepEqual(sleeps, [], 'no settle without a cutscene');
 
   const broken = { sendCommand: async () => { throw new Error('Game is not running.'); } };
-  assert.equal(await dismissCutscene({ client: broken, timeoutMs: 5000, sleep, cutscene: {} }), null, 'read as an empty slot');
+  assert.equal(await dismissCutscene({ client: broken, timeoutMs: DEFAULT_TIMEOUT_MS, sleep, cutscene: {} }), null, 'read as an empty slot');
 });
 
 test('dismissCutscene presses past a cutscene, settles once it clears, and names the presses when it never clears', async () => {
@@ -317,7 +320,7 @@ test('waitForSwap polls until the character changes', async () => {
     },
   };
 
-  const result = await waitForSwap({ client, player: 0, before: beforeSwap, timeoutMs: 5000, sleep: async () => {} });
+  const result = await waitForSwap({ client, player: 0, before: beforeSwap, timeoutMs: DEFAULT_SWAP_TIMEOUT_MS, sleep: async () => {} });
 
   assert.equal(result.landed, true);
   assert.equal(result.slot.broName, 'BM_Drunken Broster(Clone) [local]');
@@ -372,7 +375,7 @@ test('waitForLevel polls game_state until the player is alive', async () => {
     },
   };
 
-  const ready = await waitForLevel({ client, player: 0, timeoutMs: 5000, sleep: async () => {} });
+  const ready = await waitForLevel({ client, player: 0, timeoutMs: DEFAULT_TIMEOUT_MS, sleep: async () => {} });
 
   assert.equal(ready.scene, 'Test Evan2');
   assert.equal(asked.length, 3, 'it stops at the first ready state');
@@ -430,7 +433,7 @@ test('waitForLevel keeps polling through a failed game_state', async () => {
     },
   };
 
-  const ready = await waitForLevel({ client, timeoutMs: 5000, sleep: async () => {} });
+  const ready = await waitForLevel({ client, timeoutMs: DEFAULT_TIMEOUT_MS, sleep: async () => {} });
   assert.equal(ready.scene, 'Test Evan2');
   assert.equal(calls, 2);
 });
@@ -572,7 +575,7 @@ test('waitForSentinel resolves on done', async (t) => {
   const dir = await tempDir(t);
   await fs.writeFile(path.join(dir, 'done'), '');
 
-  assert.deepEqual(await waitForSentinel({ dir, timeoutMs: 1000 }), { status: 'done' });
+  assert.deepEqual(await waitForSentinel({ dir, timeoutMs: DEFAULT_TIMEOUT_MS }), { status: 'done' });
 });
 
 test('waitForSentinel reports the error file and prefers it over done', async (t) => {
@@ -580,7 +583,7 @@ test('waitForSentinel reports the error file and prefers it over done', async (t
   await fs.writeFile(path.join(dir, 'done'), '');
   await fs.writeFile(path.join(dir, 'error'), 'state \'running\': unknown field \'nope\'\n');
 
-  const result = await waitForSentinel({ dir, timeoutMs: 1000 });
+  const result = await waitForSentinel({ dir, timeoutMs: DEFAULT_TIMEOUT_MS });
   assert.equal(result.status, 'error');
   assert.equal(result.message, "state 'running': unknown field 'nope'");
 });
@@ -705,12 +708,12 @@ test('runCapture drives the documented command sequence against a stub game', { 
     statesPaths: [statesPath],
     out: outDir,
     gameOut: 'Z:\\out',
-    timeoutMs: 5000,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
     player: 1,
     port: stub.port,
   };
 
-  const result = await runCapture(options, client, { pollMs: 5 });
+  const result = await cancelAtEnd(t, (signal) => runCapture(options, client, { pollMs: 5, signal }));
 
   assert.deepEqual(result.outcome, { status: 'done' });
   assert.deepEqual(seen.map((entry) => entry.method), [
@@ -758,7 +761,7 @@ test('a bro sweep seeds the swapped-in bro\'s spawn: the hook loads before the s
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   const sweep = { spawnSeed: null };
-  const result = await runCapture({ bro: 'Rambro', statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 }, client, { pollMs: 5, sweep });
+  const result = await cancelAtEnd(t, (signal) => runCapture({ bro: 'Rambro', statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 }, client, { pollMs: 5, sweep, signal }));
 
   assert.deepEqual(result.outcome, { status: 'done' });
   assert.deepEqual(seen.map((entry) => `${entry.method}${entry.params?.name ? ` ${entry.params.name}` : ''}`), [
@@ -799,7 +802,7 @@ test('a sweep with no bro to swap loads no spawn hook', { timeout: 20000 }, asyn
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const result = await runCapture({ statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 }, client, { pollMs: 5 });
+  const result = await cancelAtEnd(t, (signal) => runCapture({ statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 }, client, { pollMs: 5, signal }));
   assert.deepEqual(result.outcome, { status: 'done' });
   assert.ok(!seen.some((request) => request.params?.name === SPAWN_SEED_SCRIPT));
 });
@@ -821,7 +824,7 @@ test('a spawn hook that will not come out fails the run before the sweep, and re
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   const out = path.join(dir, 'out');
-  await assert.rejects(runCapture({ bro: 'Rambro', statesPaths: [statesPath], out, gameOut: out, timeoutMs: 5000, player: 0 }, client, { pollMs: 5 }),
+  await assert.rejects(cancelAtEnd(t, (signal) => runCapture({ bro: 'Rambro', statesPaths: [statesPath], out, gameOut: out, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 }, client, { pollMs: 5, signal })),
     /unload_script failed: Script not loaded/);
   assert.ok(!seen.some((request) => request.params?.name === SCRIPT_NAME), 'the capture script never runs over the hook');
   assert.deepEqual(seen.slice(-3).map((request) => request.method), ['unload_script', 'unload_script', 'execute_code'],
@@ -890,10 +893,10 @@ async function captureOptionsFor(t, extra = {}) {
   const statesPath = path.join(dir, 'input-states.json');
   await fs.writeFile(statesPath, JSON.stringify({ states: fixtureStates }));
   const out = path.join(dir, 'out');
-  return { statesPaths: [statesPath], out, gameOut: out, timeoutMs: 5000, player: 0, ...extra };
+  return { statesPaths: [statesPath], out, gameOut: out, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0, ...extra };
 }
 
-test('a second claim while one is held is refused before anything changes the game', { timeout: sweepCeiling({ level: { campaignIndex: 1, levelIndex: 0 }, settleMs: 0, timeoutMs: 60000 }) + sweepCeiling({ level: { campaignIndex: 1, levelIndex: 0 }, bro: 'Rambro', timeoutMs: 5000 }) }, async (t) => {
+test('a second claim while one is held is refused before anything changes the game', { timeout: sweepCeiling({ level: { campaignIndex: 1, levelIndex: 0 }, settleMs: 0, timeoutMs: 60000 }) + sweepCeiling({ level: { campaignIndex: 1, levelIndex: 0 }, bro: 'Rambro' }) }, async (t) => {
   const fake = fakeSlot();
   let levelUp = false;
   const { client, seen, methods } = await slotStub(t, fake, (request, socket) => {
@@ -929,7 +932,7 @@ test('a second claim while one is held is refused before anything changes the ga
   assert.match(script, /string claim = ScriptContext\.GetArg\("claim", ""\);/);
 });
 
-test('a run claims the game for its setup, hands the claim to the script, and releases it when setup fails', { timeout: sweepCeiling({ level: { campaignIndex: 28, levelIndex: 0 }, timeoutMs: 5000 }, 3) }, async (t) => {
+test('a run claims the game for its setup, hands the claim to the script, and releases it when setup fails', { timeout: sweepCeiling({ level: { campaignIndex: 28, levelIndex: 0 } }, 3) }, async (t) => {
   const fake = fakeSlot();
   let refuseLevel = true;
   let refuseScript = false;
@@ -971,7 +974,7 @@ test('a run claims the game for its setup, hands the claim to the script, and re
   assert.equal(sweep.claim, null, 'the shutdown has no claim left to release');
 });
 
-test('an expired claim is taken over', { timeout: sweepCeiling({ timeoutMs: 5000 }, 2) }, async (t) => {
+test('an expired claim is taken over', { timeout: sweepCeiling({}, 2) }, async (t) => {
   const fake = fakeSlot();
   const { client } = await slotStub(t, fake);
 
@@ -1061,7 +1064,7 @@ test('a level sweep runs its setup under lockstep, seeds the level load, and let
   });
 
   const options = await captureOptionsFor(t, { ...level10, bro: 'Rambro' });
-  const result = await runCapture(options, client, { pollMs: 5 });
+  const result = await cancelAtEnd(t, (signal) => runCapture(options, client, { pollMs: 5, signal }));
   assert.equal(result.outcome.status, 'done');
   assert.deepEqual(sent(), [
     'ping', 'claim', 'lockstep begin', 'seed hold', 'seed slice', 'lease', 'seed', 'go_to_level 1:0', 'game_state', 'lockstep advance 30', 'game_state',
@@ -1075,7 +1078,7 @@ test('a level sweep runs its setup under lockstep, seeds the level load, and let
   }
 });
 
-test('a sweep against a mod without lockstep is refused before it changes anything, and a refused begin says why', { timeout: sweepCeiling({ ...level10, bro: 'Rambro', timeoutMs: 5000 }, 2) }, async (t) => {
+test('a sweep against a mod without lockstep is refused before it changes anything, and a refused begin says why', { timeout: sweepCeiling({ ...level10, bro: 'Rambro' }, 2) }, async (t) => {
   let refusal = null;
   const { client, sent, fake } = await heldGame(t, {
     hold: (request, socket) => {
@@ -1099,7 +1102,7 @@ test('a sweep against a mod without lockstep is refused before it changes anythi
   assert.deepEqual(sent().slice(-2), ['lockstep begin', 'release']);
 });
 
-test('lockstep and the level seeding are released on every way a sweep ends but a game that is gone', { timeout: sweepCeiling({ ...level10, timeoutMs: 5000 }, 4) }, async (t) => {
+test('lockstep and the level seeding are released on every way a sweep ends but a game that is gone', { timeout: sweepCeiling(level10, 4) }, async (t) => {
   let refuse = null;
   let gone = false;
   let ready = true;
@@ -1147,7 +1150,7 @@ test('lockstep and the level seeding are released on every way a sweep ends but 
   ready = true;
 });
 
-test('a sweep canceled or gone while its script runs ends lockstep and the seeding only in a game still there', { timeout: sweepCeiling({ ...level10, timeoutMs: 5000 }, 2) }, async (t) => {
+test('a sweep canceled or gone while its script runs ends lockstep and the seeding only in a game still there', { timeout: sweepCeiling(level10, 2) }, async (t) => {
   let gone = false;
   const { client, sent } = await heldGame(t, { finish: false });
 
@@ -1170,7 +1173,7 @@ test('a sweep canceled or gone while its script runs ends lockstep and the seedi
   assert.deepEqual(sent().slice(start).slice(-2), ['execute_script capture', 'lockstep run'], 'nothing goes to a game that is gone');
 });
 
-test('a level sweep seeds and loads its level with no other load first, on that level or off any level', { timeout: sweepCeiling({ ...level10, timeoutMs: 5000 }, 2) }, async (t) => {
+test('a level sweep seeds and loads its level with no other load first, on that level or off any level', { timeout: sweepCeiling(level10, 2) }, async (t) => {
   let at = { ...slotState(RAMBRO_OBJECT), campaignName: 'WM_Mission1(mouse)', levelIndex: 0 };
   let loaded = null;
   const { client, sent } = await heldGame(t, {
@@ -1192,7 +1195,7 @@ test('a level sweep seeds and loads its level with no other load first, on that 
   assert.deepEqual(loads(start), ['seed', 'go_to_level 1:0'], 'off any level');
 });
 
-test('a level sweep naming no bro holds the run start without pinning the selection, so the selected bro is swept, and one naming a bro pins it', { timeout: sweepCeiling({ ...level10, bro: 'Rambro', timeoutMs: 5000 }, 2) }, async (t) => {
+test('a level sweep naming no bro holds the run start without pinning the selection, so the selected bro is swept, and one naming a bro pins it', { timeout: sweepCeiling({ ...level10, bro: 'Rambro' }, 2) }, async (t) => {
   const { client, stub } = await heldGame(t);
   const seedCode = () => stub.lines.filter((request) => isLevelSeedHold(request) || isLevelSeedSlice(request) || isLevelSeed(request))
     .map((request) => (isLevelSeedHold(request) ? request.params.code.slice(classSource('LevelSeed').length) : request.params.code));
@@ -1204,7 +1207,7 @@ test('a level sweep naming no bro holds the run start without pinning the select
   assert.deepEqual(seedCode().slice(3), ['\nLevelSeed.Hold(true);', LEVEL_SEED_SLICE_CODE, 'LevelSeed.Set(1);'], 'the hold pins the selection, before the sweep\'s own swap');
 });
 
-test('a server stopped mid-sweep takes the level seeding out and ends lockstep before it exits, and names the seeding when it stays', { timeout: sweepCeiling({ ...level10, settleMs: 0, timeoutMs: 20000 }, 2) }, async (t) => {
+test('a server stopped mid-sweep takes the level seeding out and ends lockstep before it exits, and names the seeding when it stays', { timeout: sweepCeiling({ ...level10, settleMs: 0 }, 2) }, async (t) => {
   for (const refuse of [false, true]) {
     let sweeping;
     const started = new Promise((resolve) => { sweeping = resolve; });
@@ -1220,9 +1223,9 @@ test('a server stopped mid-sweep takes the level seeding out and ends lockstep b
     });
 
     const out = path.join(await tempDir(t), 'out');
-    const sweep = callCapture({ out, level: '1:0', settle: 0, timeout: 20 });
+    const sweep = callCapture({ out, level: '1:0', settle: 0 });
     await started;
-    await until(() => stub.lines.some((request) => request.method === 'lockstep' && request.params.action === 'run'), t);
+    await until(() => inSentinelWait(stub), t);
 
     const logged = [];
     const quiet = t.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
@@ -1248,7 +1251,7 @@ test('a cutscene under lockstep is pressed again once its frames have outlasted 
       return true;
     },
   });
-  const result = await runCapture(await captureOptionsFor(t), client, { pollMs: 500 });
+  const result = await cancelAtEnd(t, async (signal) => runCapture(await captureOptionsFor(t), client, { pollMs: 500, signal }));
   assert.equal(result.outcome.status, 'done');
   assert.equal(presses, 2);
   const lines = stub.lines.map(describeLine);
@@ -1269,7 +1272,7 @@ test('waitForSweepable times its repeated cutscene press by the cutscene\'s cloc
       return { success: true, framesRead: 1 };
     },
   };
-  await waitForSweepable({ client, timeoutMs: 10000, sleep: async () => { frameClock += 500; }, now: () => frameClock / 10, cutscene: { clock: () => frameClock } });
+  await waitForSweepable({ client, timeoutMs: DEFAULT_TIMEOUT_MS, sleep: async () => { frameClock += 500; }, now: () => frameClock / 10, cutscene: { clock: () => frameClock } });
   assert.deepEqual(presses, [0, CUTSCENE_REPRESS_MS], 'pressed again by the cutscene\'s clock, the real one a tenth as far along');
 });
 
@@ -1284,8 +1287,9 @@ test('a server stopped during setup releases its claim before it exits', { timeo
     return false;
   });
 
-  const sweep = callCapture({ out: path.join(await tempDir(t), 'out'), timeout: 2 });
-  await until(() => methods().includes('game_state'), t);
+  const out = path.join(await tempDir(t), 'out');
+  const sweep = cancelAtEnd(t, (signal) => callCapture({ out }, { signal }));
+  await until(() => methods().includes('game_state'), t, sweep);
 
   const exits = [];
   let seenAtExit = null;
@@ -1294,7 +1298,6 @@ test('a server stopped during setup releases its claim before it exits', { timeo
   assert.deepEqual(exits, [0]);
   assert.deepEqual(seenAtExit.filter((method) => method !== 'game_state'), ['ping', 'execute_code', 'execute_code'], 'the claim and its release, no teardown of a script never sent');
   assert.equal(fake.slot, null);
-  await sweep;
 });
 
 test('a server stopped while the swapped-in bro\'s spawn is hooked takes the hook out before it exits', { timeout: 30000 }, async (t) => {
@@ -1308,7 +1311,7 @@ test('a server stopped while the swapped-in bro\'s spawn is hooked takes the hoo
     return false;
   }, { spawnSeed: true });
 
-  const sweep = callCapture({ out: path.join(await tempDir(t), 'out'), bro: 'Rambro', timeout: 5 });
+  const sweep = callCapture({ out: path.join(await tempDir(t), 'out'), bro: 'Rambro' });
   await until(() => methods().includes('swap_bro'), t);
 
   const exits = [];
@@ -1339,7 +1342,7 @@ test('a spawn hook whose Main() throws fails the run without the mod\'s advice t
     return false;
   }, { spawnSeed: true });
 
-  const response = await callCapture({ out: path.join(await tempDir(t), 'out'), bro: 'Rambro', timeout: 5 });
+  const response = await callCapture({ out: path.join(await tempDir(t), 'out'), bro: 'Rambro' });
   assert.equal(response.isError, true);
   assert.match(textOf(response), /execute_script failed: Main\(\) threw an exception: Object reference not set to an instance of an object\./);
   assert.doesNotMatch(textOf(response), /stays loaded|unload_script tears it down/);
@@ -1363,8 +1366,9 @@ for (const [how, refuse] of [['never answers', false], ['is refused', true]]) {
       return false;
     }, { spawnSeed: true });
 
-    const sweep = callCapture({ out: path.join(await tempDir(t), 'out'), bro: 'Rambro', timeout: 5 });
-    await until(() => methods().includes('swap_bro'), t);
+    const out = path.join(await tempDir(t), 'out');
+    const sweep = cancelAtEnd(t, (signal) => callCapture({ out, bro: 'Rambro' }, { signal }));
+    await until(() => methods().includes('swap_bro'), t, sweep);
 
     const send = unityClient.sendCommand;
     const unanswered = [];
@@ -1382,7 +1386,6 @@ for (const [how, refuse] of [['never answers', false], ['is refused', true]]) {
     assert.deepEqual(exits, [0]);
     assert.ok(logged.some((line) => line.includes(`Unload the ${SPAWN_SEED_SCRIPT} script with unload_script`)), logged.join('\n'));
     assert.ok(!logged.some((line) => /game may still be frozen/.test(line)), 'no capture script was loaded to unfreeze');
-    await sweep;
   });
 }
 
@@ -1424,12 +1427,12 @@ test('runCapture loads the level and waits for its player before swapping the br
     statesPaths: [statesPath],
     out: outDir,
     gameOut: outDir,
-    timeoutMs: 5000,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
     player: 0,
     port: stub.port,
   };
 
-  const result = await runCapture(options, client, { pollMs: 5 });
+  const result = await cancelAtEnd(t, (signal) => runCapture(options, client, { pollMs: 5, signal }));
 
   assert.deepEqual(result.outcome, { status: 'done' });
   assert.deepEqual(seen.map((entry) => entry.method), [
@@ -1468,17 +1471,16 @@ test('runCapture settles between the level being ready and the bro swap', { time
   const sleeps = [];
   const sleep = async (ms) => { sleeps.push(ms); };
 
-  await runCapture({
+  await cancelAtEnd(t, (signal) => runCapture({
       bro: 'Drunken Broster',
       level: { campaignIndex: 1, levelIndex: 0 },
       settleMs: 3000,
-      swapTimeoutMs: 5000,
       statesPaths: [statesPath],
       out: outDir,
       gameOut: outDir,
-      timeoutMs: 5000,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
       player: 0,
-    }, client, { pollMs: 5, sleep });
+    }, client, { pollMs: 5, sleep, signal }));
 
   assert.ok(!sleeps.includes(3000), 'the settle runs the game\'s frames, not a real-time sleep');
   assert.deepEqual(seen, [
@@ -1518,16 +1520,15 @@ test('the readiness wait follows the landed swap at once', { timeout: 20000 }, a
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const result = await runCapture({
+  const result = await cancelAtEnd(t, (signal) => runCapture({
       bro: 'Drunken Broster',
       level: null,
-      swapTimeoutMs: 5000,
       statesPaths: [statesPath],
       out: outDir,
       gameOut: outDir,
-      timeoutMs: 5000,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
       player: 0,
-    }, client, { pollMs: 100, sleep: async () => {} });
+    }, client, { pollMs: 100, sleep: async () => {}, signal }));
 
   assert.deepEqual(result.outcome, { status: 'done' });
   assert.deepEqual(seen.filter((entry) => !entry.startsWith('advance')), [
@@ -1568,16 +1569,15 @@ test('runCapture takes anything alive as the swap when the slot was empty first'
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const result = await runCapture({
+  const result = await cancelAtEnd(t, (signal) => runCapture({
       bro: 'Drunken Broster',
       level: null,
-      swapTimeoutMs: 5000,
       statesPaths: [statesPath],
       out: outDir,
       gameOut: outDir,
-      timeoutMs: 5000,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
       player: 0,
-    }, client, { pollMs: 5 });
+    }, client, { pollMs: 5, signal }));
 
   assert.deepEqual(result.outcome, { status: 'done' });
   assert.deepEqual(seen, [
@@ -1618,16 +1618,15 @@ test('runCapture takes the swap_bro reply as the change and only waits for liven
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const result = await runCapture({
+  const result = await cancelAtEnd(t, (signal) => runCapture({
       bro: 'Drunken Broster',
       level: null,
-      swapTimeoutMs: 5000,
       statesPaths: [statesPath],
       out: outDir,
       gameOut: outDir,
-      timeoutMs: 5000,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
       player: 0,
-    }, client, { pollMs: 5 });
+    }, client, { pollMs: 5, signal }));
 
   assert.deepEqual(result.outcome, { status: 'done' });
   assert.deepEqual(seen, [
@@ -1665,16 +1664,15 @@ test('runCapture skips the poll when swap_bro names the bro already there', { ti
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const result = await runCapture({
+  const result = await cancelAtEnd(t, (signal) => runCapture({
       bro: 'Rambro',
       level: null,
-      swapTimeoutMs: 5000,
       statesPaths: [statesPath],
       out: outDir,
       gameOut: outDir,
-      timeoutMs: 5000,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
       player: 0,
-    }, client, { pollMs: 5 });
+    }, client, { pollMs: 5, signal }));
 
   assert.deepEqual(result.outcome, { status: 'done' });
   assert.deepEqual(seen, [
@@ -1715,16 +1713,15 @@ test('runCapture sweeps a locked custom bro the slot already holds', { timeout: 
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const result = await runCapture({
+  const result = await cancelAtEnd(t, (signal) => runCapture({
       bro: 'Jason Brohees',
       level: null,
-      swapTimeoutMs: 5000,
       statesPaths: [statesPath],
       out: outDir,
       gameOut: outDir,
-      timeoutMs: 5000,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
       player: 0,
-    }, client, { pollMs: 5 });
+    }, client, { pollMs: 5, signal }));
 
   assert.deepEqual(result.outcome, { status: 'done' });
   assert.equal(result.swap.alreadyHeld, true);
@@ -1760,7 +1757,7 @@ test('runCapture refuses to sweep when the slot never reports a different charac
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   await assert.rejects(
-    runCapture({
+    cancelAtEnd(t, (signal) => runCapture({
         bro: 'Drunken Broster',
         level: null,
           // The sweep timeout is long; the swap poll is what has to give up
@@ -1770,7 +1767,7 @@ test('runCapture refuses to sweep when the slot never reports a different charac
         gameOut: outDir,
         timeoutMs: 60000,
         player: 0,
-      }, client, { pollMs: 5 }),
+      }, client, { pollMs: 5, signal })),
     /Slot 0 still reports .* after swapping to "Drunken Broster": the swap never landed/,
   );
 
@@ -1811,7 +1808,7 @@ test('runCapture aborts when the swapped-in character never comes alive', { time
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   await assert.rejects(
-    runCapture({
+    cancelAtEnd(t, (signal) => runCapture({
         bro: 'Drunken Broster',
         level: null,
           swapTimeoutMs: 60,
@@ -1820,7 +1817,7 @@ test('runCapture aborts when the swapped-in character never comes alive', { time
         gameOut: outDir,
         timeoutMs: 60000,
         player: 0,
-      }, client, { pollMs: 5 }),
+      }, client, { pollMs: 5, signal })),
     /isAlive=false 0s after swapping to "Drunken Broster": the swap never landed[\s\S]*last game_state: scene=Test Evan2/,
   );
 
@@ -1858,7 +1855,7 @@ test('runCapture does not settle when no level was asked for', { timeout: 20000 
   const sleeps = [];
   const sleep = async (ms) => { sleeps.push(ms); };
 
-  await runCapture({
+  await cancelAtEnd(t, (signal) => runCapture({
       bro: 'Rambro',
       level: null,
       // A settle is only supplied alongside a level, and is ignored here either way
@@ -1866,9 +1863,9 @@ test('runCapture does not settle when no level was asked for', { timeout: 20000 
       statesPaths: [statesPath],
       out: outDir,
       gameOut: outDir,
-      timeoutMs: 5000,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
       player: 0,
-    }, client, { pollMs: 5, sleep });
+    }, client, { pollMs: 5, sleep, signal }));
 
   assert.ok(!sleeps.includes(3000), 'nothing to settle after');
 });
@@ -1898,15 +1895,15 @@ test('runCapture leaves the game where it is without --level', { timeout: 20000 
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  await runCapture({
+  await cancelAtEnd(t, (signal) => runCapture({
       bro: 'Rambro',
       level: null,
       statesPaths: [statesPath],
       out: outDir,
       gameOut: outDir,
-      timeoutMs: 5000,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
       player: 0,
-    }, client, { pollMs: 5 });
+    }, client, { pollMs: 5, signal }));
 
   assert.deepEqual(seen, [
     'ping', 'execute_code', 'game_state', 'swap_bro', 'game_state', 'game_state', 'execute_script', 'unload_script',
@@ -1935,7 +1932,7 @@ test('runCapture fails before the sweep when the level never brings a player', {
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   await assert.rejects(
-    () => runCapture({
+    () => cancelAtEnd(t, (signal) => runCapture({
         bro: 'Rambro',
         level: { campaignIndex: 1, levelIndex: 0 },
         statesPaths: [statesPath],
@@ -1943,7 +1940,7 @@ test('runCapture fails before the sweep when the level never brings a player', {
         gameOut: outDir,
         timeoutMs: 60,
         player: 0,
-      }, client, { pollMs: 5 }),
+      }, client, { pollMs: 5, signal })),
     (err) => /never reported level index 0 in play with a live player in slot 0/.test(err.message)
       && /scene=Intro players=0 live=0/.test(err.message),
   );
@@ -1970,7 +1967,7 @@ test('runCapture reports a script-side failure and still restores game speed', {
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const result = await runCapture({ bro: null, statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 }, client, { pollMs: 5 });
+  const result = await cancelAtEnd(t, (signal) => runCapture({ bro: null, statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 }, client, { pollMs: 5, signal }));
 
   assert.equal(result.outcome.status, 'error');
   assert.match(result.outcome.message, /unknown field 'nope'/);
@@ -1993,7 +1990,7 @@ test('runCapture refuses a malformed state file before touching the game', { tim
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   await assert.rejects(
-    runCapture({ statesPaths: [statesPath], out: path.join(dir, 'out'), gameOut: path.join(dir, 'out'), timeoutMs: 1000, player: 0 }, client, { pollMs: 5 }),
+    cancelAtEnd(t, (signal) => runCapture({ statesPaths: [statesPath], out: path.join(dir, 'out'), gameOut: path.join(dir, 'out'), timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 }, client, { pollMs: 5, signal })),
     (err) => err instanceof UsageError && /needs a step block/.test(err.message),
   );
   assert.deepEqual(seen, [], 'no command reaches the game');
@@ -2018,10 +2015,10 @@ test('runCapture surfaces a refused bro swap as it was refused, bypassing unlock
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   await assert.rejects(
-    runCapture({
+    cancelAtEnd(t, (signal) => runCapture({
         bro: 'Nobody', statesPaths: [statesPath], out: path.join(dir, 'out'), gameOut: path.join(dir, 'out'),
-        timeoutMs: 1000, player: 0,
-      }, client, { pollMs: 5 }),
+        timeoutMs: DEFAULT_TIMEOUT_MS, player: 0,
+      }, client, { pollMs: 5, signal })),
     /swap_bro failed: Bro 'Nobody' not found in any roster/,
   );
   assert.deepEqual(swaps, [{ broName: 'Nobody', playerNum: 0 }], 'a refusal the bypass cannot change is not retried with it');
@@ -2366,7 +2363,7 @@ test('runCapture reports state errors and still returns a report', { timeout: 20
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const result = await runCapture({ statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 }, client, { pollMs: 5 });
+  const result = await cancelAtEnd(t, (signal) => runCapture({ statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 }, client, { pollMs: 5, signal }));
 
   assert.deepEqual(result.outcome, { status: 'done' }, 'a state error does not fail the sweep');
   assert.deepEqual(result.stateErrors, ["state 'idle': unknown field 'nope'"]);
@@ -2393,7 +2390,7 @@ test('runCapture clears the previous run\'s strips', { timeout: 20000 }, async (
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  await runCapture({ statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 }, client, { pollMs: 5 });
+  await cancelAtEnd(t, (signal) => runCapture({ statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 }, client, { pollMs: 5, signal }));
 
   const left = await fs.readdir(outDir);
   assert.ok(!left.includes('gone_state.png'), 'a stale strip is removed');
@@ -2423,7 +2420,7 @@ test('teardown still runs when the sweep throws', { timeout: 20000 }, async (t) 
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   await assert.rejects(
-    runCapture({ statesPaths: [statesPath], out: path.join(dir, 'out'), gameOut: path.join(dir, 'out'), timeoutMs: 1000, player: 0 }, client, { pollMs: 5 }),
+    cancelAtEnd(t, (signal) => runCapture({ statesPaths: [statesPath], out: path.join(dir, 'out'), gameOut: path.join(dir, 'out'), timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 }, client, { pollMs: 5, signal })),
     /Compilation failed[\s\S]*error CS0103/,
   );
 
@@ -2757,7 +2754,7 @@ test('buildReport lists each excluded state once, with every reason that holds i
   assert.match(lethalOnly, /- \*\*grim\*\* — pins the bro dead; set includeLethal: true to sweep it\n/, 'a gate that is open is not named');
 });
 
-test('runCapture leaves lethal states out of the list it sends the game', { timeout: sweepCeiling({ timeoutMs: 5000 }, 2) }, async (t) => {
+test('runCapture leaves lethal states out of the list it sends the game', { timeout: sweepCeiling({}, 2) }, async (t) => {
   const dir = await tempDir(t);
   const statesPath = path.join(dir, 'input-states.json');
   const outDir = path.join(dir, 'out');
@@ -2780,7 +2777,7 @@ test('runCapture leaves lethal states out of the list it sends the game', { time
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   const base = {
-    statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0,
+    statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0,
   };
   const guarded = await runCapture({ ...base, includeLethal: false }, client, { pollMs: 5 });
 
@@ -2848,7 +2845,7 @@ test('runCapture tails the game log when the sweep never finishes, from where th
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const result = await runCapture({
+  const result = await cancelAtEnd(t, (signal) => runCapture({
       statesPaths: [statesPath], out: path.join(dir, 'out'), gameOut: path.join(dir, 'out'),
       timeoutMs: 30, player: 0,
     }, client, {
@@ -2857,7 +2854,8 @@ test('runCapture tails the game log when the sweep never finishes, from where th
       resolveLog: async () => ({ path: logPath }),
       // Detection unavailable: the poll stays cheap enough to run inside the 30ms budget
       isRunning: async () => null,
-    });
+      signal,
+    }));
 
   assert.equal(result.outcome.status, 'timeout');
   assert.match(result.outcome.message, /no done or error/);
@@ -2884,8 +2882,8 @@ test('runCapture passes box through to the script, and leaves it out when unset'
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const base = { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 };
-  const run = (extra) => runCapture({ ...base, ...extra }, client, { pollMs: 5 });
+  const base = { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 };
+  const run = (extra) => cancelAtEnd(t, (signal) => runCapture({ ...base, ...extra }, client, { pollMs: 5, signal }));
 
   const statesCopyBox = async () => JSON.parse(await fs.readFile(path.join(outDir, STATES_COPY_NAME), 'utf-8')).params.box;
 
@@ -3080,7 +3078,7 @@ test('capture_animations passes an empty-cell frame without failing the sweep', 
     return false;
   });
 
-  const payload = JSON.parse(textOf(await callCapture({ out: outDir, states: [statesPath], timeout: 5 })));
+  const payload = JSON.parse(textOf(await callCapture({ out: outDir, states: [statesPath] })));
 
   assert.equal(payload.success, true);
   assert.equal(payload.summary.emptyCellFrames, 1);
@@ -3103,7 +3101,7 @@ test('capture_animations passes on the refusal of a sweep whose recalled bro out
     return false;
   });
 
-  const response = await callCapture({ out: outDir, states: [statesPath], timeout: 5 });
+  const response = await callCapture({ out: outDir, states: [statesPath] });
   assert.equal(response.isError, true);
   const payload = JSON.parse(textOf(response));
 
@@ -3112,8 +3110,8 @@ test('capture_animations passes on the refusal of a sweep whose recalled bro out
   assert.equal(payload.message, refusal);
   assert.equal(payload.summary.captured, 0, 'no state was swept');
   assert.equal(payload.summary.complete, false);
-  assert.match(payload.report, /^- Capture incomplete: the sweep stopped after 0 of 2 states$/m);
-  assert.match(payload.report, /## Never reached \(2\)\n\n- running\n- idle/);
+  assert.match(await reportOf(payload), /^- Capture incomplete: the sweep stopped after 0 of 2 states$/m);
+  assert.match(await reportOf(payload), /## Never reached \(2\)\n\n- running\n- idle/);
 });
 
 test('the capture script ends recalls before its probe', async () => {
@@ -3165,13 +3163,13 @@ test('capture_animations fails a sweep with a frame the character contributed no
     return false;
   });
 
-  const payload = JSON.parse(textOf(await callCapture({ out: outDir, states: [statesPath], timeout: 5 })));
+  const payload = JSON.parse(textOf(await callCapture({ out: outDir, states: [statesPath] })));
 
   assert.equal(payload.success, false);
   assert.equal(payload.status, 'done');
   assert.equal(payload.summary.contributionFailures, 1);
   assert.deepEqual(payload.stateErrors, [noContribution]);
-  assert.match(payload.report, /## Errors \(1\)[\s\S]*frame 1: the character's renderers contributed no pixel/);
+  assert.match(await reportOf(payload), /## Errors \(1\)[\s\S]*frame 1: the character's renderers contributed no pixel/);
 });
 
 const leak = "state 'air_flex': 'Foot Poof 2(Clone)' left over from state 'wall_drag_hand_a' is drawn in the crop";
@@ -3234,16 +3232,16 @@ test('capture_animations fails a sweep whose crop still draws an earlier state\'
     return false;
   });
 
-  const payload = JSON.parse(textOf(await callCapture({ out: outDir, states: [statesPath], timeout: 5 })));
+  const payload = JSON.parse(textOf(await callCapture({ out: outDir, states: [statesPath] })));
 
   assert.equal(payload.success, false);
   assert.equal(payload.status, 'done');
   assert.deepEqual(payload.stateErrors, [leak]);
   assert.equal(payload.summary.errors, 1);
   assert.equal(payload.summary.retiredObjects, 4);
-  assert.match(payload.report, /## Errors \(1\)\n\n- state 'air_flex': 'Foot Poof 2\(Clone\)' left over from state 'wall_drag_hand_a'/);
-  assert.match(payload.report, /- \*\*air_flex\*\* — errored \(see Errors\)/, 'the state it shows up in is errored');
-  assert.match(payload.report, /## Errors[\s\S]*state 'air_flex': 'Foot Poof 2\(Clone\)'/);
+  assert.match(await reportOf(payload), /## Errors \(1\)\n\n- state 'air_flex': 'Foot Poof 2\(Clone\)' left over from state 'wall_drag_hand_a'/);
+  assert.match(await reportOf(payload), /- \*\*air_flex\*\* — errored \(see Errors\)/, 'the state it shows up in is errored');
+  assert.match(await reportOf(payload), /## Errors[\s\S]*state 'air_flex': 'Foot Poof 2\(Clone\)'/);
 });
 
 test('runCapture turns the script suppression off only when side effects are allowed', { timeout: 20000 }, async (t) => {
@@ -3265,9 +3263,9 @@ test('runCapture turns the script suppression off only when side effects are all
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const base = { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 };
+  const base = { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 };
   const argsOf = () => seen.find((r) => r.method === 'execute_script').params.args;
-  const run = (extra) => runCapture({ ...base, ...extra }, client, { pollMs: 5 });
+  const run = (extra) => cancelAtEnd(t, (signal) => runCapture({ ...base, ...extra }, client, { pollMs: 5, signal }));
 
   await run({ allowSideEffects: true });
   assert.equal(argsOf().suppress, 'false');
@@ -3296,14 +3294,15 @@ test('runCapture hands the script a backdrop and always sends the shared render 
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const base = { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 };
+  const base = { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 };
   const sentScript = () => seen.find((r) => r.method === 'execute_script').params;
   const copiedBackdrop = async () => JSON.parse(await fs.readFile(path.join(outDir, STATES_COPY_NAME), 'utf-8')).params.backdrop;
-  const run = (extra) => runCapture({ ...base, ...extra }, client, { pollMs: 5 });
+  const run = (extra) => cancelAtEnd(t, (signal) => runCapture({ ...base, ...extra }, client, { pollMs: 5, signal }));
   const script = await fs.readFile(SCRIPT_PATH, 'utf-8');
   const nestedClass = async (name) => classSource(name);
   const backdrop = await nestedClass('PlainBackdrop');
   const crop = await nestedClass('SceneCrop');
+  const order = await nestedClass('OpaqueOrder');
   const claimRule = await nestedClass('LiveClaim');
   const pool = await nestedClass('FreshPool');
   const clock = await nestedClass('PhaseClock');
@@ -3313,19 +3312,20 @@ test('runCapture hands the script a backdrop and always sends the shared render 
   assert.equal(sentScript().args.backdrop, '#00FF00');
   assert.equal(await copiedBackdrop(), '#00FF00');
   const { source } = sentScript();
-  assert.deepEqual(SCRIPT_INCLUDES, ['PlainBackdrop', 'SceneCrop', 'LiveClaim', 'FreshPool', 'PhaseClock', 'LevelSeed']);
+  assert.deepEqual(SCRIPT_INCLUDES, ['PlainBackdrop', 'SceneCrop', 'OpaqueOrder', 'LiveClaim', 'FreshPool', 'PhaseClock', 'LevelSeed']);
   assert.ok(source.includes(backdrop), 'the shared render wrapped in a class');
   assert.ok(source.includes(crop), 'the shared crop wrapped in a class');
+  assert.ok(source.includes(order), 'the shared opaque order wrapped in a class');
   assert.ok(source.includes(claimRule), 'the shared claim rule wrapped in a class');
   assert.ok(source.includes(pool), 'the shared pool hold wrapped in a class');
   assert.ok(source.includes(clock), 'the shared phase clock wrapped in a class');
   assert.ok(source.includes(seed), 'the shared level and particle seeding wrapped in a class');
   assert.doesNotMatch(source, /\/\/ #include/);
   assert.ok(source.indexOf(backdrop) > source.indexOf('public class AnimationCapture'), 'nested in the capture class');
-  assert.ok(source.endsWith(`${backdrop}\n${crop}\n${claimRule}\n${pool}\n${clock}\n${seed}\n}\n`), 'the classes close the capture class, in their include lines\' order');
-  assert.equal(source.length, script.length - '    // #include PlainBackdrop'.length - '    // #include SceneCrop'.length - '    // #include LiveClaim'.length
+  assert.ok(source.endsWith(`${backdrop}\n${crop}\n${order}\n${claimRule}\n${pool}\n${clock}\n${seed}\n}\n`), 'the classes close the capture class, in their include lines\' order');
+  assert.equal(source.length, script.length - '    // #include PlainBackdrop'.length - '    // #include SceneCrop'.length - '    // #include OpaqueOrder'.length - '    // #include LiveClaim'.length
     - '    // #include FreshPool'.length - '    // #include PhaseClock'.length - '    // #include LevelSeed'.length
-    + backdrop.length + crop.length + claimRule.length + pool.length + clock.length + seed.length, 'only the include lines are replaced');
+    + backdrop.length + crop.length + order.length + claimRule.length + pool.length + clock.length + seed.length, 'only the include lines are replaced');
 
   seen.length = 0;
   await run({ backdrop: null });
@@ -3334,19 +3334,19 @@ test('runCapture hands the script a backdrop and always sends the shared render 
   assert.ok(sentScript().source.includes(backdrop) && sentScript().source.includes(crop), 'the script references both classes either way');
 });
 
-test('capture_animations takes backdrop as take_screenshot does, refusing any other value before the game', { timeout: sweepCeiling({ timeoutMs: 5000 }, 3) }, async (t) => {
+test('capture_animations takes backdrop as take_screenshot does, refusing any other value before the game', { timeout: sweepCeiling({}, 3) }, async (t) => {
   const outDir = path.join(await tempDir(t), 'out');
   const { scriptArgs, seen } = await finishingStub(t, outDir);
 
-  await sweepPayload({ out: outDir, backdrop: true, timeout: 5 });
+  await sweepPayload({ out: outDir, backdrop: true });
   assert.equal(scriptArgs().backdrop, '#FF00FF');
-  await sweepPayload({ out: outDir, backdrop: '#123abc', timeout: 5 });
+  await sweepPayload({ out: outDir, backdrop: '#123abc' });
   assert.equal(scriptArgs().backdrop, '#123abc');
-  await sweepPayload({ out: outDir, backdrop: false, timeout: 5 });
+  await sweepPayload({ out: outDir, backdrop: false });
   assert.equal('backdrop' in scriptArgs(), false);
 
   const before = seen.length;
-  const refused = await callCapture({ out: outDir, backdrop: 'magenta', timeout: 5 });
+  const refused = await callCapture({ out: outDir, backdrop: 'magenta' });
   assert.equal(refused.isError, true);
   assert.equal(textOf(refused), 'Error: backdrop must be true, false or a color as #RRGGBB, got "magenta"');
   assert.equal(seen.length, before, 'nothing reached the game');
@@ -3574,7 +3574,6 @@ test('the capture_animations schema carries every argument and the bounds the sw
   assert.match(properties.swapTimeout.description, new RegExp(`default: ${DEFAULT_SWAP_TIMEOUT_MS / 1000}`));
   assert.match(properties.timeout.description, new RegExp(`default: ${DEFAULT_TIMEOUT_MS / 1000}`));
   assert.match(description, /report\.md/, 'the description says what the sweep writes');
-  assert.match(description, /`AGENTS\.md`/, 'and where the full reference lives');
 });
 
 test('capture_animations refuses an out that is missing, relative or not a directory', async (t) => {
@@ -3610,13 +3609,13 @@ test('capture_animations only clears an out directory it wrote before', async (t
 
   // The mark an earlier sweep leaves is what licenses the clear
   await fs.writeFile(path.join(populated, OUT_MARKER), OUT_MARKER_TEXT);
-  assert.doesNotMatch(textOf(await callCapture({ out: populated, timeout: 1 })), /already holds files/);
+  assert.doesNotMatch(textOf(await callCapture({ out: populated })), /already holds files/);
 
   // As does an empty directory, and one that is not there at all
   const empty = path.join(dir, 'empty');
   await fs.mkdir(empty);
-  assert.doesNotMatch(textOf(await callCapture({ out: empty, timeout: 1 })), /already holds files/);
-  assert.doesNotMatch(textOf(await callCapture({ out: path.join(dir, 'fresh'), timeout: 1 })), /already holds files/);
+  assert.doesNotMatch(textOf(await callCapture({ out: empty })), /already holds files/);
+  assert.doesNotMatch(textOf(await callCapture({ out: path.join(dir, 'fresh') })), /already holds files/);
 });
 
 test('capture_animations resolves a relative states name under the state-list directory', async (t) => {
@@ -3632,7 +3631,7 @@ test('capture_animations resolves a relative states name under the state-list di
     return false;
   });
 
-  const response = await callCapture({ out: outDir, states: 'base-states', timeout: 5 });
+  const response = await callCapture({ out: outDir, states: 'base-states' });
   assert.ok(!response.isError, textOf(response));
 
   // The bundled list is what a bare name reaches, and the sweep copies the merged result out
@@ -3699,7 +3698,6 @@ test('capture_animations sweeps the stub game and answers with the report and it
     out: outDir,
     bro: 'Rambro',
     states: [statesPath],
-    timeout: 5,
   });
   assert.ok(!response.isError, textOf(response));
   const payload = JSON.parse(textOf(response));
@@ -3714,12 +3712,8 @@ test('capture_animations sweeps the stub game and answers with the report and it
   assert.equal(payload.success, true);
   assert.equal(payload.status, 'done');
   assert.equal(payload.message, null, 'a finished sweep has nothing to say beyond its report');
-  assert.match(payload.report, /# Animation capture/);
-  assert.equal(
-    `${payload.report}\n`,
-    await fs.readFile(path.join(outDir, 'report.md'), 'utf-8'),
-    'the reply carries the same text report.md holds',
-  );
+  assert.equal(payload.report, undefined, 'the reply names report.md and leaves its text out');
+  assert.match(await reportOf(payload), /# Animation capture/);
   assert.deepEqual(payload.paths, {
     out: outDir,
     report: path.join(outDir, 'report.md'),
@@ -3749,13 +3743,54 @@ test('capture_animations reports no capture file when the game wrote none', { ti
     return false;
   });
 
-  const payload = JSON.parse(textOf(await callCapture({ out: outDir, states: [statesPath], timeout: 5 })));
+  const payload = JSON.parse(textOf(await callCapture({ out: outDir, states: [statesPath] })));
   assert.equal(payload.success, false);
   assert.equal(payload.status, 'error');
   assert.equal(payload.message, 'no character in slot 0');
   assert.equal(payload.paths.capture, null, 'the report is still written; the capture never was');
   assert.equal(payload.swap, null, 'no bro was asked for');
-  assert.match(payload.report, /# Animation capture/);
+  assert.match(await reportOf(payload), /# Animation capture/);
+});
+
+test('a call held waiting for a new game\'s scene loads is refused once a sweep has started meanwhile', { timeout: 40000 }, async (t) => {
+  const dir = await tempDir(t);
+  const outDir = path.join(dir, 'out');
+  const statesPath = path.join(dir, 'input-states.json');
+  await fs.writeFile(statesPath, JSON.stringify({ states: fixtureStates }));
+  const tokenFile = path.join(dir, 'unity-inspector.token');
+  await fs.writeFile(tokenFile, randomBytes(32).toString('hex'));
+  const tokenBefore = process.env.UNITY_INSPECTOR_TOKEN_FILE;
+  process.env.UNITY_INSPECTOR_TOKEN_FILE = tokenFile;
+  t.after(() => {
+    if (tokenBefore === undefined) delete process.env.UNITY_INSPECTOR_TOKEN_FILE;
+    else process.env.UNITY_INSPECTOR_TOKEN_FILE = tokenBefore;
+    unityClient.disconnect();
+  });
+  unityClient.disconnect();
+
+  let pending = 'the game is still on its LoadingScreen scene';
+  let reads = 0;
+  const { stub } = await toolStub(t, (request, socket) => {
+    if (request.method !== 'execute_code' || !request.params.code.includes('SceneLoader')) return false;
+    reads++;
+    reply(socket, request.id, { success: true, result: pending, resultSet: true, output: '' });
+    return true;
+  });
+
+  const held = handleToolCall({ params: { name: 'execute_code', arguments: { code: 'return 41;' } } });
+  await until(() => reads >= 1 && unityClient.inFlightCommands().length === 0, t, held, 'the held call between its reads');
+  const sweep = callCapture({ out: outDir, states: [statesPath] });
+  // A plan simulate_input refuses sends nothing, and answers the sweep's refusal first once the sweep's record exists
+  const sweepRefuses = async () => /while a capture_animations sweep into/.test(textOf(await handleToolCall({ params: { name: 'simulate_input', arguments: {} } })));
+  await until(sweepRefuses, t, held, 'the sweep holding the game');
+  pending = null;
+
+  assert.match(textOf(await held), /Cannot run execute_code while a capture_animations sweep into/);
+  assert.ok(!stub.lines.some((request) => request.params?.code === 'return 41;'), 'the held call reached the game inside the sweep');
+
+  await until(() => inSentinelWait(stub), t, sweep);
+  writeNow(path.join(outDir, 'error'), 'ended by the test');
+  assert.equal(JSON.parse(textOf(await sweep)).status, 'error');
 });
 
 test('a sweep in progress refuses a second sweep and a launch, and releases them when it throws', { timeout: 40000 }, async (t) => {
@@ -3764,20 +3799,12 @@ test('a sweep in progress refuses a second sweep and a launch, and releases them
   const statesPath = path.join(dir, 'input-states.json');
   await fs.writeFile(statesPath, JSON.stringify({ states: fixtureStates }));
 
-  let sweeping;
-  const started = new Promise((resolve) => { sweeping = resolve; });
-  await toolStub(t, (request) => {
-    if (request.method === 'execute_script') sweeping();
-    return false;
-  });
+  const { stub } = await toolStub(t);
 
-  const sweep = callCapture({ out: outDir, states: [statesPath], timeout: 20 });
-  await started;
-  // execute_script is answered after the stub's callback returns, so give the sweep the tick it
-  // needs to reach the sentinel wait
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  const sweep = callCapture({ out: outDir, states: [statesPath] });
+  await until(() => inSentinelWait(stub), t, sweep);
 
-  const second = textOf(await callCapture({ out: path.join(dir, 'other'), timeout: 5 }));
+  const second = textOf(await callCapture({ out: path.join(dir, 'other') }));
   assert.match(second, /capture_animations sweep into/);
   assert.ok(second.includes(outDir), 'the refusal names the sweep already running');
   assert.match(second, /stop_game to end it early/);
@@ -3793,7 +3820,7 @@ test('a sweep in progress refuses a second sweep and a launch, and releases them
   }));
   assert.match(declare, /capture_animations sweep into/, 'a remote declaration moved the game under the sweep');
 
-  const wait = textOf(await handleToolCall({ params: { name: 'wait_for_game', arguments: { timeout: 1 } } }));
+  const wait = textOf(await cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'wait_for_game', arguments: {} } }, { signal })));
   assert.match(wait, /capture_animations sweep into/);
 
   const input = textOf(await handleToolCall({ params: { name: 'simulate_input', arguments: { action: 'right' } } }));
@@ -3826,7 +3853,7 @@ test('a sweep is refused while a launch_game is still running', { timeout: 30000
   });
 
   cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'launch_game', arguments: { steam: true, vanilla: true } } }, { signal }));
-  const refused = textOf(await callCapture({ out: path.join(dir, 'out'), timeout: 5 }));
+  const refused = textOf(await callCapture({ out: path.join(dir, 'out') }));
   assert.match(refused, /Cannot start an animation capture sweep while launch_game is running/);
 });
 
@@ -3842,7 +3869,7 @@ test('a sweep that throws releases the guard too', { timeout: 30000 }, async (t)
     return false;
   });
 
-  const failed = textOf(await callCapture({ out: outDir, timeout: 5 }));
+  const failed = textOf(await callCapture({ out: outDir }));
   assert.match(failed, /Compilation failed/);
 
   const launch = textOf(await handleToolCall({
@@ -3868,11 +3895,11 @@ test('a game that stops mid-sweep ends the sweep instead of sitting out the time
   // Alive for the first look, gone for the second: the sweep must not wait out its whole budget for
   // a sentinel a stopped game will never write
   let looks = 0;
-  const result = await runCapture(
+  const result = await cancelAtEnd(t, (signal) => runCapture(
     { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 60000, player: 0 },
     client,
-    { pollMs: 5, isRunning: async () => ++looks < 2 },
-  );
+    { pollMs: 5, isRunning: async () => ++looks < 2, signal },
+  ));
 
   assert.equal(result.outcome.status, 'game-gone');
   assert.match(result.outcome.message, /the game stopped while the sweep was running/);
@@ -3881,24 +3908,30 @@ test('a game that stops mid-sweep ends the sweep instead of sitting out the time
   assert.ok(result.report.startsWith(`# Animation capture — ${result.broClass}\n`), 'and the report is still written, naming the probed class');
 });
 
-test('a sweep is not declared gone against a game process detection never saw', { timeout: sweepCeiling({ timeoutMs: 5000 }, 2) }, async (t) => {
+test('a sweep is not declared gone against a game process detection never saw', { timeout: sweepCeiling({}, 2) }, async (t) => {
   const dir = await tempDir(t);
   const statesPath = path.join(dir, 'input-states.json');
   const outDir = path.join(dir, 'out');
   await fs.writeFile(statesPath, JSON.stringify({ states: fixtureStates }));
 
   const stub = await startGameStub((request, socket) => {
-    if (request.method === 'execute_script') writeNow(path.join(outDir, 'done'), '');
     reply(socket, request.id, { success: true });
   });
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   for (const answer of [false, null]) {
+    let asked = 0;
     const result = await runCapture(
-      { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 },
+      { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 },
       client,
-      { pollMs: 5, isRunning: async () => answer },
+      {
+        pollMs: 5,
+        isRunning: async () => {
+          if (++asked === 3) writeNow(path.join(outDir, 'done'), '');
+          return answer;
+        },
+      },
     );
     assert.equal(result.outcome.status, 'done', `isRunning() === ${answer} ended the sweep`);
   }
@@ -3912,7 +3945,7 @@ test('shutdownServer unfreezes the game before it exits', { timeout: 30000 }, as
 
   const { methods, stub } = await toolStub(t);
 
-  const sweep = callCapture({ out: outDir, states: [statesPath], timeout: 20 });
+  const sweep = callCapture({ out: outDir, states: [statesPath] });
   await until(() => inSentinelWait(stub), t);
 
   const exits = [];
@@ -3984,7 +4017,7 @@ async function copiedStateNames(outDir) {
   return copied.states.map((state) => state.name);
 }
 
-test('capture_animations sweeps the bundled base list alone when states is absent, with or without .json', { timeout: sweepCeiling({ timeoutMs: 5000 }, 4) }, async (t) => {
+test('capture_animations sweeps the bundled base list alone when states is absent, with or without .json', { timeout: sweepCeiling({}, 4) }, async (t) => {
   const outDir = path.join(await tempDir(t), 'out');
   await finishingStub(t, outDir);
 
@@ -3992,7 +4025,7 @@ test('capture_animations sweeps the bundled base list alone when states is absen
   assert.ok(bundled.length > 0);
 
   for (const states of [undefined, 'base-states.json', ['base-states.json'], 'base-states']) {
-    const payload = await sweepPayload({ out: outDir, ...(states === undefined ? {} : { states }), timeout: 5 });
+    const payload = await sweepPayload({ out: outDir, ...(states === undefined ? {} : { states }) });
     assert.equal(payload.status, 'done', JSON.stringify(states));
     assert.deepEqual(await copiedStateNames(outDir), bundled, `states ${JSON.stringify(states)} is the base list`);
     assert.equal(payload.broClass, 'Rambro', 'the reply names the class the probe read');
@@ -4004,20 +4037,20 @@ test('capture_animations sweeps the bundled base list alone when states is absen
 test('capture_animations names the variant of a bro with several in the reply and report', { timeout: 30000 }, async (t) => {
   const outDir = path.join(await tempDir(t), 'out');
   await finishingStub(t, outDir, { variant: { index: 0, count: 4 } });
-  const payload = await sweepPayload({ out: outDir, timeout: 5 });
+  const payload = await sweepPayload({ out: outDir });
   assert.equal(payload.status, 'done');
   assert.equal(payload.variant, 0, 'the variant the probe read');
-  assert.match(payload.report, /^- Variant: 0 of 4$/m);
+  assert.match(await reportOf(payload), /^- Variant: 0 of 4$/m);
   assert.match(await fs.readFile(path.join(outDir, REPORT_FILE), 'utf-8'), /^- Variant: 0 of 4$/m);
 });
 
 test('capture_animations gives no variant for a bro the probe reads none on', { timeout: 30000 }, async (t) => {
   const outDir = path.join(await tempDir(t), 'out');
   await finishingStub(t, outDir);
-  const payload = await sweepPayload({ out: outDir, timeout: 5 });
+  const payload = await sweepPayload({ out: outDir });
   assert.equal(payload.status, 'done');
   assert.ok(!('variant' in payload), JSON.stringify(Object.keys(payload)));
-  assert.doesNotMatch(payload.report, /^- Variant:/m);
+  assert.doesNotMatch(await reportOf(payload), /^- Variant:/m);
 });
 
 test('capture_animations layers an absolute custom list over the bundled base, later layers winning in place', { timeout: 30000 }, async (t) => {
@@ -4029,7 +4062,7 @@ test('capture_animations layers an absolute custom list over the bundled base, l
   await fs.writeFile(layerPath, JSON.stringify({ states: [restated, added] }));
   await finishingStub(t, outDir);
 
-  await sweepPayload({ out: outDir, states: ['base-states.json', layerPath], timeout: 5 });
+  await sweepPayload({ out: outDir, states: ['base-states.json', layerPath] });
 
   const base = partitionExcluded(mergeStates(await loadStateLayers([DEFAULT_STATES_PATH]))).states.map((state) => state.name);
   const copied = JSON.parse(await fs.readFile(path.join(outDir, STATES_COPY_NAME), 'utf-8')).states;
@@ -4044,7 +4077,7 @@ test('capture_animations uses one absolute state list as given, with no base und
   await fs.writeFile(statesPath, JSON.stringify({ states: fixtureStates }));
   await finishingStub(t, outDir);
 
-  await sweepPayload({ out: outDir, states: statesPath, timeout: 5 });
+  await sweepPayload({ out: outDir, states: statesPath });
   assert.deepEqual(await copiedStateNames(outDir), fixtureStates.map((state) => state.name));
 });
 
@@ -4066,7 +4099,7 @@ test('capture_animations loads the level, waits for its player and settles befor
   const outDir = path.join(await tempDir(t), 'out');
   const { seen, methods, held } = await finishingStub(t, outDir);
 
-  const payload = await sweepPayload({ out: outDir, level: '1:0', settle: 0.3, timeout: 5 });
+  const payload = await sweepPayload({ out: outDir, level: '1:0', settle: 0.3 });
   assert.equal(payload.status, 'done');
   assert.deepEqual(methods(), ['ping', 'execute_code', 'execute_code', 'go_to_level', 'game_state', 'game_state', 'game_state', 'execute_script', 'unload_script'],
     'the level, the level wait, a look for a cutscene after the settle, the readiness wait');
@@ -4085,42 +4118,42 @@ test('capture_animations fails with go_to_level\'s own range error and captures 
     },
   });
 
-  const response = await callCapture({ out: outDir, level: '28:0', settle: 0, timeout: 5 });
+  const response = await callCapture({ out: outDir, level: '28:0', settle: 0 });
   assert.equal(response.isError, true);
   assert.match(textOf(response), /Campaign index 28 is out of range - valid indices are 0 to 25 \(see list_campaigns\)/);
   assert.deepEqual(methods(), ['ping', 'execute_code', 'execute_code', 'go_to_level', 'execute_code'], 'no wait, no sweep, the claim renewed after the install and released');
   await assert.rejects(fs.access(path.join(outDir, 'capture.json')));
 });
 
-test('capture_animations treats a null or blank bro as no swap', { timeout: sweepCeiling({ timeoutMs: 5000 }, 2) }, async (t) => {
+test('capture_animations treats a null or blank bro as no swap', { timeout: sweepCeiling({}, 2) }, async (t) => {
   const outDir = path.join(await tempDir(t), 'out');
   const { methods, seen } = await finishingStub(t, outDir);
 
   for (const bro of [null, '   ']) {
     seen.length = 0;
-    const payload = await sweepPayload({ out: outDir, bro, timeout: 5 });
+    const payload = await sweepPayload({ out: outDir, bro });
     assert.equal(payload.swap, null, JSON.stringify(bro));
     assert.ok(!methods().includes('swap_bro'), `bro ${JSON.stringify(bro)} swapped`);
     assert.equal(methods().filter((method) => method === 'game_state').length, 1, 'only the look that the bro can be swept');
   }
 });
 
-test('capture_animations hands the game out, or gameOut in its own separator style', { timeout: sweepCeiling({ timeoutMs: 5000 }, 3) }, async (t) => {
+test('capture_animations hands the game out, or gameOut in its own separator style', { timeout: sweepCeiling({}, 3) }, async (t) => {
   const outDir = path.join(await tempDir(t), 'out');
   const { scriptArgs } = await finishingStub(t, outDir);
 
   for (const gameOut of [undefined, '  ']) {
-    await sweepPayload({ out: outDir, ...(gameOut === undefined ? {} : { gameOut }), timeout: 5 });
+    await sweepPayload({ out: outDir, ...(gameOut === undefined ? {} : { gameOut }) });
     assert.equal(scriptArgs().outDir, outDir);
     assert.equal(scriptArgs().statesFile, `${outDir}/${STATES_COPY_NAME}`);
   }
 
-  await sweepPayload({ out: outDir, gameOut: 'Z:\\captures\\out', timeout: 5 });
+  await sweepPayload({ out: outDir, gameOut: 'Z:\\captures\\out' });
   assert.equal(scriptArgs().outDir, 'Z:\\captures\\out');
   assert.equal(scriptArgs().statesFile, `Z:\\captures\\out\\${STATES_COPY_NAME}`);
 });
 
-test('capture_animations forwards players 1 to 3 to the script and the swap', { timeout: sweepCeiling({ timeoutMs: 5000 }, 3) + sweepCeiling({ bro: 'Drunken Broster', timeoutMs: 5000 }) }, async (t) => {
+test('capture_animations forwards players 1 to 3 to the script and the swap', { timeout: sweepCeiling({}, 3) + sweepCeiling({ bro: 'Drunken Broster' }) }, async (t) => {
   const outDir = path.join(await tempDir(t), 'out');
   const { scriptArgs, seen } = await finishingStub(t, outDir, {
     answer: (request, socket) => {
@@ -4131,12 +4164,12 @@ test('capture_animations forwards players 1 to 3 to the script and the swap', { 
   });
 
   for (const player of [1, 2, 3]) {
-    await sweepPayload({ out: outDir, player, timeout: 5 });
+    await sweepPayload({ out: outDir, player });
     assert.equal(scriptArgs().player, String(player));
   }
 
   seen.length = 0;
-  await sweepPayload({ out: outDir, player: 2, bro: 'Drunken Broster', timeout: 5 });
+  await sweepPayload({ out: outDir, player: 2, bro: 'Drunken Broster' });
   assert.equal(seen.find((request) => request.method === 'swap_bro').params.playerNum, 2);
 });
 
@@ -4162,7 +4195,7 @@ test('capture_animations takes a long timeout as the sweep budget', { timeout: s
     await until(() => sweeps > before || answered !== null, t);
     assert.equal(answered && textOf(answered), null, `the ${timeout}s sweep answered before its script ran`);
 
-    const refused = textOf(await callCapture({ out: path.join(dir, 'other'), timeout: 5 }));
+    const refused = textOf(await callCapture({ out: path.join(dir, 'other') }));
     assert.match(refused, /capture_animations sweep into/, `timeout ${timeout}`);
     assert.ok(refused.includes(outDir));
 
@@ -4171,20 +4204,20 @@ test('capture_animations takes a long timeout as the sweep budget', { timeout: s
   }
 });
 
-test('capture_animations leaves box to the script unless given, and refuses one under 1', { timeout: sweepCeiling({ timeoutMs: 5000 }, 2) }, async (t) => {
+test('capture_animations leaves box to the script unless given, and refuses one under 1', { timeout: sweepCeiling({}, 2) }, async (t) => {
   const outDir = path.join(await tempDir(t), 'out');
   const { scriptArgs } = await finishingStub(t, outDir);
 
-  await sweepPayload({ out: outDir, timeout: 5 });
+  await sweepPayload({ out: outDir });
   assert.equal('box' in scriptArgs(), false);
 
-  await sweepPayload({ out: outDir, box: 12, timeout: 5 });
+  await sweepPayload({ out: outDir, box: 12 });
   assert.equal(scriptArgs().box, '12');
 
   assert.match(textOf(await callCapture({ out: outDir, box: 0.5 })), /box must be a number >= 1/);
 });
 
-test('capture_animations sends lethal states only for includeLethal: true', { timeout: sweepCeiling({ timeoutMs: 5000 }, 3) }, async (t) => {
+test('capture_animations sends lethal states only for includeLethal: true', { timeout: sweepCeiling({}, 3) }, async (t) => {
   const dir = await tempDir(t);
   const outDir = path.join(dir, 'out');
   const statesPath = path.join(dir, 'with-lethal.json');
@@ -4194,17 +4227,17 @@ test('capture_animations sends lethal states only for includeLethal: true', { ti
   await finishingStub(t, outDir);
 
   for (const includeLethal of [undefined, false]) {
-    const payload = await sweepPayload({ out: outDir, states: statesPath, timeout: 5, ...(includeLethal === undefined ? {} : { includeLethal }) });
+    const payload = await sweepPayload({ out: outDir, states: statesPath, ...(includeLethal === undefined ? {} : { includeLethal }) });
     assert.ok(!(await copiedStateNames(outDir)).includes('death_grounded'), `includeLethal ${JSON.stringify(includeLethal)}`);
     assert.equal(payload.summary.excluded, 1);
   }
 
-  const opted = await sweepPayload({ out: outDir, states: statesPath, includeLethal: true, timeout: 5 });
+  const opted = await sweepPayload({ out: outDir, states: statesPath, includeLethal: true });
   assert.ok((await copiedStateNames(outDir)).includes('death_grounded'));
   assert.equal(opted.summary.excluded, 0);
 });
 
-test('capture_animations sends needsSideEffects states only for allowSideEffects: true, and a lethal one only with includeLethal too', { timeout: sweepCeiling({ timeoutMs: 5000 }, 5) }, async (t) => {
+test('capture_animations sends needsSideEffects states only for allowSideEffects: true, and a lethal one only with includeLethal too', { timeout: sweepCeiling({}, 5) }, async (t) => {
   const dir = await tempDir(t);
   const outDir = path.join(dir, 'out');
   const statesPath = path.join(dir, 'with-side-effects.json');
@@ -4218,33 +4251,33 @@ test('capture_animations sends needsSideEffects states only for allowSideEffects
   await finishingStub(t, outDir);
 
   for (const allowSideEffects of [undefined, false]) {
-    const payload = await sweepPayload({ out: outDir, states: statesPath, timeout: 5, ...(allowSideEffects === undefined ? {} : { allowSideEffects }) });
+    const payload = await sweepPayload({ out: outDir, states: statesPath, ...(allowSideEffects === undefined ? {} : { allowSideEffects }) });
     const copied = await copiedStateNames(outDir);
     assert.ok(!copied.includes('zipline_punch') && !copied.includes('grim'), `allowSideEffects ${JSON.stringify(allowSideEffects)}`);
     assert.equal(payload.summary.excluded, 2);
-    assert.match(payload.report, /- \*\*zipline_punch\*\* — its first frame is reached through FireWeapon; set allowSideEffects: true to sweep it/);
-    assert.doesNotMatch(payload.report, /\*\*zipline_punch\*\* — addressed/, 'never a mismatch');
-    assert.doesNotMatch(payload.report, /^- zipline_punch$/m, 'never listed as never reached');
+    assert.match(await reportOf(payload), /- \*\*zipline_punch\*\* — its first frame is reached through FireWeapon; set allowSideEffects: true to sweep it/);
+    assert.doesNotMatch(await reportOf(payload), /\*\*zipline_punch\*\* — addressed/, 'never a mismatch');
+    assert.doesNotMatch(await reportOf(payload), /^- zipline_punch$/m, 'never listed as never reached');
   }
 
-  const allowed = await sweepPayload({ out: outDir, states: statesPath, allowSideEffects: true, timeout: 5 });
+  const allowed = await sweepPayload({ out: outDir, states: statesPath, allowSideEffects: true });
   let copied = await copiedStateNames(outDir);
   assert.ok(copied.includes('zipline_punch'), 'allowSideEffects sends it');
   assert.ok(!copied.includes('grim'), 'a lethal one still waits for includeLethal');
   assert.equal(allowed.summary.excluded, 1);
-  assert.match(allowed.report, /- \*\*grim\*\* — pins the bro dead; set includeLethal: true to sweep it/);
+  assert.match(await reportOf(allowed), /- \*\*grim\*\* — pins the bro dead; set includeLethal: true to sweep it/);
 
-  const lethalOnly = await sweepPayload({ out: outDir, states: statesPath, includeLethal: true, timeout: 5 });
+  const lethalOnly = await sweepPayload({ out: outDir, states: statesPath, includeLethal: true });
   assert.ok(!(await copiedStateNames(outDir)).includes('grim'), 'includeLethal alone does not send it');
-  assert.match(lethalOnly.report, /- \*\*grim\*\* — fires UseSpecial; set allowSideEffects: true to sweep it/);
+  assert.match(await reportOf(lethalOnly), /- \*\*grim\*\* — fires UseSpecial; set allowSideEffects: true to sweep it/);
 
-  const both = await sweepPayload({ out: outDir, states: statesPath, includeLethal: true, allowSideEffects: true, timeout: 5 });
+  const both = await sweepPayload({ out: outDir, states: statesPath, includeLethal: true, allowSideEffects: true });
   copied = await copiedStateNames(outDir);
   assert.ok(copied.includes('zipline_punch') && copied.includes('grim'), 'both flags send both');
   assert.equal(both.summary.excluded, 0);
 });
 
-test('only naming a needsSideEffects state still leaves it out without allowSideEffects', { timeout: sweepCeiling({ timeoutMs: 5000 }, 2) }, async (t) => {
+test('only naming a needsSideEffects state still leaves it out without allowSideEffects', { timeout: sweepCeiling({}, 2) }, async (t) => {
   const dir = await tempDir(t);
   const outDir = path.join(dir, 'out');
   const statesPath = path.join(dir, 'with-side-effects.json');
@@ -4253,27 +4286,27 @@ test('only naming a needsSideEffects state still leaves it out without allowSide
   }));
   await finishingStub(t, outDir, { capture: { bro: {}, errors: [], states: [] } });
 
-  const gated = await sweepPayload({ out: outDir, states: statesPath, only: ['zipline_punch', 'idle'], timeout: 5 });
+  const gated = await sweepPayload({ out: outDir, states: statesPath, only: ['zipline_punch', 'idle'] });
   assert.deepEqual(await copiedStateNames(outDir), ['idle']);
   assert.equal(gated.summary.excluded, 1);
-  assert.match(gated.report, /- Only: 2 of 5 states/);
-  assert.match(gated.report, /## Excluded \(1\)\n\n- \*\*zipline_punch\*\* — reached through FireWeapon; set allowSideEffects: true to sweep it/);
+  assert.match(await reportOf(gated), /- Only: 2 of 5 states/);
+  assert.match(await reportOf(gated), /## Excluded \(1\)\n\n- \*\*zipline_punch\*\* — reached through FireWeapon; set allowSideEffects: true to sweep it/);
 
-  const allowed = await sweepPayload({ out: outDir, states: statesPath, only: ['zipline_punch', 'idle'], allowSideEffects: true, timeout: 5 });
+  const allowed = await sweepPayload({ out: outDir, states: statesPath, only: ['zipline_punch', 'idle'], allowSideEffects: true });
   assert.deepEqual(await copiedStateNames(outDir), ['idle', 'zipline_punch']);
   assert.equal(allowed.summary.excluded, 0);
 });
 
-test('capture_animations turns the script suppression off only for allowSideEffects: true', { timeout: sweepCeiling({ timeoutMs: 5000 }, 3) }, async (t) => {
+test('capture_animations turns the script suppression off only for allowSideEffects: true', { timeout: sweepCeiling({}, 3) }, async (t) => {
   const outDir = path.join(await tempDir(t), 'out');
   const { scriptArgs } = await finishingStub(t, outDir);
 
   for (const allowSideEffects of [undefined, false]) {
-    await sweepPayload({ out: outDir, timeout: 5, ...(allowSideEffects === undefined ? {} : { allowSideEffects }) });
+    await sweepPayload({ out: outDir, ...(allowSideEffects === undefined ? {} : { allowSideEffects }) });
     assert.equal('suppress' in scriptArgs(), false, `allowSideEffects ${JSON.stringify(allowSideEffects)}`);
   }
 
-  await sweepPayload({ out: outDir, allowSideEffects: true, timeout: 5 });
+  await sweepPayload({ out: outDir, allowSideEffects: true });
   assert.equal(scriptArgs().suppress, 'false');
 });
 
@@ -4291,7 +4324,7 @@ test('capture_animations is refused while another command is in flight', { timeo
   const ping = cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'ping', arguments: {} } }, { signal }));
   await until(() => release !== null, t);
 
-  const refused = await callCapture({ out: outDir, timeout: 5 });
+  const refused = await callCapture({ out: outDir });
   assert.equal(refused.isError, true);
   assert.match(textOf(refused), /Cannot start an animation capture sweep while ping is still in flight/);
 
@@ -4306,7 +4339,7 @@ test('capture_animations with no game to connect to says so before it touches an
   setProcReader(fakeProcReader({}));
   t.after(() => setProcReader(null));
 
-  const response = await callCapture({ out: outDir, timeout: 5 });
+  const response = await callCapture({ out: outDir });
   assert.equal(response.isError, true);
   assert.match(textOf(response), /Game is not running\. Use launch_game to start it\./);
   await assert.rejects(fs.access(outDir), 'the output directory is not created for a sweep that never started');
@@ -4407,7 +4440,7 @@ test('a sweep with state errors answers success: false with the errors listed', 
     },
   });
 
-  const payload = await sweepPayload({ out: outDir, states: [statesPath], timeout: 5 });
+  const payload = await sweepPayload({ out: outDir, states: [statesPath] });
   assert.equal(payload.status, 'done');
   assert.equal(payload.success, false, 'a state that errored inside the sweep fails it');
   assert.deepEqual(payload.stateErrors, ["state 'idle': unknown field 'nope'"]);
@@ -4427,12 +4460,12 @@ test('a sweep whose only finding is a repaired delta answers success: true', { t
     },
   });
 
-  const payload = await sweepPayload({ out: outDir, states: [statesPath], timeout: 5 });
+  const payload = await sweepPayload({ out: outDir, states: [statesPath] });
   assert.equal(payload.status, 'done');
   assert.equal(payload.success, true);
   assert.deepEqual(payload.stateErrors, []);
   assert.equal(payload.summary.errors, 0);
-  assert.doesNotMatch(payload.report, /## Errors/);
+  assert.doesNotMatch(await reportOf(payload), /## Errors/);
 });
 
 test('a non-finite value that lived through an Update still fails the sweep', { timeout: 30000 }, async (t) => {
@@ -4449,11 +4482,11 @@ test('a non-finite value that lived through an Update still fails the sweep', { 
     },
   });
 
-  const payload = await sweepPayload({ out: outDir, states: [statesPath], timeout: 5 });
+  const payload = await sweepPayload({ out: outDir, states: [statesPath] });
   assert.equal(payload.status, 'done');
   assert.equal(payload.success, false);
   assert.deepEqual(payload.stateErrors, [error]);
-  assert.match(payload.report, /## Errors \(1\)\n\n- state 'idle': faderTrailDelay went non-finite/);
+  assert.match(await reportOf(payload), /## Errors \(1\)\n\n- state 'idle': faderTrailDelay went non-finite/);
 });
 
 test('shutdownServer exits after its budget when the teardown never answers, and says the game may be frozen', { timeout: 30000 }, async (t) => {
@@ -4464,7 +4497,7 @@ test('shutdownServer exits after its budget when the teardown never answers, and
 
   const { stub } = await toolStub(t);
 
-  const sweep = callCapture({ out: outDir, states: [statesPath], timeout: 20 });
+  const sweep = callCapture({ out: outDir, states: [statesPath] });
   await until(() => inSentinelWait(stub), t);
 
   const hung = t.mock.method(unityClient, 'sendCommand', () => new Promise(() => {}));
@@ -4521,11 +4554,11 @@ test('a canceled sweep stops waiting, tears the game down and releases the sweep
   assert.match(textOf(response), /(capture_animations|execute_script) was canceled/);
   assert.deepEqual(methods().slice(-1), ['unload_script'], 'the game was left frozen');
 
-  const next = await callCapture({ out: path.join(dir, 'other'), timeout: 5, level: 'nonsense' });
+  const next = await callCapture({ out: path.join(dir, 'other'), level: 'nonsense' });
   assert.doesNotMatch(textOf(next), /while a capture_animations sweep/, 'the canceled sweep still holds the server');
 });
 
-test('a canceled setup wakes, sends nothing more and releases its claim', { timeout: sweepCeiling({ level: { campaignIndex: 1, levelIndex: 0 }, settleMs: 0, bro: 'Rambro', timeoutMs: 5000 }, 2) }, async (t) => {
+test('a canceled setup wakes, sends nothing more and releases its claim', { timeout: sweepCeiling({ level: { campaignIndex: 1, levelIndex: 0 }, settleMs: 0, bro: 'Rambro' }, 2) }, async (t) => {
   const fake = fakeSlot();
   let holdSnapshot = false;
   let held = null;
@@ -4562,28 +4595,28 @@ test('a canceled setup wakes, sends nothing more and releases its claim', { time
 
 test("a sweep's refusal counts the level load and both swap calls in its budget", { timeout: 30000 }, async (t) => {
   const dir = await tempDir(t);
-  let levelUp = false;
   const { methods } = await toolStub(t, (request, socket) => {
-    if (request.method === 'game_state' && !levelUp) {
+    if (request.method === 'game_state') {
       reply(socket, request.id, slotState(null));
       return true;
     }
     return false;
   });
 
-  const sweep = callCapture({ out: path.join(dir, 'out'), level: '1:0', bro: 'Rambro', timeout: 30, settle: 0, swapTimeout: 1 });
-  await until(() => methods().includes('go_to_level'), t);
+  const timeoutMs = 30000;
+  const sweep = cancelAtEnd(t, (signal) => callCapture({ out: path.join(dir, 'out'), level: '1:0', bro: 'Rambro', timeout: timeoutMs / 1000, settle: 0 }, { signal }));
+  await until(() => methods().includes('go_to_level'), t, sweep);
 
-  const refused = textOf(await callCapture({ out: path.join(dir, 'other'), timeout: 5 }));
+  const refused = textOf(await callCapture({ out: path.join(dir, 'other') }));
   const left = Number(/about (\d+)s of its budget left/.exec(refused)?.[1]);
-  const waits = 2 * 30000;
-  assert.ok(
-    left * 1000 >= waits + commandTimeout('go_to_level') + 2 * commandTimeout('swap_bro') - 2000,
-    `${left}s left: ${refused}`,
-  );
-
-  levelUp = true;
-  await sweep;
+  const budget = claimLeaseMs({ timeoutMs, settleMs: 0, level: parseLevel('1:0'), bro: 'Rambro' }) + timeoutMs;
+  // The refusal comes within this test's timeout of the sweep's start
+  assert.ok(left * 1000 <= budget + 500 && left * 1000 > budget - 30000, `${left}s left of a ${budget}ms budget: ${refused}`);
+  const added = budget - claimLeaseMs({ timeoutMs, settleMs: 0 }) - timeoutMs;
+  const waited = (ms) => ms + commandTimeout('game_state');
+  const levelAndSwaps = commandTimeout('go_to_level') + 2 * commandTimeout('swap_bro') + commandTimeout('list_bros') + waited(DEFAULT_SWAP_TIMEOUT_MS) +
+    commandTimeout('execute_code') + commandTimeout('execute_script') + commandTimeout('unload_script') + 3 * waited(timeoutMs);
+  assert.ok(added >= levelAndSwaps, `a level and a bro add ${added}ms to the budget, short of the ${levelAndSwaps}ms their commands and waits can take`);
 });
 
 function callTool(name, args = {}) {
@@ -4607,7 +4640,7 @@ test('two sweeps started together: one reaches the game and the other is refused
     return false;
   });
 
-  const replies = await Promise.all(outs.map((out) => callCapture({ out, states: [statesPath], timeout: 5 })));
+  const replies = await Promise.all(outs.map((out) => callCapture({ out, states: [statesPath] })));
 
   const refused = replies.findIndex((response) => response.isError);
   assert.notEqual(refused, -1, 'both sweeps ran');
@@ -4630,7 +4663,7 @@ test('a sweep holds the game: every tool that could change it is refused, and th
     return false;
   });
 
-  const sweep = callCapture({ out: outDir, states: [statesPath], timeout: 20 });
+  const sweep = callCapture({ out: outDir, states: [statesPath] });
   await started;
   await new Promise((resolve) => setTimeout(resolve, 100));
 
@@ -4720,7 +4753,7 @@ test('runCapture restores the speed game_state reported before the sweep when th
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   const sweep = {};
-  await runCapture({ statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 }, client, { pollMs: 5, sweep });
+  await cancelAtEnd(t, (signal) => runCapture({ statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 }, client, { pollMs: 5, sweep, signal }));
   assert.deepEqual(seen.at(-1).params, { speed: 0.5 });
   assert.equal(sweep.restoreSpeed, 0.5, 'the shutdown path learns the same speed');
   assert.equal(sweep.scriptName, SCRIPT_NAME);
@@ -4764,7 +4797,7 @@ test('sweepableProblem names what keeps a bro from being swept', () => {
   assert.match(sweepableProblem(ok, 2), /no player in slot 2/);
 });
 
-test('runCapture waits out a pause before it sweeps, and refuses a bro that never becomes sweepable', { timeout: sweepCeiling({ timeoutMs: 5000 }, 2) }, async (t) => {
+test('runCapture waits out a pause before it sweeps, and refuses a bro that never becomes sweepable', { timeout: sweepCeiling({}, 2) }, async (t) => {
   const dir = await tempDir(t);
   const statesPath = path.join(dir, 'input-states.json');
   const outDir = path.join(dir, 'out');
@@ -4785,7 +4818,7 @@ test('runCapture waits out a pause before it sweeps, and refuses a bro that neve
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const options = { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 };
+  const options = { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 };
   assert.equal((await runCapture(options, client, { pollMs: 5 })).outcome.status, 'done');
   assert.equal(seen.filter((method) => method === 'game_state').length, 3, 'it polled until the pause lifted');
 
@@ -4799,7 +4832,7 @@ test('runCapture waits out a pause before it sweeps, and refuses a bro that neve
   assert.ok(!seen.includes('execute_script'));
 });
 
-test('a sweep presses start past a cutscene pause and sweeps, and still refuses a menu pause with nothing pressed', { timeout: sweepCeiling({ timeoutMs: 5000 }, 2) }, async (t) => {
+test('a sweep presses start past a cutscene pause and sweeps, and still refuses a menu pause with nothing pressed', { timeout: sweepCeiling({}, 2) }, async (t) => {
   const dir = await tempDir(t);
   const statesPath = path.join(dir, 'input-states.json');
   const outDir = path.join(dir, 'out');
@@ -4821,7 +4854,7 @@ test('a sweep presses start past a cutscene pause and sweeps, and still refuses 
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
 
-  const options = { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 };
+  const options = { statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 };
   const run = await runCapture(options, client, { pollMs: 5 });
   assert.equal(run.outcome.status, 'done');
   const press = { action: 'start', duration: 200, player: 0 };
@@ -4878,7 +4911,7 @@ async function cutsceneStub(t, outDir) {
   return game;
 }
 
-test('a level sweep presses cutscenes past before the level wait and the swap, settles again, and none at the readiness wait', { timeout: sweepCeiling({ level: { campaignIndex: 1, levelIndex: 0 }, bro: 'Rambro', settleMs: 1700, swapTimeoutMs: 5000, timeoutMs: 5000 }, 3) }, async (t) => {
+test('a level sweep presses cutscenes past before the level wait and the swap, settles again, and none at the readiness wait', { timeout: sweepCeiling({ level: { campaignIndex: 1, levelIndex: 0 }, bro: 'Rambro', settleMs: 1700 }, 3) }, async (t) => {
   const dir = await tempDir(t);
   const statesPath = path.join(dir, 'input-states.json');
   const outDir = path.join(dir, 'out');
@@ -4886,8 +4919,8 @@ test('a level sweep presses cutscenes past before the level wait and the swap, s
   const game = await cutsceneStub(t, outDir);
 
   const options = {
-    level: { campaignIndex: 1, levelIndex: 0 }, bro: 'Rambro', settleMs: 1700, swapTimeoutMs: 5000,
-    statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0,
+    level: { campaignIndex: 1, levelIndex: 0 }, bro: 'Rambro', settleMs: 1700,
+    statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0,
   };
   game.reset('go_to_level');
   const run = await runCapture(options, game.client, { pollMs: 5, sleep: game.sleep, isRunning: game.isRunning });
@@ -4917,7 +4950,7 @@ test('a level sweep presses cutscenes past before the level wait and the swap, s
   assert.ok(!game.seen.includes('simulate_input'), 'a cutscene the level path missed is not pressed after the swap');
 });
 
-test('without a level a cutscene is pressed past before the swap or at the readiness wait', { timeout: sweepCeiling({ bro: 'Rambro', swapTimeoutMs: 5000, timeoutMs: 5000 }, 2) }, async (t) => {
+test('without a level a cutscene is pressed past before the swap or at the readiness wait', { timeout: sweepCeiling({ bro: 'Rambro' }, 2) }, async (t) => {
   const dir = await tempDir(t);
   const statesPath = path.join(dir, 'input-states.json');
   const outDir = path.join(dir, 'out');
@@ -4925,8 +4958,8 @@ test('without a level a cutscene is pressed past before the swap or at the readi
   const game = await cutsceneStub(t, outDir);
 
   const options = {
-    level: null, bro: 'Rambro', settleMs: 1234, swapTimeoutMs: 5000,
-    statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0,
+    level: null, bro: 'Rambro', settleMs: 1234,
+    statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0,
   };
   game.reset('ping');
   assert.equal((await runCapture(options, game.client, { pollMs: 5, sleep: game.sleep, isRunning: game.isRunning })).outcome.status, 'done');
@@ -5013,7 +5046,7 @@ test('a swap that leaves another bro in the slot is refused before it is swept',
   t.after(async () => { client.disconnect(); await stub.close(); });
 
   await assert.rejects(
-    runCapture({ bro: 'Jason Brohees', statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: 5000, player: 0 }, client, { pollMs: 5 }),
+    cancelAtEnd(t, (signal) => runCapture({ bro: 'Jason Brohees', statesPaths: [statesPath], out: outDir, gameOut: outDir, timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 }, client, { pollMs: 5, signal })),
     /Slot 0 holds "Rambro" after the swap to "Jason Brohees", so nothing was swept/,
   );
   assert.deepEqual(seen.find((request) => request.method === 'list_bros').params, { playerNum: 0 });
@@ -5062,7 +5095,7 @@ test('the reply caps the state errors and points at the rest', { timeout: 30000 
   const errors = Array.from({ length: CAPTURE_REPLY_STATE_ERRORS + 5 }, (_, index) => `state 's${index}': failed`);
   await finishingStub(t, outDir, { capture: { bro: { type: 'Rambro' }, errors, states: [] } });
 
-  const payload = await sweepPayload({ out: outDir, states: [statesPath], timeout: 5 });
+  const payload = await sweepPayload({ out: outDir, states: [statesPath] });
   assert.equal(payload.stateErrors.length, CAPTURE_REPLY_STATE_ERRORS);
   assert.equal(payload.stateErrorsOmitted, 5);
   assert.equal(payload.summary.errors, CAPTURE_REPLY_STATE_ERRORS + 5, 'the report still counts them all');
@@ -5080,7 +5113,7 @@ test('state names that would write one strip file are refused before anything is
   await fs.writeFile(statesPath, JSON.stringify([{ name: 'a b', step: { values: [0] } }, { name: 'a_b', step: { values: [0] } }]));
   const sent = [];
   await assert.rejects(
-    runCapture({ statesPaths: [statesPath], out: path.join(dir, 'out'), gameOut: path.join(dir, 'out'), timeoutMs: 1000, player: 0 },
+    runCapture({ statesPaths: [statesPath], out: path.join(dir, 'out'), gameOut: path.join(dir, 'out'), timeoutMs: DEFAULT_TIMEOUT_MS, player: 0 },
       { sendCommand: async (method) => { sent.push(method); return {}; } }),
     (err) => err instanceof UsageError && /collide as strip files/.test(err.message),
   );
@@ -5143,13 +5176,13 @@ test('capture_animations names a missing state list and an output directory it c
   await finishingStub(t, path.join(dir, 'out'));
 
   const missing = path.join(dir, 'nope.json');
-  const text = textOf(await callCapture({ out: path.join(dir, 'out'), states: [missing], timeout: 5 }));
+  const text = textOf(await callCapture({ out: path.join(dir, 'out'), states: [missing] }));
   assert.match(text, new RegExp(`No state list at ${missing.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: states names a JSON state list file`));
   assert.doesNotMatch(text, /ENOENT: no such file/);
 
   const blocked = path.join(dir, 'blocked');
   await fs.writeFile(blocked, '');
-  const unwritable = textOf(await callCapture({ out: path.join(blocked, 'out'), timeout: 5 }));
+  const unwritable = textOf(await callCapture({ out: path.join(blocked, 'out') }));
   assert.match(unwritable, /must be a directory this server can (create and )?write/);
   assert.doesNotMatch(unwritable, /^Error: ENOTDIR/);
 });
@@ -5161,12 +5194,12 @@ test('only sweeps the named states in merged-list order, and the report says how
   await fs.writeFile(statesPath, JSON.stringify({ states: fixtureStates }));
   await finishingStub(t, outDir, { capture: { bro: {}, errors: [], states: [] } });
 
-  const payload = await sweepPayload({ out: outDir, states: [statesPath], only: ['never_run', 'running'], timeout: 5 });
+  const payload = await sweepPayload({ out: outDir, states: [statesPath], only: ['never_run', 'running'] });
   assert.deepEqual(await copiedStateNames(outDir), ['running', 'never_run'], 'the merged list decides the order');
-  assert.match(payload.report, /- Only: 2 of 4 states/);
-  assert.match(payload.report, /## Never reached \(2\)\n\n- running\n- never_run/, 'only the named states are missing');
+  assert.match(await reportOf(payload), /- Only: 2 of 4 states/);
+  assert.match(await reportOf(payload), /## Never reached \(2\)\n\n- running\n- never_run/, 'only the named states are missing');
 
-  const unknown = textOf(await callCapture({ out: outDir, states: [statesPath], only: ['running', 'flying'], timeout: 5 }));
+  const unknown = textOf(await callCapture({ out: outDir, states: [statesPath], only: ['running', 'flying'] }));
   assert.match(unknown, /only names "flying", not in the merged state list/);
 });
 
@@ -5177,24 +5210,24 @@ test('selectOnly keeps the merged order and refuses a name the list does not hav
   assert.throws(() => selectOnly(states, ['a', 'z']), (err) => err instanceof UsageError && /"z"/.test(err.message));
 });
 
-test('the sweep parameters travel with the state list into capture.json, and the report says whether side effects ran', { timeout: sweepCeiling({ level: { campaignIndex: 1, levelIndex: 0 }, settleMs: 0, timeoutMs: 5000 }, 2) }, async (t) => {
+test('the sweep parameters travel with the state list into capture.json, and the report says whether side effects ran', { timeout: sweepCeiling({ level: { campaignIndex: 1, levelIndex: 0 }, settleMs: 0 }, 2) }, async (t) => {
   const dir = await tempDir(t);
   const statesPath = path.join(dir, 'input-states.json');
   const outDir = path.join(dir, 'out');
   await fs.writeFile(statesPath, JSON.stringify({ states: fixtureStates }));
   await finishingStub(t, outDir, { capture: { bro: {}, errors: [], states: [] } });
 
-  const payload = await sweepPayload({ out: outDir, states: [statesPath], allowSideEffects: true, box: 20, level: '1:0', settle: 0, timeout: 5 });
+  const payload = await sweepPayload({ out: outDir, states: [statesPath], allowSideEffects: true, box: 20, level: '1:0', settle: 0 });
   const copied = JSON.parse(await fs.readFile(path.join(outDir, STATES_COPY_NAME), 'utf-8'));
   assert.deepEqual(copied.params, {
     allowSideEffects: true, includeLethal: false, only: null, states: [statesPath], level: '1:0', bro: null, box: 20, backdrop: null,
     class: 'Rambro', classLayers: [], offsets: {},
   });
-  assert.match(payload.report, /- Side effects: allowed/);
+  assert.match(await reportOf(payload), /- Side effects: allowed/);
 
-  const quiet = await sweepPayload({ out: outDir, states: [statesPath], timeout: 5 });
-  assert.match(quiet.report, /- Side effects: suppressed/);
-  assert.doesNotMatch(quiet.report, /- Only:/);
+  const quiet = await sweepPayload({ out: outDir, states: [statesPath] });
+  assert.match(await reportOf(quiet), /- Side effects: suppressed/);
+  assert.doesNotMatch(await reportOf(quiet), /- Only:/);
 });
 
 test('the report dates the first level change and lists each record that changed the level', () => {

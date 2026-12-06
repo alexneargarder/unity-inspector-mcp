@@ -1,4 +1,4 @@
-import { PROBE_MARK, SPAWN_SEED_SCRIPT, claimLeaseMs, fetchLeaseMs } from '../../lib/animation-capture.js';
+import { DEFAULT_TIMEOUT_MS, PROBE_MARK, SPAWN_SEED_SCRIPT, claimLeaseMs, fetchLeaseMs } from '../../lib/animation-capture.js';
 import { LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE } from '../../lib/script-include.js';
 import { reply } from './stub-server.js';
 
@@ -57,6 +57,7 @@ export function answerSweepHold(request, socket, seen = null) {
 }
 
 export function sweepCeiling(options, sweeps = 1, { remote = false } = {}) {
-  const each = remote ? claimLeaseMs(options, {}) + options.timeoutMs + fetchLeaseMs() : claimLeaseMs(options) + options.timeoutMs;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const each = remote ? claimLeaseMs(options, {}) + timeoutMs + fetchLeaseMs() : claimLeaseMs(options) + timeoutMs;
   return sweeps * each;
 }

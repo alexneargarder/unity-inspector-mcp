@@ -2,13 +2,19 @@ import './support/session.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { SERVER_CAPABILITIES, buildToolList, handleToolCall, resolvePollBudget } = await import('../index.js');
-const { isGameRunning, setProcReader } = await import('../lib/game-process.js');
+import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
+
+import { useStubLauncher } from './support/stub-launcher.js';
+
+const { SERVER_CAPABILITIES, buildToolList, configureLaunchTiming, handleToolCall, launcherRootKnown, resetTargetResolution, resolvePollBudget, setServerPlatform } = await import('../index.js');
+const { isGameRunning, resetInstanceModeProbe, setProcReader } = await import('../lib/game-process.js');
 const { fakeProcReader } = await import('./support/fake-proc.js');
 const { NODE_ONLY_TOOLS, validateTestScriptSteps } = await import('../lib/script-library.js');
 
-const MAX_TOOL_CHARS = 2020;
-const MAX_TOTAL_CHARS = 18500;
+const MAX_TOOL_CHARS = 1800;
+const MAX_TOTAL_CHARS = 15500;
 
 function textOf(response) {
   return response.content.map((c) => c.text).join('\n');
@@ -34,19 +40,13 @@ test('every tool has a name, description and input schema', async () => {
   }
 });
 
-test('execute_code advertises statements, return, and the result contract', async () => {
+test('execute_code advertises statements, return, and the 9s stop', async () => {
   const { description } = await toolNamed('execute_code');
   assert.match(description, /statements/i);
   assert.match(description, /return expr;/);
-  assert.match(description, /local/i);
-  assert.match(description, /do not persist/i);
-  assert.match(description, /success/);
-  assert.match(description, /resultSet:true/);
-  assert.match(description, /resultSet:false/);
-  assert.match(description, /stackTrace/);
-  assert.match(description, /position/);
-  assert.match(description, /statement/);
-  assert.doesNotMatch(description, /envelope/i, 'the tool result is the mod object, not a wrapper around it');
+  assert.match(description, /trailing expression/);
+  assert.match(description, /Locals do not persist between calls/);
+  assert.match(description, /past 9s is stopped at its next loop or call/);
 });
 
 test('simulate_input advertises the sequence form and what the actions do', async () => {
@@ -64,15 +64,13 @@ test('simulate_input advertises the sequence form and what the actions do', asyn
 
   assert.match(tool.description, /exactly one of/i);
   assert.match(tool.description, /'sequence'/);
-  assert.match(tool.description, /'binding' \(a key binding, '<mod id>\/<binding name>'\)/);
-  assert.match(tool.description, /highFive/);
-  assert.match(tool.description, /'highFive' \(interact\)/);
-  assert.match(tool.description, /switch/);
+  assert.match(tool.description, /'binding' \(a mod key binding, '<mod id>\/<binding name>'\)/);
+  const { description: actions } = tool.inputSchema.properties.action;
+  assert.match(actions, /highFive \(interact: high-fives, melees, flips the first switch within 16 units across and 24 up or down/);
   for (const exception of [/teleport door/, /live grenade within 20 units/, /citizen within 32 units/, /running special blocks it/]) {
-    assert.match(tool.description, exception, 'a caller who reads only this needs to know what takes or blocks the press');
+    assert.match(actions, exception, 'a caller who reads only this needs to know what takes or blocks the press');
   }
-  assert.match(tool.description, /Only 'player''s controller or binding entry reads it/);
-  assert.match(tool.description, /framesRead/);
+  assert.match(tool.description, /Only 'player''s controller reads it/);
   assert.equal(tool.inputSchema.properties.count.type, 'integer');
   assert.equal(tool.inputSchema.properties.duration.type, 'integer');
 });
@@ -83,49 +81,29 @@ test('simulate_input opens with what it does, and advertises tracks and whose in
   assert.match(tool.description, /^Press or hold input: exactly one of 'action'/);
   assert.equal(tool.inputSchema.properties.tracks?.type, 'array');
 
-  assert.match(tool.description, /'tracks' \(2-8 sequences at once\)/);
-  assert.match(tool.description, /'start' opens the pause menu, as 'escape', the keyboard's Escape key, does in a level/);
-  assert.match(tool.description, /a pause takes only its opener's input, so 'escape' closes a pause it opened and 'cancel', a controller's cancel press that also backs out of menus, closes a pause that controller's 'start' opened/);
-  assert.match(tool.inputSchema.properties.action.description, /\bcancel\b/);
-  assert.doesNotMatch(tool.description, /closes it/, 'a pause also closes on its own controller\'s accept on Resume');
+  assert.match(tool.description, /'tracks' \(2-8 sequences run at once\)/);
+  assert.match(tool.description, /A pause menu takes only its opener's input\./);
+  assert.match(tool.inputSchema.properties.action.description, /start \(pause\), cancel \(a controller's back\) or escape \(the keyboard's Escape key\)/);
 });
 
 test('take_screenshot says only the newest 50 screenshots are kept', async () => {
   assert.match((await toolNamed('take_screenshot')).description, /keeping only the newest 50/);
 });
 
-test('query_gameobjects advertises base-type matching and the scan fields', async () => {
+test('query_gameobjects advertises base-type matching', async () => {
   const { description } = await toolNamed('query_gameobjects');
-  assert.match(description, /base types/i);
-  assert.match(description, /interfaces/i);
-  assert.match(description, /subclass/i);
-  assert.match(description, /resolvedType/);
-  assert.match(description, /scanTruncated/);
+  assert.match(description, /componentType matches subclasses and interface implementers too/);
 });
 
-test('game_state advertises the level fields and the single gameplay scene', async () => {
+test('game_state says every level is one scene and which fields name the level', async () => {
   const { description } = await toolNamed('game_state');
-  assert.match(description, /levelName/);
-  assert.match(description, /levelNumber/);
-  assert.match(description, /campaignName/);
-  assert.match(description, /campaignDisplay/);
-  assert.match(description, /isCampaignScene/);
-  assert.match(description, /one gameplay scene/);
+  assert.match(description, /Every level is the same Unity scene: campaignName and levelIndex name the level/);
 });
 
-test('list_enemies advertises the classification and the suppression answer', async () => {
+test('list_enemies says what detail adds, corpses included', async () => {
   const { description } = await toolNamed('list_enemies');
-  assert.ok(description.length < 460, `list_enemies description is ${description.length} characters`);
-  assert.match(description, /the game's own classification/i);
-  assert.match(description, /unitType/);
-  assert.match(description, /category/);
-  assert.match(description, /isMook/);
-  assert.match(description, /mapLoaded/);
-  assert.match(description, /enemySpawnSuppressed/);
-  assert.match(description, /enemySpawnPrefixOwners/);
-  assert.match(description, /suppressedBy/);
-  assert.match(description, /corpses \(isAlive false\)/);
-  assert.match(description, /aliveCount/);
+  assert.match(description, /detail adds RocketLib's unitType and category and the game's isMook/);
+  assert.match(description, /corpses included/);
 });
 
 test('the state tools declare the arguments the mod reads as integers as integers', async () => {
@@ -142,63 +120,41 @@ test('the state tools declare the arguments the mod reads as integers as integer
 });
 
 test('the level tools say they reply once the level is in play', async () => {
-  assert.match((await toolNamed('go_to_level')).description, /replies once in play, or once a cutscene holds it \(named in `cutscene`, with a `warning`\), else fails after 60s/);
+  assert.match((await toolNamed('go_to_level')).description, /reply once it is in play or a cutscene holds it/);
   assert.match((await toolNamed('go_to_level')).inputSchema.properties.campaignIndex.description, /^0-25$/);
   assert.match((await toolNamed('restart_level')).description, /replies once it is in play again/);
-  assert.match((await toolNamed('set_game_speed')).description, /verified a frame later/);
   assert.match((await toolNamed('set_game_speed')).description, /scene load or cutscene resets it to 1/);
 });
 
-test('the player and level tools advertise their reply fields', async () => {
-  assert.match((await toolNamed('list_bros')).description, /selectedBro/);
-  assert.match((await toolNamed('go_to_level')).description, /`warning`/);
-  const health = (await toolNamed('set_player_health')).description;
-  assert.match(health, /`killed`/);
-  const teleport = (await toolNamed('teleport_player')).description;
-  assert.match(teleport, /`z` is ignored/);
-  assert.match(teleport, /skipped slots/);
+test('the player tools give the default player', async () => {
+  for (const name of ['teleport_player', 'set_player_health', 'swap_bro', 'list_bros']) {
+    assert.match((await toolNamed(name)).inputSchema.properties.playerNum.description, /\(default: 0\)/, name);
+  }
 });
 
-test('go_to_level advertises the index-range behavior', async () => {
+test('go_to_level says a levelIndex past the campaign\'s end loads the Victory map', async () => {
   const { description } = await toolNamed('go_to_level');
-  assert.match(description, /out-of-range campaignIndex/i);
-  assert.match(description, /Victory/);
+  assert.match(description, /levelIndex past the campaign's end loads the Victory map/);
 });
 
-test('modify_component advertises the failure reasons and the success rule', async () => {
+test('modify_component writes private and static members through dotted paths', async () => {
   const tool = await toolNamed('modify_component');
   const { description } = tool;
-  assert.match(description, /'not-found'/);
-  assert.match(description, /'read-only'/);
-  assert.match(description, /'error'/);
-  assert.match(description, /static/i);
-  assert.match(description, /'success' is false when nothing was written/);
-  assert.match(description, /'suggestions'/);
+  assert.match(description, /private and static included/);
   assert.equal(tool.inputSchema.properties.properties.minProperties, 1, 'an empty properties object is rejected by the schema');
   assert.match(tool.inputSchema.properties.properties.description, /dotted paths into nested members/);
 });
 
-test('inspect_component advertises static members, dotted paths and suggestions', async () => {
+test('inspect_component takes a dotted memberPath', async () => {
   const tool = await toolNamed('inspect_component');
-  const { description } = tool;
-  assert.match(description, /static/i);
-  assert.match(description, /'memberPath'/);
-  assert.match(description, /dotted path/);
-  assert.match(description, /'suggestions'/);
   assert.equal(tool.inputSchema.properties.memberPath?.type, 'string');
-  assert.match(description, /'memberPath' reads one member/);
+  assert.match(tool.inputSchema.properties.memberPath.description, /^Read only this member: a dotted path, numbers indexing lists/);
   assert.match(tool.inputSchema.properties.memberPath.description, /weapon\.damage/);
   assert.deepEqual(tool.inputSchema.required, ['componentType'], 'memberPath stays optional, and path gives way to instanceId');
   assert.equal(tool.inputSchema.properties.instanceId?.type, 'integer');
 });
 
-test('the bro tools advertise the Swap Bros Mod gate and the rosters a miss answers with', async () => {
-  const swap = await toolNamed('swap_bro');
-  assert.match(swap.description, /availableBros/);
-  assert.match(swap.description, /allNormal/);
-  assert.match(swap.description, /allExpendabros/);
-  assert.match(swap.description, /allUnfinished/);
-
+test('the bro tools advertise the Swap Bros Mod gate', async () => {
   for (const name of ['swap_bro', 'list_bros']) {
     const { description } = await toolNamed(name);
     assert.match(description, /Refused unless Swap Bros Mod is active/, name);
@@ -210,63 +166,47 @@ test('the bro tools advertise the Swap Bros Mod gate and the rosters a miss answ
   }
 });
 
-test('take_screenshot advertises the highlight argument and what it reports', async () => {
+test('take_screenshot advertises the highlight argument', async () => {
   const tool = await toolNamed('take_screenshot');
-  assert.match(tool.description, /highlighted/);
-  assert.match(tool.description, /highlightError/);
-
   const { highlight } = tool.inputSchema.properties;
   assert.deepEqual(highlight?.type, ['string', 'object'], 'highlight takes a path or a rectangle');
   for (const key of ['x', 'y', 'width', 'height']) {
     assert.equal(highlight.properties[key]?.type, 'number', `highlight.${key}`);
   }
   assert.match(highlight.description, /world units/);
-  assert.match(highlight.description, /inactive/, 'an inactive target is a highlightError, not an outline');
-  assert.match(highlight.description, /camera/, 'an off-screen target is a highlightError, not an outline');
   assert.ok(!tool.inputSchema.required, 'highlight stays optional');
 });
 
-test('spawn_entity advertises the type roster and the velocity arguments', async () => {
+test('spawn_entity advertises the type names and the velocity arguments', async () => {
   const tool = await toolNamed('spawn_entity');
-  assert.match(tool.description, /availableTypes/);
   assert.match(tool.inputSchema.properties.type.description, /RocketLib UnitType/);
   assert.match(tool.inputSchema.properties.type.description, /display name/i);
   assert.equal(tool.inputSchema.properties.xI?.type, 'number');
   assert.equal(tool.inputSchema.properties.yI?.type, 'number');
+  assert.match(tool.inputSchema.properties.yI.description, /up positive/);
   assert.deepEqual(tool.inputSchema.required, ['type', 'x', 'y'], 'velocities stay optional');
 });
 
-test('spawn_entity says what it spawns and how it fails', async () => {
+test('spawn_entity says which names spawn what', async () => {
   const tool = await toolNamed('spawn_entity');
-
-  assert.ok(
-    tool.description.length < 555,
-    `spawn_entity's description is at its ceiling at ${tool.description.length} characters - anything new has to be paid for by a trim elsewhere in it`
-  );
-  assert.doesNotMatch(tool.description, /no prefab for/, 'every level theme holds a prefab for every type');
   assert.match(tool.description, /`Baneling` is the theme's mosquito and `Screecher` its baneling/);
-  assert.match(tool.description, /`Bro` is refused/, 'bros come from the roster, not spawn_entity');
-  assert.match(tool.description, /a failure returns `error`, with `availableTypes` on an unknown name/);
-  assert.doesNotMatch(tool.description, /stackTrace/, 'the failure shape no longer promises a stack trace');
-  assert.doesNotMatch(tool.description, /every level/, 'not every unit works on every level');
+  assert.match(tool.description, /bros come from swap_bro/);
 });
 
-test('spawn_entity takes an optional ignoreSuppression flag that the reply answers', async () => {
+test('spawn_entity takes an optional ignoreSuppression flag', async () => {
   const tool = await toolNamed('spawn_entity');
   const flag = tool.inputSchema.properties.ignoreSuppression;
   assert.equal(flag?.type, 'boolean');
   assert.match(flag.description, /disableEnemySpawn/);
-  assert.match(flag.description, /suppressionFound/);
   assert.ok(!tool.inputSchema.required.includes('ignoreSuppression'), 'the flag stays optional');
 });
 
-test('swap_bro takes an optional ignoreUnlocks flag that the reply answers', async () => {
+test('swap_bro takes an optional ignoreUnlocks flag', async () => {
   const tool = await toolNamed('swap_bro');
   const flag = tool.inputSchema.properties.ignoreUnlocks;
   assert.equal(flag?.type, 'boolean');
   assert.match(flag.description, /locked bros/);
   assert.match(flag.description, /every installed custom bro/);
-  assert.match(flag.description, /ignoredUnlocks/);
   assert.deepEqual(tool.inputSchema.required, ['broName'], 'the flag stays optional');
 });
 
@@ -277,20 +217,18 @@ test('swap_bro takes an optional nextSpawn flag that leaves the current bro', as
   assert.match(flag.description, /spawns as next/);
   assert.match(flag.description, /leave the current one/);
   assert.match(flag.description, /not with ignoreUnlocks/);
-  assert.match(tool.description, /recalls the current bro/);
-  assert.match(tool.description, /failing if the slot does not keep it/);
+  assert.match(tool.description, /costing no life/);
 });
 
 test('read_log advertises onlyNew, reset and what a baseline is', async () => {
   const tool = await toolNamed('read_log');
   const { onlyNew, reset } = tool.inputSchema.properties;
   assert.equal(onlyNew?.type, 'boolean');
-  assert.match(onlyNew.description, /isBaseline: true/);
-  assert.match(onlyNew.description, /lines and filter applying to them/);
+  assert.match(onlyNew.description, /the last onlyNew call/);
+  assert.match(onlyNew.description, /the file's last lines as a baseline/);
   assert.match(tool.inputSchema.properties.lines.description, /20 on a baseline/);
   assert.equal(reset?.type, 'boolean');
   assert.match(reset.description, /With onlyNew/);
-  assert.match(tool.description, /`stale: true`/);
   assert.equal(tool.inputSchema.required, undefined);
 });
 
@@ -299,7 +237,6 @@ test('execute_script takes an optional compileOnly flag and points at list_scrip
   const flag = tool.inputSchema.properties.compileOnly;
   assert.equal(flag?.type, 'boolean');
   assert.match(flag.description, /without running/);
-  assert.match(flag.description, /Not with args/);
   assert.deepEqual(tool.inputSchema.required, ['path']);
   assert.match(tool.description, /list_scripts/);
   assert.match(tool.description, /under execute_code's rules/, 'a script compiles under the rules execute_code lists');
@@ -346,11 +283,10 @@ test('trace_spawns advertises its actions, targets and the read cursor', async (
   assert.match(targets.description, /all but Map\.PlaceDoodad/, 'PlaceDoodad is opt-in');
   assert.equal(since?.type, 'integer');
 
-  for (const word of ['`start`', '`read`', '`stop`', '`seq`', '`since`', '`dropped`', '512']) {
+  for (const word of ['`start`', '`read`', '`stop`', '`seq`', '`since`', '512']) {
     assert.ok(tool.description.includes(word), `trace_spawns' description does not mention ${word}`);
   }
-  assert.match(tool.description, /server reconnects/, 'a reconnect ends the trace');
-  assert.match(tool.description, /`restart_server` always does/);
+  assert.match(tool.description, /Any server reconnect, `restart_server`'s included, ends the trace/);
 });
 
 test('take_screenshot and capture_animations advertise backdrop as a boolean or a color', async () => {
@@ -377,13 +313,43 @@ test('capture_animations is listed, and is server-side orchestration rather than
   );
 });
 
-test('launch_game says which launch launchArgs reach', async () => {
-  const tool = await toolNamed('launch_game');
+async function speaksOfNoInstance() {
+  assert.doesNotMatch(JSON.stringify(await buildToolList()), /session/i);
+  for (const name of ['launch_game', 'stop_game', 'game_state']) {
+    assert.doesNotMatch(JSON.stringify(await toolNamed(name)), /instance/i, name);
+  }
+  const { launchArgs } = (await toolNamed('launch_game')).inputSchema.properties;
+  assert.equal(launchArgs.description, 'Arguments appended to the launch, tokenized with shell-style quoting');
+}
 
-  const { launchArgs } = tool.inputSchema.properties;
-  assert.match(launchArgs.description, /appended to the launch this call runs/);
-  assert.match(launchArgs.description, /the instance launch by default, the configured launch command or the Steam launch with steam: true/);
-  assert.match(launchArgs.description, /The Steam protocol fallback takes no arguments/);
+test('with no instance launcher, nothing in the list speaks of instances', async () => {
+  await speaksOfNoInstance();
+});
+
+test('with an instance launcher still answering and no session id, nothing in the list speaks of instances', { skip: process.platform !== 'linux' }, async (t) => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'instances-')));
+  const binDir = await fs.mkdtemp(path.join(os.tmpdir(), 'launcher-bin-'));
+  const saved = Object.fromEntries(['BROFORCE_INSTANCE_CMD', 'STUB_INSTANCES_ROOT', 'STUB_STAGE_ROOT'].map((key) => [key, process.env[key]]));
+  const { argsHelpGraceMs } = configureLaunchTiming();
+  t.after(async () => {
+    await launcherRootKnown();
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    delete process.env.CLAUDE_SESSION_ID;
+    configureLaunchTiming({ argsHelpGraceMs });
+    resetInstanceModeProbe();
+    resetTargetResolution();
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(binDir, { recursive: true, force: true });
+  });
+  await useStubLauncher({ session: 'tool-list-session-a41f', root, binDir });
+  delete process.env.CLAUDE_SESSION_ID;
+  configureLaunchTiming({ argsHelpGraceMs: 0 });
+  resetInstanceModeProbe();
+  resetTargetResolution();
+  await speaksOfNoInstance();
 });
 
 test('wait_for_game reports which failure mode a timeout hit', { timeout: 30000 }, async (t) => {
@@ -466,24 +432,39 @@ test('the script catalog stays out of the tool list, and list_scripts and the re
   }
 });
 
-test('the tool list stays within its size limits', async () => {
-  const tools = await buildToolList();
-  const sizes = tools.map((tool) => ({ name: tool.name, size: JSON.stringify(tool).length }));
+test('launch_game describes launchArgs tokenizing by the server platform', async (t) => {
+  const launchArgsText = async () => (await toolNamed('launch_game')).inputSchema.properties.launchArgs.description;
 
-  for (const { name, size } of sizes) {
-    assert.ok(size <= MAX_TOOL_CHARS, `${name} is ${size} chars, over the ${MAX_TOOL_CHARS}-char limit`);
+  assert.match(await launchArgsText(), /shell-style quoting/);
+  setServerPlatform('win32');
+  t.after(() => setServerPlatform());
+  const onWindows = await launchArgsText();
+  assert.match(onWindows, /tokenized the Windows way/);
+  assert.doesNotMatch(onWindows, /shell-style/);
+});
+
+test('the tool list stays within its size limits on Linux and Windows', async (t) => {
+  t.after(() => setServerPlatform());
+  for (const platform of ['linux', 'win32']) {
+    setServerPlatform(platform);
+    const tools = await buildToolList();
+    const sizes = tools.map((tool) => ({ name: tool.name, size: JSON.stringify(tool).length }));
+
+    for (const { name, size } of sizes) {
+      assert.ok(size <= MAX_TOOL_CHARS, `${name} is ${size} chars on ${platform}, over the ${MAX_TOOL_CHARS}-char limit`);
+    }
+
+    const total = sizes.reduce((sum, { size }) => sum + size, 0);
+    const largest = [...sizes]
+      .sort((a, b) => b.size - a.size)
+      .slice(0, 3)
+      .map(({ name, size }) => `${name} (${size})`)
+      .join(', ');
+    assert.ok(
+      total <= MAX_TOTAL_CHARS,
+      `tool list is ${total} chars on ${platform}, over the ${MAX_TOTAL_CHARS}-char limit; largest tools: ${largest}`,
+    );
   }
-
-  const total = sizes.reduce((sum, { size }) => sum + size, 0);
-  const largest = [...sizes]
-    .sort((a, b) => b.size - a.size)
-    .slice(0, 3)
-    .map(({ name, size }) => `${name} (${size})`)
-    .join(', ');
-  assert.ok(
-    total <= MAX_TOTAL_CHARS,
-    `tool list is ${total} chars, over the ${MAX_TOTAL_CHARS}-char limit; largest tools: ${largest}`,
-  );
 });
 
 test('the argument check reads the same schemas the tool list carries', async () => {

@@ -15,6 +15,7 @@ export const NO_OP_LAUNCH_CMD = 'sh -c "exit 0"';
 export const NO_LISTENER_PORT = '1';
 
 delete process.env.CLAUDE_SESSION_ID;
+delete process.env.CLAUDE_CODE_SESSION_ID;
 delete process.env.BROFORCE_INSTANCE_CMD;
 process.env.BROFORCE_LAUNCH_CMD = NO_OP_LAUNCH_CMD;
 process.env.UNITY_INSPECTOR_TEST = '1';

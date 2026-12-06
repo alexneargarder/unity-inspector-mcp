@@ -8,6 +8,7 @@ import {
   ListResourcesRequestSchema,
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
+import { AsyncLocalStorage } from 'async_hooks';
 import { randomBytes } from 'crypto';
 import os from 'os';
 import fs from 'fs/promises';
@@ -39,7 +40,8 @@ import { checkedLogMirrorPaths, logMirrorPaths, mirroredGame, removeLogMirror, w
 import { forgetLaunchRecords, lastLaunch, launchRecordsWritten, recordLaunch } from './lib/launch-record.js';
 import { goneInstanceMarker, launchOutputFile } from './lib/session-stores.js';
 import { isMainModule } from './lib/main-module.js';
-import { LEVEL_SEED_UNHOOK_CODE } from './lib/script-include.js';
+import { UNCUT_REPLIES_ENV, compactReply, replyText } from './lib/reply-bound.js';
+import { LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE } from './lib/script-include.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -292,6 +294,7 @@ const launchTiming = {
   rootRetryMs: LAUNCHER_RETRY_MS,
   vanillaExitWaitMs: VANILLA_EXIT_WAIT_MS,
   launchPollMs: 60000,
+  settleWaitMs: 60000,
   launchCommandMs: 600000,
   startConfirmMs: 15000,
   startStableMs: 2000,
@@ -1039,8 +1042,8 @@ const argsHelpRetries = new Map();
 const ARGS_HELP_MAX_ASKS = 4;
 const NOT_ASKED = { background: true, settled: false, value: UNSETTLED, promise: null };
 
-let renderedTail = null;
-let announcedTail = null;
+let renderedListing = null;
+let announcedListing = null;
 let launcherReadiness = { settled: false, value: UNSETTLED, promise: null };
 let tailFollowUp = null;
 
@@ -1134,52 +1137,35 @@ function argsHelpQuote(block) {
 }
 
 function steamArgumentHelp(withSteamFlag) {
-  const lead = withSteamFlag ? 'With steam: true ' : '';
+  const lead = withSteamFlag ? 'With steam: true, ' : '';
   return serverPlatform === 'darwin'
-    ? `\n\n${lead}${withSteamFlag ? 'the' : 'The'} Steam protocol launch takes no arguments, so launchArgs are not accepted.`
-    : `\n\n${lead}launchArgs follow the Steam launch's Doorstop arguments; the Steam protocol launch, used only when no Steam executable is found, takes none.`;
+    ? `\n\n${lead}launchArgs are not accepted: the Steam protocol launch takes none.`
+    : `\n\n${lead}launchArgs reach the game through Steam, except on the steam:// fallback used when no Steam executable is found.`;
 }
 
 function renderArgumentHelp(instance, launch) {
   const known = (capture) => capture !== null && capture !== UNSETTLED && !capture.unknown;
   const blockFor = (capture, launchLabel) => capture.sections[launchLabel] ?? capture.sections.unlabeled ?? null;
   const labeled = (capture) => capture.sections.instance !== undefined || capture.sections.plain !== undefined;
+  const helpFor = (capture, launchLabel, lead) => {
+    const block = known(capture) ? blockFor(capture, launchLabel) : null;
+    return block === null ? '' : `\n\n${lead}` + argsHelpQuote(block);
+  };
 
   if (instance === null) {
-    if (launch === null) {
-      return steamArgumentHelp(false);
-    }
-    if (!known(launch)) return '';
-    const block = blockFor(launch, 'plain');
-    return block === null
-      ? "\n\nThe configured launch command publishes no argument help, so launchArgs pass through to it as given."
-      : "\n\nArguments the configured launch command accepts, in its own words:" + argsHelpQuote(block);
+    return launch === null ? steamArgumentHelp(false) : helpFor(launch, 'plain', "The launch command's arguments:");
   }
-
   if (known(instance) && instance === launch && !labeled(instance)) {
-    const block = blockFor(instance, 'plain');
-    return block === null
-      ? "\n\nThe configured launcher publishes no argument help, so launchArgs pass through to either launch as given."
-      : "\n\nArgument help from the configured launcher, which both launches go through:" + argsHelpQuote(block);
+    return helpFor(instance, 'plain', "The launcher's arguments:");
   }
-
-  const instanceBlock = known(instance) ? blockFor(instance, 'instance') : null;
-  const forInstance = !known(instance) ? ''
-    : instanceBlock === null
-      ? "\n\nThe configured instance launcher publishes no argument help, so launchArgs pass through to the instance launch as given."
-      : "\n\nArguments the instance launch accepts, in the instance launcher's own words:" + argsHelpQuote(instanceBlock);
-  if (launch === null) {
-    return forInstance + steamArgumentHelp(true);
-  }
-  if (!known(launch)) return forInstance;
-  const launchBlock = blockFor(launch, 'plain');
-  return forInstance + (launchBlock === null
-    ? "\n\nWith steam: true the configured launch command publishes no argument help, so launchArgs pass through to it as given."
-    : "\n\nArguments the launch command accepts with steam: true, in its own words:" + argsHelpQuote(launchBlock));
+  const forInstance = helpFor(instance, 'instance', "The instance launch's arguments:");
+  return forInstance + (launch === null
+    ? steamArgumentHelp(true)
+    : helpFor(launch, 'plain', "With steam: true, the launch command's arguments:"));
 }
 
 const LAUNCHER_STILL_ANSWERING =
-  "\n\nThe argument help for this launch follows once the configured launcher has answered.";
+  "\n\nArgument help follows once the configured launcher answers.";
 
 async function composeTail({ deadline, refresh, startRetry }) {
   const pending = [];
@@ -1188,23 +1174,24 @@ async function composeTail({ deadline, refresh, startRetry }) {
     ? await settleWithin(readiness, deadline)
     : readiness.value;
   if (readiness.promise !== null) pending.push(readiness.promise);
-  if (ready === UNSETTLED) return { tail: LAUNCHER_STILL_ANSWERING, pending };
+  if (ready === UNSETTLED) return { tail: LAUNCHER_STILL_ANSWERING, instances: launcherIsUsable() && sessionInstance().isAgentInstance, pending };
 
-  const instanceRecord = ready === true && launcherIsUsable()
-    ? argsHelpRecord(instanceLauncherTokens(), { startRetry })
-    : null;
+  const instances = ready === true && launcherIsUsable();
+  const instanceRecord = instances ? argsHelpRecord(instanceLauncherTokens(), { startRetry }) : null;
   const launchRecord = argsHelpRecord(launchCommandTokens(), { startRetry });
   const instance = await captureWithin(instanceRecord, deadline);
   const launch = await captureWithin(launchRecord, deadline);
   for (const record of [instanceRecord, launchRecord]) {
     if (record !== null && record.value === UNSETTLED && record.promise !== null) pending.push(record.promise);
   }
-  return { tail: renderArgumentHelp(instance, launch), pending };
+  return { tail: renderArgumentHelp(instance, launch), instances, pending };
 }
 
-function announceTail(tail) {
-  if (renderedTail === null || tail === renderedTail || tail === announcedTail) return;
-  announcedTail = tail;
+const listingKey = ({ tail, instances }) => `${instances}\n${tail}`;
+
+function announceListing(key) {
+  if (renderedListing === null || key === renderedListing || key === announcedListing) return;
+  announcedListing = key;
   try {
     Promise.resolve(server.sendToolListChanged()).catch(() => {});
   } catch {}
@@ -1214,22 +1201,22 @@ function scheduleTailFollowUp(pending) {
   if (pending.length === 0 || tailFollowUp !== null) return;
   tailFollowUp = Promise.allSettled(pending).then(async () => {
     tailFollowUp = null;
-    const { tail, pending: left } = await composeTail({ deadline: Date.now(), refresh: false, startRetry: false });
-    if (left.length === 0) announceTail(tail);
-    else scheduleTailFollowUp(left);
+    const composed = await composeTail({ deadline: Date.now(), refresh: false, startRetry: false });
+    if (composed.pending.length === 0) announceListing(listingKey(composed));
+    else scheduleTailFollowUp(composed.pending);
   }).catch(() => { tailFollowUp = null; });
 }
 
 export async function launchArgumentHelp() {
-  const firstListing = renderedTail === null;
-  const { tail, pending } = await composeTail({
+  const firstListing = renderedListing === null;
+  const composed = await composeTail({
     deadline: Date.now() + (firstListing ? launchTiming.argsHelpGraceMs : 0),
     refresh: true,
     startRetry: true,
   });
-  renderedTail = tail;
-  scheduleTailFollowUp(pending);
-  return tail;
+  renderedListing = listingKey(composed);
+  scheduleTailFollowUp(composed.pending);
+  return { tail: composed.tail, instances: composed.instances };
 }
 
 // The launcher is asked once, at startup, and an answer settles what this server serves
@@ -1769,7 +1756,8 @@ const server = new Server(
 
 // Define available tools
 export async function buildToolList() {
-  return toolDefinitions({ launchHelp: await launchArgumentHelp() });
+  const { tail, instances } = await launchArgumentHelp();
+  return toolDefinitions({ launchHelp: tail, instances });
 }
 
 let toolArgumentsMemo = null;
@@ -1781,11 +1769,13 @@ export function toolArguments() {
   return toolArgumentsMemo;
 }
 
-function toolDefinitions({ launchHelp = "" } = {}) {
+function toolDefinitions({ launchHelp = "", instances = false } = {}) {
+  const playerNum = { type: "integer", description: "Player 0-3 (default: 0), or -1 for every active player" };
+  const slot = { type: "integer", description: "Player 0-3 (default: 0)" };
   return [
       {
         name: "ping",
-        description: "Test the connection; 'mainThreadAnswered' false means the game is hung or busy.",
+        description: "Check that the game answers; mainThreadAnswered false means its main thread is hung or busy.",
         inputSchema: {
           type: "object",
           properties: {},
@@ -1793,18 +1783,18 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "list_gameobjects",
-        description: "Root GameObjects of the loaded scenes, DontDestroyOnLoad included; 'truncatedBy' names a cut.",
+        description: "List the root GameObjects of the loaded scenes, DontDestroyOnLoad included.",
         inputSchema: {
           type: "object",
           properties: {
             includeInactive: { type: "boolean", default: true },
-            maxResults: { type: "integer", default: 100 },
+            maxResults: { type: "integer", default: 25 },
           },
         },
       },
       {
         name: "inspect_gameobject",
-        description: "A GameObject by path or instanceId: at most 100 children ('childrenTruncated'); 'detailed' members cut near 30,000 characters ('truncated').",
+        description: "Inspect a GameObject by path or instanceId: its components and children; 'detailed' adds each component's members.",
         inputSchema: {
           type: "object",
           properties: {
@@ -1816,7 +1806,7 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "inspect_component",
-        description: "A component's fields and properties, instance and static, and its declared instance methods. 'memberPath' reads one member: a dotted path, numbers indexing lists; a miss answers 'suggestions'.",
+        description: "Read a component's fields, properties and methods, on a GameObject by path or instanceId.",
         inputSchema: {
           type: "object",
           properties: {
@@ -1825,7 +1815,7 @@ function toolDefinitions({ launchHelp = "" } = {}) {
             componentType: { type: "string" },
             memberPath: {
               type: "string",
-              description: "e.g. 'weapon.damage'",
+              description: "Read only this member: a dotted path, numbers indexing lists, e.g. 'weapon.damage'",
             },
           },
           required: ["componentType"],
@@ -1833,7 +1823,7 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "query_gameobjects",
-        description: "Search scene GameObjects by name pattern, component type, or both. componentType matches base types and interfaces, so 'Projectile' finds its subclasses. The reply has resolvedType and scanTruncated.",
+        description: "Search scene GameObjects by name pattern, component type, or both; componentType matches subclasses and interface implementers too.",
         inputSchema: {
           type: "object",
           properties: {
@@ -1846,7 +1836,7 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "inspect_player",
-        description: "Each player slot's bro, position and state",
+        description: "Read each player slot's bro, position and state.",
         inputSchema: {
           type: "object",
           properties: {},
@@ -1854,15 +1844,17 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "list_enemies",
-        description: "Enemies in the loaded level by the game's own classification: enemy vehicles, tank weapons, boss pieces and corpses (isAlive false) included; aliveCount the live ones. Entries: name, type, isMook, position, health, isAlive, plus RocketLib's unitType and category. mapLoaded says a level is loaded; with one, enemySpawnSuppressed/suppressedBy report a live suppressor and enemySpawnPrefixOwners mods that could.",
+        description: "List the loaded level's enemies, vehicles, boss pieces and corpses included: name, type, x, y and health each, 0 or less for a corpse; detail adds RocketLib's unitType and category and the game's isMook.",
         inputSchema: {
           type: "object",
-          properties: {},
+          properties: {
+            detail: { type: "boolean" },
+          },
         },
       },
       {
         name: "take_screenshot",
-        description: "Screenshot the game and return its path, keeping only the newest 50. An optional `highlight` outlines a target for that frame only: the reply has `highlighted` or `highlightError`.",
+        description: "Screenshot the game and return its path, keeping only the newest 50.",
         inputSchema: {
           type: "object",
           properties: {
@@ -1874,19 +1866,18 @@ function toolDefinitions({ launchHelp = "" } = {}) {
                 width: { type: "number" },
                 height: { type: "number" },
               },
-              description:
-                "A GameObject path, {instanceId}, or a rectangle in world units, x/y its bottom-left corner. An inactive, boundless or off-camera target is a highlightError.",
+              description: "Outline in this shot: a GameObject path, {instanceId}, or a rectangle in world units, x/y its bottom-left corner",
             },
             backdrop: {
               type: ["boolean", "string"],
-              description: "Only characters, guns and effects, on a flat color: true (#FF00FF) or #RRGGBB.",
+              description: "Only characters, guns and effects, on a flat color: true (#FF00FF) or #RRGGBB",
             },
           },
         },
       },
       {
         name: "execute_code",
-        description: "Run C# in the Unity context: statements, local declarations, and 'return expr;' statements or a trailing expression. Locals do not persist between calls; use static members for that. A loaded script's types are in scope. The result is resultSet:true with the value in 'result'; success:true, resultSet:false when it ran and returned nothing; or success:false with 'error', plus 'stackTrace', 'position' and 'statement' when the code threw. Code running past 9s is stopped at its next loop or call. Imports System, System.{Collections, Collections.Generic, IO, Linq, Reflection, Text}, UnityEngine, HarmonyLib, Unity_Inspector_Mod; other namespaces need a using or full name. Private and internal members and types are reachable. Math is the game's class: use System.Math or Mathf. string.Join takes a string[]: call .ToArray().",
+        description: "Run C# in the game: statements, and 'return expr;' or a trailing expression for the result. Locals do not persist between calls; use static members for that. Code running past 9s is stopped at its next loop or call. Imports System, System.{Collections, Collections.Generic, IO, Linq, Reflection, Text}, UnityEngine, HarmonyLib, Unity_Inspector_Mod; other namespaces need a using or full name. Private and internal members and types are reachable. Math is the game's class: use System.Math or Mathf. string.Join takes a string[]: call .ToArray().",
         inputSchema: {
           type: "object",
           properties: {
@@ -1897,7 +1888,7 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "modify_component",
-        description: "Write a component's fields and properties (public, private, static). 'values' reads each back; 'errors' gives a 'reason': 'not-found' (with 'suggestions'), 'read-only', 'not-kept' or 'error'; 'reverted' is what the game undid by the next frame. 'success' is false when nothing was written.",
+        description: "Write a component's fields and properties, private and static included, on a GameObject by path or instanceId. 'success' is true when any member was written; read 'errors' for the rest.",
         inputSchema: {
           type: "object",
           properties: {
@@ -1907,7 +1898,7 @@ function toolDefinitions({ launchHelp = "" } = {}) {
             properties: {
               type: "object",
               minProperties: 1,
-              description: "Properties to write; keys may be dotted paths into nested members, e.g. 'gun.damage'",
+              description: "Values by member; keys may be dotted paths into nested members, e.g. 'gun.damage'",
             },
           },
           required: ["component", "properties"],
@@ -1915,53 +1906,47 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "teleport_player",
-        description: "Teleport a player to x, y, zeroing velocity; playerNum -1 lists skipped slots, and `z` is ignored.",
+        description: "Move a player's bro to x, y in world units, zeroing its velocity.",
         inputSchema: {
           type: "object",
           properties: {
             x: { type: "number" },
             y: { type: "number" },
-            z: { type: "number" },
-            playerNum: {
-              type: "integer",
-              description: "Player index 0-3, or -1 for all active players",
-            },
+            z: { type: "number", description: "Ignored" },
+            playerNum,
           },
           required: ["x", "y"],
         },
       },
       {
         name: "set_player_health",
-        description: "Set a player's health; 0 or less kills the bro and replies `killed`.",
+        description: "Set a player's health; 0 or less kills the bro.",
         inputSchema: {
           type: "object",
           properties: {
             health: { type: "integer" },
-            playerNum: {
-              type: "integer",
-              description: "Player index 0-3, or -1 for all active players",
-            },
+            playerNum,
           },
           required: ["health"],
         },
       },
       {
         name: "spawn_entity",
-        description: "Spawn a unit at a world position, `xI`/`yI` its initial velocity (up positive); a level must be loaded. `Baneling` is the theme's mosquito and `Screecher` its baneling; `Bro` is refused — use swap_bro. Success returns `unitType`, `instanceId` and `networked`; a failure returns `error`, with `availableTypes` on an unknown name.",
+        description: "Spawn a unit at a world position in the loaded level. `Baneling` is the theme's mosquito and `Screecher` its baneling; bros come from swap_bro.",
         inputSchema: {
           type: "object",
           properties: {
             type: {
               type: "string",
-              description: "A RocketLib UnitType by enum or display name, or a villager or animal prefab name, ignoring case, spaces and punctuation; `Citizen` is a citizen, the unit a high-five needs",
+              description: "A RocketLib UnitType by enum or display name, or a villager or animal prefab name, ignoring case, spaces and punctuation; `Citizen` is the citizen a high-five needs",
             },
             x: { type: "number" },
             y: { type: "number" },
-            xI: { type: "number", default: 0 },
-            yI: { type: "number", default: 0 },
+            xI: { type: "number", default: 0, description: "Initial x velocity" },
+            yI: { type: "number", default: 0, description: "Initial y velocity, up positive" },
             ignoreSuppression: {
               type: "boolean",
-              description: "Lift Utility Mod's disableEnemySpawn for this spawn; reply adds suppressionFound",
+              description: "Lift Utility Mod's disableEnemySpawn for this spawn",
             },
           },
           required: ["type", "x", "y"],
@@ -1969,7 +1954,7 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "trace_spawns",
-        description: "Record the game's spawn calls. `start` patches `targets`, `read` returns records with `seq` > `since` and per-target `dropped`, `stop` unpatches and clears. 512 records per target. Ends when the server reconnects, which `restart_server` always does.",
+        description: "Record the game's spawn calls: `start` traces `targets`, `read` returns records with `seq` above `since`, oldest first, `stop` ends the trace and clears them. Keeps 512 records per target. Any server reconnect, `restart_server`'s included, ends the trace.",
         inputSchema: {
           type: "object",
           properties: {
@@ -1994,18 +1979,18 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "set_game_speed",
-        description: "Set the time scale, verified a frame later; a scene load or cutscene resets it to 1, and the game's slow motion overrides it.",
+        description: "Set the game's time scale; a scene load or cutscene resets it to 1.",
         inputSchema: {
           type: "object",
           properties: {
-            speed: { type: "number", description: "1.0 is normal" },
+            speed: { type: "number", description: "1 is normal" },
           },
           required: ["speed"],
         },
       },
       {
         name: "list_campaigns",
-        description: "List the campaigns with their indices",
+        description: "List the campaigns with their indices.",
         inputSchema: {
           type: "object",
           properties: {},
@@ -2013,7 +1998,7 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "go_to_level",
-        description: "Go to a campaign level; replies once in play, or once a cutscene holds it (named in `cutscene`, with a `warning`), else fails after 60s. An out-of-range campaignIndex is rejected; a levelIndex past the campaign's end loads the Victory map.",
+        description: "Load a campaign level and reply once it is in play or a cutscene holds it. A levelIndex past the campaign's end loads the Victory map.",
         inputSchema: {
           type: "object",
           properties: {
@@ -2025,16 +2010,15 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "swap_bro",
-        description:
-          "Swap a player's bro: recalls the current bro and spawns the new one at the same position, failing if the slot does not keep it. Refused unless Swap Bros Mod is active. A name that matches nothing answers `availableBros` plus the full `allNormal`, `allExpendabros` and `allUnfinished` rosters.",
+        description: "Swap a player's bro for another at the same position, costing no life. Refused unless Swap Bros Mod is active.",
         inputSchema: {
           type: "object",
           properties: {
-            broName: { type: "string", description: "e.g. 'Rambro'; see list_bros" },
-            playerNum: { type: "integer", description: "Player number 0-3" },
+            broName: { type: "string", description: "As list_bros names it" },
+            playerNum: slot,
             ignoreUnlocks: {
               type: "boolean",
-              description: "Allow locked bros for this swap, including every installed custom bro, locked or disabled; reply adds ignoredUnlocks",
+              description: "Allow locked bros for this swap, including every installed custom bro, locked or disabled",
             },
             nextSpawn: {
               type: "boolean",
@@ -2046,19 +2030,18 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "list_bros",
-        description:
-          "List the bros swap_bro can use, with currentBro (the bro in the player's slot), selectedBro (Swap Bros Mod's pick) and currentBros (both, per active player). Refused unless Swap Bros Mod is active.",
+        description: "List the bros swap_bro can use and each player's current bro; detail adds the full vanilla, Expendabros and unfinished rosters. Refused unless Swap Bros Mod is active.",
         inputSchema: {
           type: "object",
           properties: {
-            playerNum: { type: "integer", description: "Player number 0-3" },
+            playerNum: slot,
+            detail: { type: "boolean" },
           },
         },
       },
       {
         name: "restart_level",
-        description:
-          "Restart the current level, clearing checkpoints and trigger state; replies once it is in play again, or once a cutscene holds it (named in `cutscene`, with a `warning`).",
+        description: "Restart the current level, clearing checkpoints and trigger state; replies once it is in play again or a cutscene holds it.",
         inputSchema: {
           type: "object",
           properties: {},
@@ -2066,13 +2049,13 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "simulate_input",
-        description: "Press or hold input: exactly one of 'action', 'binding' (a key binding, '<mod id>/<binding name>'), 'sequence' (steps) or 'tracks' (2-8 sequences at once). Replies when the plan ends: 'framesRead' counts the frames that read each press, and an unread press fails. Only 'player''s controller or binding entry reads it. 'start' opens the pause menu, as 'escape', the keyboard's Escape key, does in a level; a pause takes only its opener's input, so 'escape' closes a pause it opened and 'cancel', a controller's cancel press that also backs out of menus, closes a pause that controller's 'start' opened. 'highFive' (interact) high-fives a prisoner, melees and activates the first switch within 16 units across, 24 up or down. A teleport door in range, a live grenade within 20 units or a citizen within 32 units takes it first, and a held grenade or mook or a running special blocks it.",
+        description: "Press or hold input: exactly one of 'action', 'binding' (a mod key binding, '<mod id>/<binding name>'), 'sequence' (steps) or 'tracks' (2-8 sequences run at once). Only 'player''s controller reads it. Replies when the plan ends. A pause menu takes only its opener's input.",
         inputSchema: {
           type: "object",
           properties: {
             action: {
               type: "string",
-              description: "up, down, left, right, fire, jump, special, highFive, gesture, sprint, start, cancel or escape",
+              description: "up, down, left, right, fire, jump, special, highFive (interact: high-fives, melees, flips the first switch within 16 units across and 24 up or down; a teleport door in range, a live grenade within 20 units or a citizen within 32 units takes it first, and a held grenade or mook or a running special blocks it), gesture, sprint, start (pause), cancel (a controller's back) or escape (the keyboard's Escape key)",
             },
             binding: { type: "string" },
             sequence: {
@@ -2098,42 +2081,47 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "list_test_scripts",
-        description: "List the test scripts in scripts/tests/ with the args each declares",
+        description: "List the test scripts run_test_script runs by name, with each one's title, step count and arg names; detail adds descriptions, arg defaults and paths.",
         inputSchema: {
           type: "object",
-          properties: {},
+          properties: {
+            detail: { type: "boolean" },
+          },
         },
       },
       {
         name: "wait_for_game",
-        description: "Poll until the game's inspector answers a ping or the timeout is reached. On failure 'state' names how it failed.",
+        description: "Wait until the game answers and no scene load, the game's own startup loads included, is under way.",
         inputSchema: {
           type: "object",
           properties: {
             timeout: { type: "number", description: "Seconds (default: 60)" },
-            interval: { type: "number", description: "Seconds between attempts" },
+            interval: { type: "number", description: "Seconds between attempts (default: 3)" },
           },
         },
       },
       {
         name: "game_state",
-        description: "The loaded level, game mode, player status and bro type. 'scene' is the Unity scene: every level is the one gameplay scene, and 'isCampaignScene' tells it from the world map, victory screen and cutscenes. The level is 'campaignName' (list_campaigns' 'name'), 'campaignDisplay' (its 'displayName'), 'levelName', 'levelIndex' (0-based) and 'levelNumber' (1-based), all null off a level. Also `target` (`instance`, `steam`, `remote`, or null until the launcher answers), `port`, `instance` (else an `instanceReason`), the `logs` read_log uses, and when known `runningInstances` and `build`.",
+        description: "Read the loaded level, game mode, players and the game this server is pointed at. Every level is the same Unity scene: campaignName and levelIndex name the level. detail adds " +
+          (instances ? "the instance's folders, the log paths and the running instances." : "the log paths."),
         inputSchema: {
           type: "object",
-          properties: {},
+          properties: {
+            detail: { type: "boolean" },
+          },
         },
       },
       {
         name: "read_log",
-        description: "Read the game's log: Unity's player log, which carries the mod lines, else UMM's own log. The reply names the file and flags `stale: true` when it predates the running game.",
+        description: "Read the game's log: Unity's player log, which carries the mod lines, else Unity Mod Manager's log.",
         inputSchema: {
           type: "object",
           properties: {
-            lines: { type: "integer", minimum: 1, description: "Newest lines kept (default: 50; onlyNew: all new ones, 20 on a baseline)" },
+            lines: { type: "integer", minimum: 1, description: "Newest lines returned (default: 50; with onlyNew, all new ones, 20 on a baseline)" },
             filter: { type: "string", description: "Only lines containing this string, case-insensitive" },
             onlyNew: {
               type: "boolean",
-              description: "Only the lines since the last such call, lines and filter applying to them; `isBaseline: true` marks the file's last lines instead, on the first call or when the file changed",
+              description: "Only the lines since the last onlyNew call; the first call, and one after the file changed, returns the file's last lines as a baseline",
             },
             reset: { type: "boolean", description: "With onlyNew: move the position to the end of the log" },
           },
@@ -2141,11 +2129,11 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "run_test_script",
-        description: "Run a JSON test script of game commands; server-side tools (read_log, launch_game, ...) cannot be steps. A met 'expect' passes even a failed command. The reply has 'passed', any 'report', 'logs' (new log errors and floods, by source), a short preview per step, and 'resultsFile' with every step's full result. Format: scripts/README.md.",
+        description: "Run a JSON test script of game tool calls. The reply lists each failed step with a short preview; resultsFile holds every step's full result.",
         inputSchema: {
           type: "object",
           properties: {
-            script: { type: "string", description: "Name from scripts/tests/ or absolute path" },
+            script: { type: "string", description: "A list_test_scripts name or an absolute path" },
             args: { type: "object", description: "Values for the script's {{name}} placeholders" },
             clip: { type: "string", description: "Absolute folder for the record steps' files" },
           },
@@ -2160,25 +2148,24 @@ function toolDefinitions({ launchHelp = "" } = {}) {
           properties: {
             path: { type: "string", description: "Library script name or absolute path to a .cs file" },
             args: { type: "object", description: "Passed to the script via ScriptContext.Args" },
-            compileOnly: {
-              type: "boolean",
-              description: "Compile without running; a failure lists compilerErrors. Not with args",
-            },
+            compileOnly: { type: "boolean", description: "Compile without running" },
           },
           required: ["path"],
         },
       },
       {
         name: "list_scripts",
-        description: "List the C# script library with each script's name, description, tags and arguments.",
+        description: "List the C# script library execute_script runs by name, with each script's arg names; detail adds descriptions, tags, arg text and paths.",
         inputSchema: {
           type: "object",
-          properties: {},
+          properties: {
+            detail: { type: "boolean" },
+          },
         },
       },
       {
         name: "unload_script",
-        description: "Unload a loaded C# script: runs its Unload(), removes its Harmony patches, destroys its tracked GameObjects and components.",
+        description: "Unload a loaded C# script: runs its Unload() and removes its Harmony patches and tracked GameObjects.",
         inputSchema: {
           type: "object",
           properties: {
@@ -2190,22 +2177,21 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       {
         name: "capture_animations",
         description:
-          "Sweep a bro's animation states with the game clock held at zero: one " +
-          "PNG strip per state, `capture.json` and `report.md` (cells against the state list), " +
-          "all into `out`. The reply carries `status` and the report. Reference: `AGENTS.md`, Animation capture.",
+          "Sweep a bro's animation states with the game clock stopped, writing one PNG strip per state, " +
+          "`capture.json` and `report.md` (each frame's sheet cell against the state list) into `out`; replies with a summary and the report's path.",
         inputSchema: {
           type: "object",
           properties: {
             out: { type: "string", description: "Absolute output directory" },
-            gameOut: { type: "string", description: "out as the game's filesystem sees it" },
+            gameOut: { type: "string", description: "out as the game's filesystem sees it, where that differs (Proton, WSL)" },
             bro: { type: "string", description: "Bro to swap to first, as list_bros names it" },
             level: { type: "string", description: "Level to load first, CAMPAIGN:LEVEL (e.g. 1:0)" },
             states: {
               type: ["array", "string"],
               items: { type: "string" },
-              description: "Layered state lists, relative to lib/animation-capture/states/ (default: base-states.json)",
+              description: "State lists layered in order, later entries winning: the server's list names or absolute paths (default: base-states.json)",
             },
-            settle: { type: "number", minimum: 0, description: "Seconds after the level's player spawns (default: 3)" },
+            settle: { type: "number", minimum: 0, description: "Seconds after the level's player spawns, at least 0.5 (default: 3)" },
             swapTimeout: { type: "number", minimum: 1, description: "Seconds for the swap (default: 15)" },
             timeout: { type: "number", minimum: 1, description: "Seconds per wait, and per state swept (default: 60)" },
             player: { type: "integer", minimum: 0, maximum: 3 },
@@ -2220,19 +2206,24 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "launch_game",
-        description: "Launch Broforce, wait for it to answer and point this server at it: by default this session's game instance (own profile, saves, port), else the user's game. steam: true targets the user's game, launched (its launch command, else Steam); a visible window needs that command's placement option. A running game is pointed at, not relaunched, unless restart: true, which stops and relaunches only the target's game. Omitting launchArgs or vanilla its last launch carried is refused; launchArgs: \"\" and vanilla: false drop them." + launchHelp,
+        description: "Launch Broforce, wait for it to answer with its startup scene loads done, and point this server at it" +
+          (instances
+            ? ": by default this session's own game instance (own profile, saves and port), with steam: true the user's game."
+            : ".") +
+          " A running game is pointed at, not relaunched, unless restart: true." + launchHelp,
         inputSchema: {
           type: "object",
           properties: {
             steam: { type: "boolean" },
             vanilla: {
               type: "boolean",
-              description: "Launch without mods; with no inspector, the call returns once the game has started",
+              description: "Launch without mods; the call returns once the game has started",
             },
             restart: { type: "boolean" },
             launchArgs: {
               type: "string",
-              description: "Arguments appended to the launch this call runs, tokenized with shell-style quoting: the instance launch by default, the configured launch command or the Steam launch with steam: true. The Steam protocol fallback takes no arguments.",
+              description: `Arguments appended to the launch, tokenized ${serverPlatform === 'win32' ? 'the Windows way' : 'with shell-style quoting'}` +
+                (instances ? ": the instance launch by default, the user's game's with steam: true" : ""),
             },
             remote: {
               type: "object",
@@ -2244,14 +2235,13 @@ function toolDefinitions({ launchHelp = "" } = {}) {
       },
       {
         name: "stop_game",
-        description: "Stop the game this server is pointed at, and nothing else: this session's own instance, or the user's game.",
+        description: "Stop the game this server is pointed at, and nothing else.",
         inputSchema: {
           type: "object",
           properties: {
-            remove: {
-              type: "boolean",
-              description: "After stopping, delete this session's instance directory, so the next launch builds it fresh. Instance target only",
-            },
+            remove: instances
+              ? { type: "boolean", description: "After stopping, delete this session's instance, its saves included, so the next launch starts it fresh" }
+              : { type: "boolean" },
           },
         },
       },
@@ -2265,6 +2255,56 @@ const POLL_DEFAULT_INTERVAL_MS = 3000;
 const POLL_MIN_INTERVAL_MS = 250;
 const POLL_PING_TIMEOUT_MS = 6000;
 const POLL_PING_FLOOR_MS = 2000;
+// The game's own startup scenes (Startup, the intros, a mod's go-to-level load through LoadingScreen) each load the next, destroying every object not marked DontDestroyOnLoad
+const SCENE_LOAD_PENDING_CODE = `var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+if (global::Utility.SceneLoader.IsSceneLoading) return "a scene load is under way (scene " + scene + ")";
+switch (scene) { case "Startup": case "Intro": case "24BitIntro": case "LoadingScreen": return "the game is still on its " + scene + " scene"; }
+return null;`;
+// The mod writes a new token each time its server starts, so a token's digest names one run of that server
+const settledGames = new Set();
+const SETTLE_FREE_TOOLS = new Set(['ping', 'game_state', 'read_log', 'wait_for_game', 'launch_game']);
+const settleGates = new AsyncLocalStorage();
+unityClient.beforeSend = () => {
+  const gate = settleGates.getStore();
+  if (!gate || gate.done) return null;
+  gate.done = true;
+  return (async () => {
+    try {
+      await unityClient.connect();
+    } catch {
+      return;
+    }
+    if (unityClient.tokenDigest === null || settledGames.has(unityClient.tokenDigest)) return;
+    const started = Date.now();
+    for (;;) {
+      let pending;
+      try {
+        const read = await unityClient.sendCommand("execute_code", { code: SCENE_LOAD_PENDING_CODE }, POLL_PING_TIMEOUT_MS);
+        pending = read?.success === false ? String(read.error ?? "the read of the game's scene loads failed")
+          : typeof read?.result === "string" ? read.result : null;
+      } catch (err) {
+        throwIfCanceled(gate.signal, "The wait for the game's scene loads");
+        if (err.code !== COMMAND_TIMEOUT) return;
+        pending = err.message;
+      }
+      const game = unityClient.tokenDigest;
+      if (game === null) return;
+      if (pending === null || settledGames.has(game)) {
+        settledGames.add(game);
+        return;
+      }
+      console.error(`Waiting for the game's scene loads: ${pending}`);
+      const waited = Date.now() - started;
+      if (waited >= launchTiming.settleWaitMs) {
+        throw new Error(`The game's scene loads had not settled after ${(waited / 1000).toFixed(1)}s, so nothing was sent: ${pending}`);
+      }
+      await pause(Math.min(POLL_MIN_INTERVAL_MS, launchTiming.settleWaitMs - waited), gate.signal);
+      throwIfCanceled(gate.signal, "The wait for the game's scene loads");
+    }
+  })().then(() => {
+    if (gate.name !== 'capture_animations') refuseDuringSweep(gate.name, gate.args);
+  });
+};
 
 function pollBudgetMs(value, fallback) {
   return Number.isFinite(value) && value >= 0 ? value : fallback;
@@ -2538,7 +2578,7 @@ async function waitForLauncherExit(watcher, deadline, signal = null) {
   return exited;
 }
 
-export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null, { launchedPort = null, launchedPortUntil = Infinity, signal = null, pendingLaunch = null } = {}) {
+export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null, { launchedPort = null, launchedPortUntil = Infinity, signal = null, pendingLaunch = null, settled = false } = {}) {
   const { budgetMs: budget, intervalMs: interval } = resolvePollBudget(timeoutMs, intervalMs);
 
   const startTime = Date.now();
@@ -2574,8 +2614,8 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
       lastStage = "connect";
       await unityClient.connect();
       lastStage = "ping";
-      const pingTimeout = Math.max(POLL_PING_FLOOR_MS, Math.min(deadline - Date.now(), POLL_PING_TIMEOUT_MS));
-      const pong = await unityClient.sendCommand("ping", {}, pingTimeout);
+      const attemptEnd = Math.max(deadline, Date.now() + POLL_PING_FLOOR_MS);
+      const pong = await unityClient.sendCommand("ping", {}, Math.min(attemptEnd - Date.now(), POLL_PING_TIMEOUT_MS));
       if (pong?.mainThreadAnswered === false) {
         lastStage = "main-thread";
         throw new Error("The game's main thread did not answer the ping's round trip");
@@ -2583,6 +2623,15 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
       if (watcher?.reason) {
         answeredAfterFailure = true;
         break;
+      }
+      if (settled) {
+        lastStage = "settle";
+        const left = Math.min(attemptEnd - Date.now(), POLL_PING_TIMEOUT_MS);
+        if (left <= 0) throw new Error("the wait ran out before the game's scene loads could be read");
+        const read = await unityClient.sendCommand("execute_code", { code: SCENE_LOAD_PENDING_CODE }, left);
+        if (read?.success === false) throw new Error(String(read.error ?? "the read of the game's scene loads failed"));
+        if (typeof read?.result === "string") throw new Error(read.result);
+        if (unityClient.tokenDigest !== null) settledGames.add(unityClient.tokenDigest);
       }
       const elapsed = secondsSoFar();
       return {
@@ -2624,7 +2673,7 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
 
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
-    await within(watcher?.failure ?? new Promise(() => {}), Math.min(interval, remaining), signal);
+    await within(watcher?.failure ?? new Promise(() => {}), Math.min(lastStage === "settle" ? POLL_MIN_INTERVAL_MS : interval, remaining), signal);
     throwIfCanceled(signal, 'The wait for the game');
     if (watcher?.reason) break;
     if (Date.now() >= deadline && !(pending && Date.now() < ceiling)) break;
@@ -2670,6 +2719,17 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
       success: false,
       state: "handshake-refused",
       message: `${asSentence(lastError)} The token was still refused ${tail}.`,
+      lastError,
+      attempts,
+      elapsed,
+    };
+  }
+
+  if (lastStage === "settle") {
+    return {
+      success: false,
+      state: "unsettled",
+      message: `The game answers, but its scene loads had not settled ${tail}: ${lastError}`,
       lastError,
       attempts,
       elapsed,
@@ -3390,6 +3450,7 @@ async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasI
       pendingLaunch: waitsOnUserLaunch
         ? { isPending: () => launchPending(watcher, config), ceilingMs: launchTiming.launchCommandMs }
         : null,
+      settled: true,
     },
   );
   if (poll?.success) {
@@ -3437,6 +3498,8 @@ async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasI
           (launch.waitsOnExit ? ` — the launch command exited without leaving a game running.` : `.`)
         : poll.state === "handshake-refused"
           ? `Game launched with \`${launch.display}\`, but its inspector refused this server's connection: ${poll.message}`
+        : poll.state === "unsettled"
+          ? `Game launched with \`${launch.display}\`. ${asSentence(poll.message)} It may still be starting: call wait_for_game to keep waiting for it.`
           : `${asSentence(`Game launched with \`${launch.display}\` but never answered — ${poll.message}`)} ` +
             `It may still be starting: call wait_for_game to keep waiting for it.`) + likelyCauses(launch, poll.state) +
       (poll.state === "no-process" ? await withdrawnArgsNote(launch) : '') + tail,
@@ -3650,6 +3713,7 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
 
   const sweep = activeSweep;
   const seededRuns = [...activeTestScripts].filter((run) => run.levelSeed);
+  const heldRuns = [...activeTestScripts].filter((run) => run.heldOrder);
   const watched = creationWatch;
   let timer = null;
   const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(true), SHUTDOWN_TEARDOWN_BUDGET_MS); });
@@ -3659,7 +3723,7 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
     : Promise.resolve(null);
   if (sweep) sweep.stopping = true;
   const sweepTeardown = sweep && (sweep.claim || sweep.scriptName || sweep.spawnSeed || sweep.levelSeed || sweep.lockstep);
-  if (sweepTeardown || seededRuns.length > 0) {
+  if (sweepTeardown || seededRuns.length > 0 || heldRuns.length > 0) {
     let hookRemoved = false;
     let seedRemoved = false;
     let runSeedRemoved = false;
@@ -3686,6 +3750,7 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
         await unityClient.sendCommand('execute_code', { code: LEVEL_SEED_UNHOOK_CODE }, SHUTDOWN_TEARDOWN_COMMAND_MS)
           .then((reply) => { runSeedRemoved = reply?.success !== false; }, () => {});
       }
+      if (heldRuns.length > 0) await unityClient.sendCommand('execute_code', { code: OPAQUE_ORDER_LET_CODE }, SHUTDOWN_TEARDOWN_COMMAND_MS).catch(() => {});
     })().then(() => false, () => false);
 
     const overran = await Promise.race([teardown, expired]);
@@ -3848,7 +3913,6 @@ function captureReply(run, options) {
     success: outcome.status === 'done' && run.stateErrors.length === 0,
     status: outcome.status,
     message: outcome.status === 'done' ? null : outcome.message,
-    report: run.report,
     paths: {
       out: options.out,
       report: path.join(options.out, REPORT_FILE),
@@ -3912,7 +3976,8 @@ export function staleCodeNotice(changed, { isError = false } = {}) {
 }
 
 export async function handleToolCall(request, { signal = null } = {}) {
-  const reply = await unityClient.runCall(signal, () => callTool(request, signal));
+  const gate = SETTLE_FREE_TOOLS.has(request.params.name) ? null : { signal, done: false, name: request.params.name, args: request.params.arguments ?? {} };
+  const reply = await unityClient.runCall(signal, () => settleGates.run(gate, () => callTool(request, signal)));
   const changed = changedSince(SERVER_CODE_FILES, performance.timeOrigin);
   if (changed.length === 0) return reply;
   return { ...reply, content: [...reply.content, { type: "text", text: staleCodeNotice(changed, reply) }] };
@@ -3922,6 +3987,7 @@ async function callTool(request, signal) {
   const name = request.params.name;
   const args = withoutNullArguments(request.params.arguments ?? {});
   const order = ++callsStarted;
+  const uncut = ownInstanceMode() && process.env[UNCUT_REPLIES_ENV] === '1';
   const bound = !TARGET_FREE_TOOLS.has(name) && name !== 'launch_game' && name !== 'stop_game';
   if (bound) boundCalls.push(name);
   if (name === 'launch_game') launchesRunning++;
@@ -3950,7 +4016,7 @@ async function callTool(request, signal) {
       case "list_gameobjects":
         const listParams = {
           includeInactive: args.includeInactive ?? true,
-          maxResults: args.maxResults ?? 100,
+          maxResults: args.maxResults ?? 25,
         };
         console.error(`list_gameobjects params:`, listParams);
         result = await unityClient.sendCommand("list_gameobjects", listParams);
@@ -4142,7 +4208,7 @@ async function callTool(request, signal) {
 
       case "wait_for_game": {
         refuseWhileInFlight('wait for the game');
-        const poll = await pollUntilResponsive((args.timeout ?? 60) * 1000, (args.interval ?? 3) * 1000, null, { signal });
+        const poll = await pollUntilResponsive((args.timeout ?? 60) * 1000, (args.interval ?? 3) * 1000, null, { signal, settled: true });
         result = poll.success
           ? { success: true, message: poll.message }
           : { success: false, state: poll.state, message: poll.message, lastError: poll.lastError, attempts: poll.attempts };
@@ -4189,12 +4255,12 @@ async function callTool(request, signal) {
         if (!script) {
           throw new Error("Script name or path is required");
         }
-        const running = { script, levelSeed: false };
+        const running = { script, levelSeed: false, heldOrder: false };
         const config = activeConfig();
         activeTestScripts.add(running);
         try {
-          result = await withHeldMirror(async (endpoint) => compactTestScriptReply(
-            await runTestScript(script, unityClient, {
+          result = await withHeldMirror(async (endpoint) => {
+            const full = await runTestScript(script, unityClient, {
               args: args.args ?? {},
               clip: args.clip,
               logPaths: endpoint ? () => logMirrorPaths(endpoint) : () => targetLogPaths(),
@@ -4210,9 +4276,9 @@ async function callTool(request, signal) {
               toolArguments: toolArguments(),
               signal,
               running,
-            }),
-            { script },
-          ));
+            });
+            return uncut ? full : compactTestScriptReply(full, { script });
+          });
         } finally {
           activeTestScripts.delete(running);
         }
@@ -4306,7 +4372,7 @@ async function callTool(request, signal) {
       content: [
         {
           type: "text",
-          text: JSON.stringify(result, null, 2),
+          text: await replyText(name, compactReply(name, result, args.detail === true), { args, ...(uncut ? { maxChars: Infinity } : {}) }),
         },
       ],
       ...(result?.success === false ? { isError: true } : {}),
@@ -4317,7 +4383,7 @@ async function callTool(request, signal) {
       content: [
         {
           type: "text",
-          text: `Error: ${error.message}`,
+          text: await replyText(name, `Error: ${error.message}`, { args, ...(uncut ? { maxChars: Infinity } : {}) }),
         },
       ],
       isError: true,

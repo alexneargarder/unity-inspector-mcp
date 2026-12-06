@@ -42,19 +42,7 @@ public class ClipRecorder : MonoBehaviour
     private const string SidecarHeader = "frame\trealMs\tcenterX\tcenterY\tbroX\tbroY\tkeys\tflags\tgameFrame";
     private const string EventsHeader = "gameFrame\tframe\tmethod\twhen\targs\tvalues\tcaller";
     private const int CallerDepth = 8;
-    private static readonly string[] RealClockReaders = {
-        "TestVanDammeAnim:Land:1", "TestVanDammeAnim:Jump:1", "Broden:CheckInput:2", "PathfindingController:FindPath:2", "Player:Update:1", "WeepingController:Update:1",
-        "Rogueforce.PerkSystem.Perks.ReviveWhenNotShooting:HasFired:1", "Rogueforce.PerkSystem.Perks.ReviveWhenNotShooting:CanRevive:1",
-    };
     private static readonly string[] SharedServices = { "ParticleCollisionAnimator", "ParticleVapourTrailFollowAnimator", "HeroController", "WindController", "TriggerManager" };
-    private static readonly MethodInfo[] RealGetters = {
-        AccessTools.PropertyGetter(typeof(Time), "realtimeSinceStartup"), AccessTools.PropertyGetter(typeof(Time), "unscaledTime"), AccessTools.PropertyGetter(typeof(Time), "unscaledDeltaTime"),
-    };
-    private static readonly string[] RealClocks = { "RecordingRealtime", "RecordingUnscaledTime", "RecordingUnscaledDelta" };
-    // Every real clock value is a multiple of 1/512 s, exact in float below 2^15 s, so a difference of two never rounds by how long the game has run
-    private const double RealStep = 17.0 / 512;
-    private static double realBase;
-    private static double unscaledBase;
     private static readonly FieldInfo RandomSlot = AccessTools.Field(typeof(NonDeterministicRandom), "random");
     // Brostbuster draws its proton sparks from a System.Random of its own, seeded from the clock at launch
     private static FieldInfo BrostbusterRandom;
@@ -179,10 +167,6 @@ public class ClipRecorder : MonoBehaviour
     private UnityEngine.Random.State savedRandomState;
     private object savedRandom;
     private object savedBrostbusterRandom;
-    // The game's 0.0167 s fixed step runs 0.0333 s a frame, so one frame in 250 runs one step
-    private const float FixedLag = 0.9f;
-    private int alignStage;
-    private float alignTo;
     private float savedFixedDeltaTime;
     private float fixedLevelTime;
     private int fixedFrame = -1;
@@ -354,7 +338,7 @@ public class ClipRecorder : MonoBehaviour
                 entry.Caller = declared["caller"] != null && (bool)declared["caller"];
                 MethodBase original = ReadPath.ResolveMethod(entry.Method);
                 Type named = ReadPath.EventType(entry.Method, original);
-                if (!original.IsStatic && named != original.DeclaringType) entry.Named = named;
+                entry.Named = ReadPath.EventFilter(original, named);
                 JArray values = declared["values"] as JArray ?? new JArray();
                 entry.Names = new string[values.Count];
                 entry.Values = new ReadPath.Reader[values.Count];
@@ -517,8 +501,6 @@ public class ClipRecorder : MonoBehaviour
                         }
                     }
                     LevelSeed.ForgetCallers(HarmonyId);
-                    PhaseClock.Patch(harmony, Log, HarmonyLib.Priority.Last);
-                    PhaseClock.PatchReaders(harmony, RealClockReaders, ReadsRealTime, new HarmonyMethod(AccessTools.Method(typeof(ClipRecorder), "RealClockTranspiler")), "real time", Log, HarmonyLib.Priority.Last);
                     try
                     {
                         LevelSeed.PatchAudio(problem => Log("Could not put the game's audio on the held clock: " + problem));
@@ -592,15 +574,28 @@ public class ClipRecorder : MonoBehaviour
                 // Harmony writes __args back over every argument after each patch taking it, so the prefix runs first, before any prefix that changes them
                 HarmonyMethod eventPrefix = new HarmonyMethod(AccessTools.Method(typeof(EventPatch), "Before")) { priority = int.MaxValue };
                 HarmonyMethod eventPostfix = new HarmonyMethod(AccessTools.Method(typeof(EventPatch), "After"));
-                List<MethodBase> newEvents = new List<MethodBase>();
+                Func<MethodBase, string> declaredAs = original => string.Join(", ", beforeEntries.Concat(afterEntries).Where(pair => pair.Key == original.MethodHandle.Value)
+                    .SelectMany(pair => pair.Value).Select(entry => "\"" + entry.Method + "\"").Distinct().ToArray());
                 foreach (MethodBase original in eventTargets)
                 {
                     if (eventMethods.Contains(original.MethodHandle.Value)) continue;
-                    harmony.Patch(original, prefix: eventPrefix, postfix: eventPostfix);
+                    try
+                    {
+                        harmony.Patch(original, prefix: eventPrefix, postfix: eventPostfix);
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new Exception("Event method " + declaredAs(original) + ": could not patch " + original.DeclaringType.FullName + "." + original.Name + ": " + ex.Message);
+                    }
                     eventMethods.Add(original.MethodHandle.Value);
-                    newEvents.Add(original);
                 }
-                foreach (string failure in LevelSeed.PatchCallers(harmony, newEvents)) Log("Could not patch a caller that inlines an event method, so the calls from it go unrecorded: " + failure);
+                List<string> unseen = new List<string>();
+                foreach (MethodBase original in eventTargets)
+                {
+                    List<string> missed = LevelSeed.PatchCallers(harmony, new[] { original });
+                    if (missed.Count > 0) unseen.Add("Event method " + declaredAs(original) + ": could not patch a caller that inlines it, so the calls from it go unseen: " + string.Join("; ", missed.ToArray()));
+                }
+                if (unseen.Count > 0) throw new Exception(string.Join("; ", unseen.ToArray()));
                 HarmonyMethod constructed = new HarmonyMethod(AccessTools.Method(typeof(ReadPath), "Constructed"));
                 foreach (Type type in trackTargets)
                 {
@@ -673,21 +668,10 @@ public class ClipRecorder : MonoBehaviour
                 StepPlan();
                 if (!failed)
                 {
-                    realBase = System.Math.Ceiling(Time.realtimeSinceStartup * 512.0) / 512.0;
-                    unscaledBase = System.Math.Ceiling(Time.unscaledTime * 512.0) / 512.0;
                     PhaseClock.Start(Time.frameCount + 1);
                     LevelSeed.GateAudio(LevelSeed.RecorderAudio, true, () => PhaseClock.now, PhaseClock.From);
-                    // Unity runs fixed steps, and the Invoke calls due in them, by where the fixed clock stands against the frame's, which the game's history leaves anywhere
                     if (Time.timeScale <= 0f) Log("Left the fixed step where the game had it: the game is paused");
-                    else
-                    {
-                        float step = Time.fixedDeltaTime;
-                        float frame = Time.timeScale / Rate;
-                        savedFixedDeltaTime = step;
-                        alignTo = Time.timeSinceLevelLoad + frame - step * FixedLag;
-                        alignStage = 1;
-                        Time.fixedDeltaTime = (Time.time - Time.fixedTime + frame - step * FixedLag) / 2f;
-                    }
+                    else savedFixedDeltaTime = LevelSeed.AlignFixedStep(Time.timeScale / Rate, LevelSeed.RecorderAlign);
                     started = true;
                     eventFrom = Time.frameCount + 1;
                     realStart = Time.realtimeSinceStartup;
@@ -726,11 +710,11 @@ public class ClipRecorder : MonoBehaviour
             if (Time.frameCount == PhaseClock.From && savedFixedDeltaTime > 0f)
             {
                 float lag = Time.timeSinceLevelLoad - fixedLevelTime;
-                if (!(alignStage == 0 && fixedFrame == Time.frameCount && Mathf.Abs(lag - savedFixedDeltaTime * FixedLag) < 1e-4f))
+                double[] align = AppDomain.CurrentDomain.GetData(LevelSeed.AlignSlot) as double[];
+                if (!((align == null || align[0] == 0) && fixedFrame == Time.frameCount && Mathf.Abs(lag - savedFixedDeltaTime * LevelSeed.FixedLag) < 1e-4f))
                 {
-                    if (alignStage != 0) Time.fixedDeltaTime = savedFixedDeltaTime;
-                    alignStage = 0;
-                    Log("The fixed step trails the plan's first frame by " + Number(lag * 1000f) + " ms, not " + Number(savedFixedDeltaTime * FixedLag * 1000f) + " ms: takes may run fixed steps and Invoke calls on different frames");
+                    LevelSeed.DropAlignment(LevelSeed.RecorderAlign);
+                    Log("The fixed step trails the plan's first frame by " + Number(lag * 1000f) + " ms, not " + Number(savedFixedDeltaTime * LevelSeed.FixedLag * 1000f) + " ms: takes may run fixed steps and Invoke calls on different frames");
                 }
             }
             if (PhaseClock.On)
@@ -1050,8 +1034,17 @@ public class ClipRecorder : MonoBehaviour
                 bool above = false;
                 for (int i = 0; i < trace.FrameCount && found.Count < CallerDepth; i++)
                 {
-                    // Harmony answers null for a constructor frame
-                    MethodBase method = Harmony.GetOriginalMethodFromStackframe(trace.GetFrame(i)) ?? trace.GetFrame(i).GetMethod();
+                    System.Diagnostics.StackFrame stackFrame = trace.GetFrame(i);
+                    MethodBase method = null;
+                    try
+                    {
+                        method = stackFrame.GetMethod();
+                        // Harmony's lookup JIT-compiles the frame's method, which throws for shared generic code; Harmony answers null for a constructor frame
+                        if (method == null || !method.ContainsGenericParameters) method = Harmony.GetOriginalMethodFromStackframe(stackFrame) ?? method;
+                    }
+                    catch (Exception)
+                    {
+                    }
                     if (method == null || method.DeclaringType == null) continue;
                     if (!above)
                     {
@@ -1168,11 +1161,7 @@ public class ClipRecorder : MonoBehaviour
         scenery.Clear();
         FreshPool.Release(Log);
         LevelSeed.ReleaseParticles();
-        if (alignStage != 0)
-        {
-            alignStage = 0;
-            Time.fixedDeltaTime = savedFixedDeltaTime;
-        }
+        LevelSeed.DropAlignment(LevelSeed.RecorderAlign);
         if (!clockHeld) return;
         clockHeld = false;
         if (Time.captureFramerate == Rate) Time.captureFramerate = savedCaptureFramerate;
@@ -1183,37 +1172,11 @@ public class ClipRecorder : MonoBehaviour
         if (BrostbusterRandom != null) BrostbusterRandom.SetValue(null, savedBrostbusterRandom);
     }
 
-    // Time.timeSinceLevelLoad reads the fixed clock in a fixed step and holds precision that Time.time and Time.fixedTime lose to the game's uptime
     private void FixedUpdate()
     {
-        if (alignStage == 1)
-        {
-            alignStage = 2;
-            float rest = alignTo - Time.timeSinceLevelLoad;
-            if (rest > 1e-4f) Time.fixedDeltaTime = rest;
-        }
-        else if (alignStage == 2)
-        {
-            alignStage = 0;
-            Time.fixedDeltaTime = savedFixedDeltaTime;
-        }
+        LevelSeed.FixedAlignStep();
         fixedLevelTime = Time.timeSinceLevelLoad;
         fixedFrame = Time.frameCount;
-    }
-
-    public static float RecordingRealtime()
-    {
-        return PhaseClock.Running ? (float)(realBase + (Time.frameCount - PhaseClock.From) * RealStep) : Time.realtimeSinceStartup;
-    }
-
-    public static float RecordingUnscaledTime()
-    {
-        return PhaseClock.Running ? (float)(unscaledBase + (Time.frameCount - PhaseClock.From) * RealStep) : Time.unscaledTime;
-    }
-
-    public static float RecordingUnscaledDelta()
-    {
-        return PhaseClock.Running ? (float)RealStep : Time.unscaledDeltaTime;
     }
 
     private static void SeedPlanFrame(int frame)
@@ -1363,22 +1326,6 @@ public class ClipRecorder : MonoBehaviour
         }
     }
 
-    private static bool ReadsRealTime(CodeInstruction instruction)
-    {
-        return (instruction.opcode == OpCodes.Call || instruction.opcode == OpCodes.Callvirt) && Array.IndexOf(RealGetters, instruction.operand as MethodInfo) >= 0;
-    }
-
-    private static IEnumerable<CodeInstruction> RealClockTranspiler(IEnumerable<CodeInstruction> instructions)
-    {
-        List<CodeInstruction> list = new List<CodeInstruction>(instructions);
-        foreach (CodeInstruction instruction in list)
-        {
-            int getter = ReadsRealTime(instruction) ? Array.IndexOf(RealGetters, instruction.operand as MethodInfo) : -1;
-            if (getter >= 0) instruction.operand = AccessTools.Method(typeof(ClipRecorder), RealClocks[getter]);
-        }
-        return list;
-    }
-
     private void ReleasePlan()
     {
         if (runner == null) return;
@@ -1450,6 +1397,7 @@ public class ClipRecorder : MonoBehaviour
 
     // #include PlainBackdrop
     // #include SceneCrop
+    // #include OpaqueOrder
     // #include LiveClaim
     // #include LevelSeed
     // #include FreshPool

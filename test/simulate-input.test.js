@@ -16,7 +16,7 @@ import { until } from './support/until.js';
 const MARGIN_MS = 2000;
 
 function connectedClient(port) {
-  return new UnityInspectorClient({ host: '127.0.0.1', port, connectTimeoutMs: 2000 });
+  return new UnityInspectorClient({ host: '127.0.0.1', port });
 }
 
 const settledOf = (promise) => {

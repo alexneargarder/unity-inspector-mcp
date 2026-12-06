@@ -25,11 +25,13 @@ process.env.UNITY_INSPECTOR_PORT = String(stub.port);
 const { handleToolCall, shutdownServer, targetLogPaths, unityClient } = await import('../index.js');
 const { UnityInspectorClient } = await import('../lib/unity-client.js');
 const {
-  runTestScript, compactTestScriptReply, RESULTS_SESSION_IDLE_MS, CSHARP_SCRIPTS_DIR, UMM_FLUSH_WAIT_MS,
-  STEP_PREVIEW_MAX_CHARS, TEST_REPLY_MAX_CHARS, TEST_RESULTS_KEEP, REPORT_FIELD_MAX_CHARS,
+  runTestScript, compactTestScriptReply, CSHARP_SCRIPTS_DIR, UMM_FLUSH_WAIT_MS, STEP_PREVIEW_MAX_CHARS, REPORT_FIELD_MAX_CHARS,
 } = await import('../lib/script-library.js');
+const { REPLY_MAX_CHARS, RESULTS_SESSION_IDLE_MS, TEST_RESULTS_KEEP, compactReply, replyText } = await import('../lib/reply-bound.js');
 const { testResultsDir } = await import('../lib/session-stores.js');
-const { LEVEL_SEED_RESIDENT_SLOT, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, classSource } = await import('../lib/script-include.js');
+const {
+  LEVEL_SEED_RESIDENT_SLOT, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, OPAQUE_ORDER_RESIDENT_SLOT, classSource, opaqueOrderHoldCode,
+} = await import('../lib/script-include.js');
 const HOLD_CODE = `${classSource('LevelSeed')}\nLevelSeed.Hold();`;
 
 const { setProcReader } = await import('../lib/game-process.js');
@@ -37,7 +39,7 @@ const { sessionFolder } = await import('../lib/instance.js');
 
 setProcReader(fakeProcReader({}));
 
-const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port, connectTimeoutMs: 2000 });
+const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
 after(async () => {
   setProcReader(null);
   client.disconnect();
@@ -568,18 +570,16 @@ test('a LevelSeed call alone, in a cleanup step or a path script, also removes t
 
 test('a canceled run naming LevelSeed still removes the hook, after its cleanup', { timeout: 20000 }, async (t) => {
   startRecording();
-  const controller = new AbortController();
-  answer = (request, socket) => {
-    reply(socket, request.id, { success: true });
-    if (request.method === 'ping') setTimeout(() => controller.abort(), 100);
-  };
-  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
   const scriptPath = await writeScript(t, {
     steps: [...SEED_STEPS, { command: 'ping', wait: 60000 }, { command: 'game_state' }],
     cleanup: [{ command: 'list_campaigns' }],
   });
 
-  const run = await runTestScript(scriptPath, client, { isRunning: async () => true, signal: controller.signal });
+  const ended = new AbortController();
+  const running = cancelAtEnd(t, (signal) => runTestScript(scriptPath, client, { isRunning: async () => true, signal: AbortSignal.any([signal, ended.signal]) }));
+  await until(() => sent('ping').length > 0 && client.pending.size === 0, t, running);
+  ended.abort();
+  const run = await running;
   assert.match(run.canceled, /the run was canceled/);
   assert.equal(sent('game_state').length, 0);
   assert.deepEqual(requests.slice(-2).map((r) => r.method), ['list_campaigns', 'execute_code']);
@@ -614,6 +614,131 @@ test('a run naming LevelSeed sends nothing to a game that died under it, and say
     assert.match(run.levelSeedHook, /^not removed: (CS0246: Harmony not found|Main thread timeout)$/);
     assert.equal(run.passed, true, 'the steps\' verdict stands');
   }
+});
+
+const orderLine = (r) => (r.method === 'lockstep' ? r.params.action
+  : r.method !== 'execute_code' ? r.method
+    : r.params.code === opaqueOrderHoldCode() ? 'order on' : r.params.code === OPAQUE_ORDER_LET_CODE ? 'order off' : 'execute_code');
+
+test('a held run that takes a screenshot ranks its frames from before its first step until just before lockstep ends, whether its steps passed or failed; an unheld run never does', async (t) => {
+  assert.ok(opaqueOrderHoldCode().startsWith(classSource('OpaqueOrder')) && opaqueOrderHoldCode().endsWith('\nOpaqueOrder.Hold(true);'));
+  assert.equal(OPAQUE_ORDER_LET_CODE, `var resident = System.AppDomain.CurrentDomain.GetData("${OPAQUE_ORDER_RESIDENT_SLOT}") as object[]; `
+    + 'if (resident != null) ((System.Type)resident[1]).GetMethod("Hold").Invoke(null, new object[] { false });', 'the let installs nothing');
+  for (const failing of [false, true]) {
+    startRecording();
+    const run = await runTestScript(await writeScript(t, {
+      hold: true,
+      steps: [{ command: 'ping', ...(failing ? { expect: { contains: ['never there'] } } : {}) }, { command: 'take_screenshot' }],
+      cleanup: [{ command: 'list_campaigns' }],
+    }), client, { isRunning: async () => true });
+    assert.equal(run.passed, !failing, JSON.stringify(run));
+    assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'ping', ...(failing ? [] : ['take_screenshot']), 'order off', 'end', 'list_campaigns']);
+    assert.equal(run.heldOrder, undefined);
+  }
+
+  startRecording();
+  const plain = await runTestScript(await writeScript(t, { steps: [{ command: 'ping' }] }), client, { isRunning: async () => true });
+  assert.equal(plain.passed, true);
+  assert.deepEqual(requests.map(orderLine), ['ping']);
+});
+
+test('a held run whose steps take no image sends no order gate commands, a screenshot in its cleanup, which runs after the hold, included', async (t) => {
+  startRecording();
+  const plain = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'ping' }, { command: 'game_state' }], cleanup: [{ command: 'list_campaigns' }] }), client, { isRunning: async () => true });
+  assert.equal(plain.passed, true, JSON.stringify(plain));
+  assert.deepEqual(requests.map(orderLine), ['begin', 'ping', 'game_state', 'end', 'list_campaigns']);
+
+  startRecording();
+  const cleaning = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'ping' }], cleanup: [{ command: 'take_screenshot' }] }), client, { isRunning: async () => true });
+  assert.equal(cleaning.passed, true, JSON.stringify(cleaning));
+  assert.deepEqual(requests.map(orderLine), ['begin', 'ping', 'end', 'take_screenshot']);
+});
+
+test('a held run whose order gate does not open runs no step, then closes the gate and ends lockstep before its cleanup', async (t) => {
+  startRecording();
+  answer = (request, socket) => {
+    if (request.method === 'execute_code' && request.params.code === opaqueOrderHoldCode()) return reply(socket, request.id, { success: false, error: 'CS0246: Camera not found' });
+    reply(socket, request.id, { success: true });
+  };
+  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+  const run = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'take_screenshot' }], cleanup: [{ command: 'list_campaigns' }] }), client, { isRunning: async () => true });
+  assert.equal(run.passed, false);
+  assert.equal(run.error, 'No step was run, since the held frames could not be given one draw order: CS0246: Camera not found');
+  assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'order off', 'end', 'list_campaigns']);
+});
+
+test('a canceled held run closes the order gate before lockstep ends', { timeout: 20000 }, async (t) => {
+  startRecording();
+  const scriptPath = await writeScript(t, { hold: true, steps: [{ command: 'ping' }, { command: 'take_screenshot' }], cleanup: [{ command: 'list_campaigns' }] });
+  const ended = new AbortController();
+  let release = null;
+  answer = (request, socket) => {
+    if (request.method === 'ping') {
+      release = () => reply(socket, request.id, { success: true });
+      ended.abort();
+      return;
+    }
+    reply(socket, request.id, { success: true });
+  };
+  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+  const running = cancelAtEnd(t, (signal) => client.runCall(AbortSignal.any([signal, ended.signal]),
+    () => runTestScript(scriptPath, client, { isRunning: async () => true, signal: AbortSignal.any([signal, ended.signal]) })));
+  const run = await running;
+  release?.();
+  assert.match(run.canceled, /the run was canceled/);
+  assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'ping', 'order off', 'end', 'list_campaigns']);
+});
+
+test('a held run sends nothing to a game that died under it, and says when the order gate did not close', async (t) => {
+  startRecording();
+  answer = (request, socket) => {
+    if (request.method === 'go_to_level') return socket.destroy();
+    reply(socket, request.id, { success: true });
+  };
+  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+  let run = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'go_to_level', params: { levelIndex: 0 } }, { command: 'take_screenshot' }] }), client, { isRunning: async () => false });
+  assert.match(run.results[0].error, /game likely crashed/);
+  assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'go_to_level']);
+  assert.equal(run.heldOrder, undefined);
+
+  for (const refuse of [
+    (request, socket) => reply(socket, request.id, { success: false, error: 'CS0103: resident not found' }),
+    (request, socket) => fail(socket, request.id, 'Main thread timeout'),
+  ]) {
+    startRecording();
+    answer = (request, socket) => {
+      if (request.method === 'execute_code' && request.params.code === OPAQUE_ORDER_LET_CODE) return refuse(request, socket);
+      reply(socket, request.id, { success: true });
+    };
+    run = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'ping' }, { command: 'take_screenshot' }] }), client, { isRunning: async () => true });
+    assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'ping', 'take_screenshot', 'order off', 'end'], 'lockstep still ends');
+    assert.match(run.heldOrder, /^not let go: (CS0103: resident not found|Main thread timeout)$/);
+    assert.equal(run.passed, true, 'the steps\' verdict stands');
+  }
+});
+
+test('a server stopped mid-way through a held run closes the order gate', { timeout: 20000 }, async (t) => {
+  startRecording();
+  let hung = null;
+  answer = (request, socket) => {
+    if (request.method === 'game_state') {
+      hung = () => reply(socket, request.id, { success: true });
+      return;
+    }
+    reply(socket, request.id, { success: true });
+  };
+  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+  const scriptPath = await writeScript(t, { hold: true, steps: [{ command: 'game_state' }, { command: 'take_screenshot' }] });
+  const running = cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'run_test_script', arguments: { script: scriptPath } } }, { signal }));
+  await until(() => hung, t, running);
+
+  const quiet = t.mock.method(console, 'error', () => {});
+  let atExit = null;
+  await shutdownServer('SIGTERM', { exit: () => { atExit = requests.map(orderLine); } });
+  quiet.mock.restore();
+  assert.deepEqual(atExit.slice(0, 4), ['begin', 'order on', 'game_state', 'order off'], 'the step in flight dropped, then the gate closed before the exit');
+  hung();
+  await running;
 });
 
 test('placeholders are filled from args and declared defaults, nested params included, keeping types', async (t) => {
@@ -1141,15 +1266,16 @@ test('run_test_script refuses args that are not an object', async (t) => {
   assert.equal(response.content[0].text, 'Error: run_test_script: args must be an object, got "level=4"');
 });
 
-const printed = (reply) => JSON.stringify(reply, null, 2).length;
+const printed = (reply) => JSON.stringify(reply).length;
 
-test('the reply previews each step\'s result in 300 characters, flagging a cut one', async (t) => {
+test('the reply lists only the failed steps, each previewed in 300 characters, a cut one flagged', async (t) => {
   startRecording();
   const long = 'x'.repeat(2000);
-  answer = (request, socket) => reply(socket, request.id, request.method === 'ping'
-    ? { success: true, pong: true }
-    : { success: true, resultSet: true, result: long });
+  answer = (request, socket) => (request.method === 'ping'
+    ? reply(socket, request.id, { success: true, pong: true })
+    : fail(socket, request.id, long));
   const scriptPath = await writeScript(t, {
+    continueOnFailure: true,
     steps: [{ command: 'ping' }, { command: 'execute_code', params: { code: 'x' } }],
   });
   const full = await runTestScript(scriptPath, client);
@@ -1157,13 +1283,16 @@ test('the reply previews each step\'s result in 300 characters, flagging a cut o
 
   const compact = await compactTestScriptReply(full, { script: scriptPath, dir });
   assert.equal(STEP_PREVIEW_MAX_CHARS, 300);
-  assert.deepEqual(compact.results[0], { step: 1, command: 'ping', passed: true, preview: '{"success":true,"pong":true}' });
-  const cut = compact.results[1];
-  assert.equal(cut.passed, true);
-  assert.equal(cut.truncated, true);
+  assert.equal(compact.results.length, 1, 'the passing step is counted, not listed');
+  assert.deepEqual([compact.totalSteps, compact.successfulSteps, compact.failedSteps], [2, 1, 1]);
+  const cut = compact.results[0];
+  assert.deepEqual([cut.step, cut.command, cut.passed, cut.truncated], [2, 'execute_code', false, true]);
   assert.equal(cut.preview.length, STEP_PREVIEW_MAX_CHARS);
-  assert.ok(JSON.stringify(full.results[1].result).startsWith(cut.preview));
+  assert.ok(full.results[1].error.startsWith(cut.preview));
   assert.equal(compact.omitted, undefined);
+  assert.equal(compact.description, undefined);
+  assert.equal(compact.failures, undefined, 'the failed steps replace the failures list');
+  assert.equal(full.failures.length, 1, 'resultsFile keeps the failures');
 });
 
 test('resultsFile holds the whole run, every step\'s full result included', async (t) => {
@@ -1180,7 +1309,7 @@ test('resultsFile holds the whole run, every step\'s full result included', asyn
   const compact = await compactTestScriptReply(full, { script: scriptPath, dir, now: () => Date.UTC(2026, 10, 2, 9, 30, 15, 123) });
   assert.equal(compact.resultsFile, path.join(dir, 'script-2026-11-02T09-30-15-123Z.json'));
   assert.deepEqual(JSON.parse(await readFile(compact.resultsFile, 'utf-8')), JSON.parse(JSON.stringify(full)));
-  assert.equal(compact.cleanup[0].truncated, true, 'cleanup steps are previewed the same way');
+  assert.deepEqual(compact.cleanup, [], 'a passing cleanup step is not listed');
 });
 
 test('a run that could not write its results file says why and still answers', async (t) => {
@@ -1192,7 +1321,7 @@ test('a run that could not write its results file says why and still answers', a
   const compact = await compactTestScriptReply(full, { script: 'x', dir: blocker });
   assert.equal(compact.resultsFile, undefined);
   assert.match(compact.resultsFileError, /the full results could not be written/);
-  assert.equal(compact.results.length, 1);
+  assert.deepEqual(compact.results, []);
 });
 
 test('a failing step\'s preview opens with the unmet expectation or the error\'s first lines', async (t) => {
@@ -1217,7 +1346,7 @@ test('a failing step\'s preview opens with the unmet expectation or the error\'s
   assert.equal(compact.results[1].passed, false);
   assert.ok(compact.results[1].preview.startsWith('Main thread timeout\nat MainThreadDispatcher\n'));
   assert.equal(compact.results[1].truncated, true);
-  assert.deepEqual(compact.failures, full.failures, 'failures pass through unchanged');
+  assert.equal(compact.failures, undefined);
 });
 
 test('a run with no failures stays small however large its results', async (t) => {
@@ -1235,9 +1364,9 @@ test('a run with no failures stays small however large its results', async (t) =
   assert.equal(compact.omitted, undefined);
 });
 
-function syntheticRun({ steps = 20, eventChars = 0, checksChars = 0, logChars = 0 } = {}) {
-  const results = Array.from({ length: steps }, (_, i) => (i === 0
-    ? { step: 1, command: 'execute_code', success: false, error: 'boom '.repeat(100) }
+function syntheticRun({ steps = 20, failed = 1, eventChars = 0, checksChars = 0, logChars = 0 } = {}) {
+  const results = Array.from({ length: steps }, (_, i) => (i < failed
+    ? { step: i + 1, command: 'execute_code', success: false, error: 'boom '.repeat(100) }
     : { step: i + 1, command: 'ping', success: true, result: { text: 'p'.repeat(1000) } }));
   const report = {
     scenario: 'level-run',
@@ -1259,46 +1388,53 @@ function syntheticRun({ steps = 20, eventChars = 0, checksChars = 0, logChars = 
   };
 }
 
-test('an over-long reply sheds previews, then logs, then the report\'s bulky fields, the report and the step list', async (t) => {
+test('an over-long reply sheds the failed steps\' previews, then logs, then the report\'s bulky fields, the report and the failed steps', async (t) => {
   const dir = await tempDir(t);
-  assert.equal(TEST_REPLY_MAX_CHARS, 40000);
+  assert.equal(REPLY_MAX_CHARS, 20000);
 
-  const fits = await compactTestScriptReply(syntheticRun(), { dir, maxChars: 20000 });
+  const fits = await compactTestScriptReply(syntheticRun(), { dir });
   assert.equal(fits.omitted, undefined);
-  assert.ok(fits.results[1].preview);
+  assert.equal(fits.results.length, 1);
+  assert.ok(fits.results[0].preview.startsWith('boom'), 'the failing step keeps its preview');
 
-  const passingCut = await compactTestScriptReply(syntheticRun(), { dir, maxChars: 4000 });
-  assert.ok(passingCut.results[0].preview.startsWith('boom'), 'the failing step keeps its preview');
-  assert.equal(passingCut.results[1].preview, undefined);
-  assert.match(passingCut.omitted, /^Left out to fit 4000 characters: the previews of passing steps; resultsFile has them$/);
+  const previewsCut = await compactTestScriptReply(syntheticRun(), { dir, maxChars: 400 });
+  assert.deepEqual(previewsCut.results, [{ step: 1, command: 'execute_code', passed: false }]);
+  assert.match(previewsCut.omitted, /^Left out to fit 400 characters: the failed steps' previews; resultsFile has them$/);
 
-  const allCut = await compactTestScriptReply(syntheticRun(), { dir, maxChars: 2000 });
-  assert.deepEqual(allCut.results[0], { step: 1, command: 'execute_code', passed: false });
-  assert.match(allCut.omitted, /: every step preview;/);
-
-  const bigLogs = await compactTestScriptReply(syntheticRun({ eventChars: 2000, logChars: 50000 }), { dir });
+  const bigLogs = await compactTestScriptReply(syntheticRun({ eventChars: 2000, logChars: 30000 }), { dir });
   assert.equal(bigLogs.logs, undefined);
   assert.equal(bigLogs.report.events.length, 200, 'the report stays whole while dropping the logs is enough');
-  assert.match(bigLogs.omitted, /: every step preview, logs;/);
+  assert.match(bigLogs.omitted, /: the failed steps' previews, logs;/);
 
   const bigReport = await compactTestScriptReply(syntheticRun({ eventChars: 40000, logChars: 3000 }), { dir });
   assert.equal(bigReport.logs, undefined);
   assert.deepEqual(Object.keys(bigReport.report), ['scenario', 'passed', 'outcome', 'checks', 'note']);
   assert.equal(bigReport.report.checks[0].name, 'reachedExit');
-  assert.match(bigReport.omitted, /: every step preview, logs, report\.events, report\.stuck, report\.grid, report\.longText;/);
-  assert.ok(printed(bigReport) <= TEST_REPLY_MAX_CHARS);
+  assert.match(bigReport.omitted, /: the failed steps' previews, logs, report\.events, report\.stuck, report\.grid, report\.longText;/);
+  assert.ok(printed(bigReport) <= REPLY_MAX_CHARS);
 
   const hugeChecks = await compactTestScriptReply(syntheticRun({ eventChars: 2000, checksChars: 50000 }), { dir });
   assert.equal(hugeChecks.report, undefined);
-  assert.match(hugeChecks.omitted, /: every step preview, report;/);
-  assert.equal(hugeChecks.results.length, 20);
+  assert.match(hugeChecks.omitted, /: the failed steps' previews, report;/);
+  assert.equal(hugeChecks.results.length, 1);
 
-  const manySteps = await compactTestScriptReply(syntheticRun({ steps: 1000 }), { dir });
+  const manySteps = await compactTestScriptReply(syntheticRun({ steps: 1000, failed: 1000 }), { dir });
   assert.equal(manySteps.results, undefined);
-  assert.match(manySteps.omitted, /the per-step list/);
+  assert.match(manySteps.omitted, /the failed steps; resultsFile has them$/);
   assert.equal(manySteps.passed, false);
-  assert.ok(printed(manySteps) <= TEST_REPLY_MAX_CHARS);
+  assert.ok(printed(manySteps) <= REPLY_MAX_CHARS);
   assert.equal(JSON.parse(await readFile(manySteps.resultsFile, 'utf-8')).results.length, 1000);
+});
+
+test('a run still over the bound once every step is shed keeps resultsFile through the reply cut', async (t) => {
+  const dir = await tempDir(t);
+  const run = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`extra${i}`, 'x'.repeat(1000)]));
+  Object.assign(run, syntheticRun({ steps: 1000, failed: 1000 }));
+  const compact = await compactTestScriptReply(run, { dir });
+  assert.ok(printed(compact) > REPLY_MAX_CHARS);
+  const reply = JSON.parse(await replyText('run_test_script', compactReply('run_test_script', compact), { files: { dir } }));
+  assert.ok(reply.cut);
+  assert.equal(reply.resultsFile, compact.resultsFile);
 });
 
 test('an array of reports is trimmed report by report', async (t) => {
@@ -1378,7 +1514,7 @@ test('a script refused before it ran answers as it was, with no results file', a
   assert.equal(await compactTestScriptReply(refused, { dir: await tempDir(t) }), refused);
 });
 
-test('run_test_script answers with previews and a results file in the results directory', async (t) => {
+test('run_test_script answers in compact JSON with the failed steps and a results file in the results directory', async (t) => {
   startRecording();
   answer = (request, socket) => reply(socket, request.id, { success: true, resultSet: true, result: 'q'.repeat(1000) });
   const scriptPath = await writeScript(t, { steps: [{ command: 'execute_code', params: { code: 'x' } }] });
@@ -1390,7 +1526,9 @@ test('run_test_script answers with previews and a results file in the results di
   assert.equal(path.dirname(testResultsDir()), TEST_RESULTS_SCRATCH);
   assert.equal(path.dirname(payload.resultsFile), testResultsDir());
   assert.match(path.basename(payload.resultsFile), /^script-\d{4}-\d{2}-\d{2}T[\d-]+Z\.json$/);
-  assert.equal(payload.results[0].truncated, true);
+  assert.deepEqual(payload.results, [], 'a passing step is counted, not listed');
+  assert.equal(payload.successfulSteps, payload.totalSteps);
+  assert.equal(response.content[0].text, JSON.stringify(payload));
   const saved = JSON.parse(await readFile(payload.resultsFile, 'utf-8'));
   assert.equal(saved.results[0].result.result, 'q'.repeat(1000));
   assert.ok(saved.logs, 'the file carries the logs too');

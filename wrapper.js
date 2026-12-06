@@ -7,7 +7,8 @@ import os from 'os';
 import { fileURLToPath } from 'url';
 import path from 'path';
 
-import { INSTANCE_HELP_RE, INSTANCE_ID_ENV, INSTANCE_PROBE_TIMEOUT_MS, INSTANCE_STOP_TIMEOUT_MS, SESSION_ID_RE, instanceConfig } from './lib/instance.js';
+import { withoutVanishedTempDirs } from './lib/command-line.js';
+import { INSTANCE_HELP_RE, INSTANCE_ID_ENV, INSTANCE_PROBE_TIMEOUT_MS, INSTANCE_STOP_TIMEOUT_MS, claudeSession, instanceConfig, ownInstanceSessionProblem } from './lib/instance.js';
 import { goneInstanceMarker, removeSessionStores } from './lib/session-stores.js';
 import { WRAPPER_CODE_FILES, changedSince } from './lib/stale-code.js';
 
@@ -53,7 +54,7 @@ const SERVER_INFO = { name: 'unity-inspector-mcp', version: '1.0.0' };
 
 const RESTART_TOOL = {
   name: "restart_server",
-  description: "Restart the Unity Inspector MCP server to pick up code changes in index.js. Use after modifying the MCP server source.",
+  description: "Restart the Unity Inspector MCP server, loading its code afresh and dropping its connection to the game.",
   inputSchema: { type: "object", properties: {} },
 };
 
@@ -655,6 +656,7 @@ async function waitForServerGone(identity, from, graceMs, ending) {
 function runInstanceCommand(config, args, [verb, doing, done], since) {
   const result = spawnSync(config.launchCommand, args, {
     stdio: 'ignore',
+    env: withoutVanishedTempDirs(),
     timeout: INSTANCE_STOP_TIMEOUT_MS,
   });
   if (result.error?.code === 'ETIMEDOUT') {
@@ -724,6 +726,7 @@ function claimedChild(claimFile) {
 function instanceModeProblem(config) {
   const help = spawnSync(config.launchCommand, [...config.leadingArgs, '--help'], {
     encoding: 'utf8',
+    env: withoutVanishedTempDirs(),
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: INSTANCE_PROBE_TIMEOUT_MS,
   });
@@ -795,18 +798,9 @@ async function reapOwnInstance({ id, owner }, claimFile) {
 }
 
 function mintInstanceId() {
-  const session = String(process.env.CLAUDE_SESSION_ID ?? '').trim();
-  if (!session) {
-    return { id: null, refusal: `wrapper.js ${OWN_INSTANCE_FLAG} mints its instance id from CLAUDE_SESSION_ID, which is not set` };
-  }
-  if (!SESSION_ID_RE.test(session)) {
-    return { id: null, refusal: `wrapper.js ${OWN_INSTANCE_FLAG} mints its instance id from CLAUDE_SESSION_ID, and ${JSON.stringify(session)} does not match ${SESSION_ID_RE}` };
-  }
-  const id = `${session}-${randomBytes(4).toString('hex')}`;
-  if (!SESSION_ID_RE.test(id)) {
-    return { id: null, refusal: `wrapper.js ${OWN_INSTANCE_FLAG} cannot mint an instance id from CLAUDE_SESSION_ID ${JSON.stringify(session)}: with its 9-character suffix it would not match ${SESSION_ID_RE}` };
-  }
-  return { id, refusal: null };
+  const problem = ownInstanceSessionProblem();
+  if (problem) return { id: null, refusal: `wrapper.js ${OWN_INSTANCE_FLAG} cannot start: ${problem}` };
+  return { id: `${claudeSession().raw}-${randomBytes(4).toString('hex')}`, refusal: null };
 }
 
 function handOverInstanceId() {

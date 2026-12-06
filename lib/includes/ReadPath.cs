@@ -58,7 +58,10 @@
     private static readonly Dictionary<Type, object> presetDefaults = new Dictionary<Type, object>();
     private static readonly Dictionary<string, List<Type>> typesByName = new Dictionary<string, List<Type>>();
     private static readonly HashSet<System.Reflection.Assembly> indexed = new HashSet<System.Reflection.Assembly>();
+    private static readonly Dictionary<System.Reflection.Assembly, string> assemblyNames = new Dictionary<System.Reflection.Assembly, string>();
     private static readonly string[] PresetKinds = { "hero", "special", "melee", "passive", "customObject" };
+    private const string HeldAudioSlot = "UnityInspector.HeldAudio.Resident";
+    private static readonly string[] HeldAudioReads = { "get_isPlaying", "get_time", "get_timeSamples" };
     private static Dictionary<Type, UnityEngine.Object[]> batch;
     private static int mainThread;
     private static readonly Dictionary<Type, TrackedSet> tracked = new Dictionary<Type, TrackedSet>();
@@ -669,6 +672,18 @@
             throw new ReadPathException("Event method \"" + text + "\" is ambiguous; name one overload: " + string.Join(", ", overloads.ToArray()));
         }
         System.Reflection.MethodInfo only = found[0];
+        Type owner = only.DeclaringType;
+        // Patching an open generic method ends the game natively
+        // Mono compiles one body for every instantiation whose type arguments are all reference types
+        string compiled = only.ContainsGenericParameters ? "whose code is compiled per instantiation of type parameters the name leaves open, so no patch sees the named form alone"
+            : type.ContainsGenericParameters ? "named on " + GenericName(type) + " with its type parameters left open, which no instance is"
+            : owner.IsGenericType && owner.GetGenericArguments().All(argument => !argument.IsValueType) ? "whose code is compiled once for every instantiation of " + GenericName(owner) + " with reference-type arguments, so no patch sees the named form alone"
+            : null;
+        if (compiled != null)
+        {
+            throw new ReadPathException("Event method \"" + text + "\" is " + owner + "." + only.Name + ", " + compiled
+                + "; an event records a method of a non-generic type, or of a closed generic type with a value-type argument, named on that type or on a type deriving from it");
+        }
         if (only.IsAbstract) throw new ReadPathException("Event method \"" + text + "\" is abstract, so it cannot be patched");
         bool bodyless;
         try
@@ -689,6 +704,11 @@
         string error;
         Type named = FindType(head.Substring(0, head.LastIndexOf('.')), out error);
         return named == null || !method.DeclaringType.IsAssignableFrom(named) ? method.DeclaringType : named;
+    }
+
+    public static Type EventFilter(System.Reflection.MethodBase method, Type named)
+    {
+        return method.IsStatic || named == method.DeclaringType ? null : named;
     }
 
     public static object Snapshot(object raw)
@@ -773,8 +793,20 @@
         string error;
         Type type = FindType(typeName, out error);
         if (type == null) throw Fail(name, of, path, error);
+        if (type.ContainsGenericParameters)
+        {
+            string generic = GenericName(type);
+            throw Fail(name, of, path, generic + " is a generic type with no type arguments: name a closed one, " + generic + "["
+                + string.Join(",", Enumerable.Repeat("<type argument>", type.GetGenericArguments().Length).ToArray()) + "], each argument a full type name from mscorlib or " + generic + "'s assembly");
+        }
         if (of.StartsWith("find:", StringComparison.Ordinal) && !typeof(UnityEngine.Object).IsAssignableFrom(type)) throw Fail(name, of, path, type.FullName + " is not a UnityEngine.Object type, so it has no live objects to find");
         return type;
+    }
+
+    private static string GenericName(Type type)
+    {
+        Type definition = type.IsGenericType ? type.GetGenericTypeDefinition() : type;
+        return definition.FullName ?? definition.Name;
     }
 
     private static Type FindType(string typeName, out string error)
@@ -887,7 +919,32 @@
             if (string.IsNullOrEmpty(source)) source = GeneratedFrom(type.Name);
             type = type.DeclaringType;
         }
-        return (type.Name + "." + (string.IsNullOrEmpty(source) ? method.Name : source).TrimStart('.')).Replace("<", "").Replace(">", "");
+        string name = string.IsNullOrEmpty(source) ? method.Name : source;
+        name = name.Substring(name.LastIndexOf('>') + 1);
+        return CallerType(type) + "." + name.Substring(name.LastIndexOf('.') + 1).Replace("<", "");
+    }
+
+    // A script's assembly is named per compile, so a script type goes by its full name alone
+    private static string CallerType(Type type)
+    {
+        if (type.IsGenericType && !type.IsGenericTypeDefinition) type = type.GetGenericTypeDefinition();
+        string name = type.Name;
+        Type outer = type;
+        while (outer.DeclaringType != null)
+        {
+            outer = outer.DeclaringType;
+            name = outer.Name + "+" + name;
+        }
+        if (!string.IsNullOrEmpty(outer.Namespace)) name = outer.Namespace + "." + name;
+        name = name.Replace("<", "").Replace(">", "");
+        if (type.Assembly is System.Reflection.Emit.AssemblyBuilder) return name;
+        string assembly;
+        if (!assemblyNames.TryGetValue(type.Assembly, out assembly))
+        {
+            assembly = type.Assembly.GetName().Name;
+            assemblyNames[type.Assembly] = assembly;
+        }
+        return assembly + ":" + name;
     }
 
     private static string GeneratedFrom(string name)
@@ -899,15 +956,37 @@
     public static void ResolveCaller(string frame)
     {
         string text = frame ?? "";
-        int dot = text.IndexOf('.');
-        if (dot <= 0 || dot == text.Length - 1) throw new ReadPathException("Caller \"" + text + "\" must be Type.Method");
-        string typeName = text.Substring(0, dot);
+        int colon = text.IndexOf(':');
+        string body = text.Substring(colon + 1);
+        int dot = body.LastIndexOf('.');
+        if (colon == 0 || dot <= 0 || dot == body.Length - 1) throw new ReadPathException("Caller \"" + text + "\" must be Assembly:Namespace.Type.Method, or Namespace.Type.Method for a type a script compiled");
+        string typeName = body.Substring(0, dot);
         List<Type> dynamicTypes = ScriptTypes();
-        List<Type> types = TypesNamed(typeName, dynamicTypes).Where(type => type.DeclaringType == null || !type.Name.StartsWith("<", StringComparison.Ordinal)).ToList();
+        List<Type> types = new List<Type>();
+        if (colon > 0)
+        {
+            string assemblyName = text.Substring(0, colon);
+            foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                if (assembly is System.Reflection.Emit.AssemblyBuilder || assembly.GetName().Name != assemblyName) continue;
+                try
+                {
+                    Type found = assembly.GetType(typeName, false);
+                    if (found != null) types.Add(found);
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+        else types.AddRange(dynamicTypes.Where(type => type.FullName == typeName));
         if (types.Count == 0)
         {
-            throw new ReadPathException("Caller \"" + text + "\": no loaded type is named " + typeName + "; closest types: "
-                + string.Join(", ", Closest(typesByName.Keys.Concat(dynamicTypes.Select(type => type.Name)), typeName)));
+            string shortName = typeName.Substring(System.Math.Max(typeName.LastIndexOf('.'), typeName.LastIndexOf('+')) + 1);
+            List<string> named = TypesNamed(shortName, dynamicTypes).Where(type => !type.Name.StartsWith("<", StringComparison.Ordinal)).Select(type => CallerType(type)).ToList();
+            throw new ReadPathException("Caller \"" + text + "\": " + (colon > 0 ? "no loaded assembly named " + text.Substring(0, colon) + " has a type " : "no type a script compiled is named ") + typeName + "; "
+                + (named.Count > 0 ? "types of that name: " + string.Join(", ", named.Distinct().ToArray())
+                    : "closest types: " + string.Join(", ", Closest(typesByName.Keys.Concat(dynamicTypes.Select(type => type.Name)), shortName))));
         }
         List<string> frames = new List<string>();
         Stack<Type> pending = new Stack<Type>(types);
@@ -931,9 +1010,8 @@
             {
             }
         }
-        string closest = frames.Count > 0 ? "closest: " + string.Join(", ", Closest(frames, text))
-            : "closest types: " + string.Join(", ", Closest(typesByName.Keys.Concat(dynamicTypes.Select(type => type.Name)).Where(name => name != typeName), typeName));
-        throw new ReadPathException("Caller \"" + text + "\": " + typeName + " declares no method, coroutine or lambda the recorder names " + text.Substring(dot + 1) + "; " + closest);
+        string closest = frames.Count > 0 ? "closest: " + string.Join(", ", Closest(frames, text)) : typeName + " declares no methods";
+        throw new ReadPathException("Caller \"" + text + "\": " + typeName + " declares no method, coroutine or lambda the recorder names " + body.Substring(dot + 1) + "; " + closest);
     }
 
     private static IEnumerable<Type> TypesOf(System.Reflection.Assembly assembly)
@@ -1191,13 +1269,13 @@
             {
                 int row = segment.Row;
                 int column = segment.Column;
-                if (type.IsArray && type.GetArrayRank() == 2) get = o => ((Array)o).GetValue(row, column);
+                if (type.IsArray && type.GetArrayRank() == 2) get = o => row < ((Array)o).GetLength(0) && column < ((Array)o).GetLength(1) ? ((Array)o).GetValue(row, column) : null;
                 else get = Missing;
             }
             else if (segment.Index >= 0 && typeof(System.Collections.IList).IsAssignableFrom(type))
             {
                 int index = segment.Index;
-                get = o => ((System.Collections.IList)o)[index];
+                get = o => index < ((System.Collections.IList)o).Count ? ((System.Collections.IList)o)[index] : null;
             }
             else if (segment.Call)
             {
@@ -1265,7 +1343,15 @@
         else il.Emit(isStatic || type.IsValueType ? System.Reflection.Emit.OpCodes.Call : System.Reflection.Emit.OpCodes.Callvirt, getter);
         if (result.IsValueType) il.Emit(System.Reflection.Emit.OpCodes.Box, result);
         il.Emit(System.Reflection.Emit.OpCodes.Ret);
-        return (Func<object, object>)method.CreateDelegate(typeof(Func<object, object>));
+        Func<object, object> native = (Func<object, object>)method.CreateDelegate(typeof(Func<object, object>));
+        int held = getter != null && getter.DeclaringType == typeof(AudioSource) ? Array.IndexOf(HeldAudioReads, getter.Name) : -1;
+        if (held < 0) return native;
+        return o =>
+        {
+            object[] state = System.AppDomain.CurrentDomain.GetData(HeldAudioSlot) as object[];
+            Func<object, object>[] readers = state != null && state.Length > 3 ? state[3] as Func<object, object>[] : null;
+            return readers == null ? native(o) : readers[held](o);
+        };
     }
 
     private static System.Reflection.MemberInfo FindMember(Type type, string name)
@@ -1683,6 +1769,9 @@
             return unity == null ? null : type.Name + "#" + unity.GetInstanceID().ToString(Invariant);
         }
         if (raw is Type) return ((Type)raw).FullName;
+        // Its fields hold the game instance's own mod folder and config paths
+        UnityModManagerNet.UnityModManager.ModEntry mod = raw as UnityModManagerNet.UnityModManager.ModEntry;
+        if (mod != null) return "ModEntry:" + (mod.Info == null ? "" : mod.Info.Id);
         if (type.FullName == "BroMakerLib.Loggers.IssueEntry") raw = IssueOf(raw, 0);
         if (raw is TakeIssue)
         {

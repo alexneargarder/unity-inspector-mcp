@@ -1008,7 +1008,16 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nif (m != null) System.AppDomain.CurrentDomain.SetData(\"uimtest.menu\", m.Index);\nreturn m == null ? \"no main menu\" : \"menu index \" + m.Index + \" active=\" + m.MenuActive + \" input \" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.2f ? \"open\" : \"closed\");"
+        "code": "// #include LevelSeed\n"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nif (m != null) System.AppDomain.CurrentDomain.SetData(\"uimtest.menu\", m.Index);\nreturn m == null ? \"no main menu\" : \"menu index \" + m.Index + \" active=\" + m.MenuActive + \" input \" + (LevelSeed.LevelTime() - Menu.LastInputTime >= 0.2f ? \"open\" : \"closed\");"
       },
       "until": {
         "timeout": 60,
@@ -1038,7 +1047,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nint before = (int)d.GetData(\"uimtest.menu\");\nif (m.Index == before) return \"menu still at \" + m.Index;\nif (UnityEngine.Time.time - Menu.LastInputTime < 0.2f) return \"menu moved from \" + before + \" to \" + m.Index + \", input closed\";\nd.SetData(\"uimtest.menu\", null);\nreturn \"menu moved from \" + before + \" to \" + m.Index + \", input open\";"
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nint before = (int)d.GetData(\"uimtest.menu\");\nif (m.Index == before) return \"menu still at \" + m.Index;\nif (LevelSeed.LevelTime() - Menu.LastInputTime < 0.2f) return \"menu moved from \" + before + \" to \" + m.Index + \", input closed\";\nd.SetData(\"uimtest.menu\", null);\nreturn \"menu moved from \" + before + \" to \" + m.Index + \", input open\";"
       },
       "until": {
         "timeout": 20,
@@ -1064,7 +1073,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nstring p = \"\";\nfor (int i = 0; i < 4; i++) if (HeroController.IsPlaying(i)) p += i;\nreturn (m == null ? \"no main menu\" : \"menu index \" + m.Index + \" active=\" + m.MenuActive) + (p.Length == 0 ? \" nobody playing\" : \" playing \" + p) + \" input \" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.05f ? \"open\" : \"closed\");"
+        "code": "var m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nstring p = \"\";\nfor (int i = 0; i < 4; i++) if (HeroController.IsPlaying(i)) p += i;\nreturn (m == null ? \"no main menu\" : \"menu index \" + m.Index + \" active=\" + m.MenuActive) + (p.Length == 0 ? \" nobody playing\" : \" playing \" + p) + \" input \" + (LevelSeed.LevelTime() - Menu.LastInputTime >= 0.05f ? \"open\" : \"closed\");"
       },
       "until": {
         "timeout": 20,
@@ -1091,7 +1100,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var w = UnityEngine.Object.FindObjectOfType<WorldMapOrArcadeMenu>();\nreturn \"campaign menu active=\" + (w != null && w.MenuActive) + \" menu input ready=\" + (UnityEngine.Time.time - Menu.LastInputTime >= 0.05f);"
+        "code": "var w = UnityEngine.Object.FindObjectOfType<WorldMapOrArcadeMenu>();\nreturn \"campaign menu active=\" + (w != null && w.MenuActive) + \" menu input ready=\" + (LevelSeed.LevelTime() - Menu.LastInputTime >= 0.05f);"
       },
       "until": {
         "timeout": 20,

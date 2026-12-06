@@ -3138,6 +3138,7 @@ public class AnimationCapture : MonoBehaviour
 
     // #include PlainBackdrop
     // #include SceneCrop
+    // #include OpaqueOrder
     // #include LiveClaim
     // #include FreshPool
     // #include PhaseClock

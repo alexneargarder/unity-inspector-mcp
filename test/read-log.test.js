@@ -595,17 +595,20 @@ test('read_log refuses a filter that is not a string, and reads a null one as no
   assert.equal((await readLog({ filter: null })).returnedLines, 3);
 });
 
-test('read_log caps its text at 64KB, keeping the newest lines and saying how many it dropped', async (t) => {
+test('read_log caps its read at 64KB, keeping the newest lines and saying how many it dropped, and its reply at the newest whole lines', async (t) => {
   await withLog(t, numbered(1433, 'x'.repeat(95)));
 
   const result = await readLog({ lines: 1433 });
-  assert.ok(Buffer.byteLength(result.content) <= 64 * 1024, `content was ${Buffer.byteLength(result.content)} bytes`);
   assert.equal(result.truncated, true);
   assert.equal(result.returnedLines + result.droppedLines, 1433);
   assert.ok(result.droppedLines > 0);
-  assert.ok(result.content.endsWith(`${'x'.repeat(95)} 1433`), 'the newest line is kept');
-  assert.equal(result.content.split('\n').length, result.returnedLines);
   assert.match(result.message, new RegExp(`${result.droppedLines} earlier lines dropped`));
+  const read = await fs.readFile(result.cut.file, 'utf8');
+  assert.ok(Buffer.byteLength(read) <= 64 * 1024, `the read was ${Buffer.byteLength(read)} bytes`);
+  assert.equal(read.split('\n').length, result.returnedLines);
+  assert.ok(read.endsWith(`\n${result.content}`), 'the reply keeps whole lines from the end of the read');
+  assert.ok(result.content.endsWith(`${'x'.repeat(95)} 1433`), 'the newest line is kept');
+  assert.deepEqual(result.cut.fields, [{ at: '$.content', keptChars: result.content.length, of: read.length }]);
 
   const small = await readLog({ lines: 10 });
   assert.equal(small.truncated, undefined, 'a reply under the cap is not flagged');

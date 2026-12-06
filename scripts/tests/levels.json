@@ -1180,7 +1180,16 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var s = UnityEngine.Object.FindObjectOfType<SkippableCutsceneControl>();\nif (s == null) return \"no skippable cutscene\";\nfloat left = s.startTime + s.delayBeforeSkippable - UnityEngine.Time.time;\nreturn left < 0f ? \"cutscene skippable\" : \"waiting: \" + left + \" s before the cutscene takes a skip\";"
+        "code": "// #include LevelSeed\n"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var s = UnityEngine.Object.FindObjectOfType<SkippableCutsceneControl>();\nif (s == null) return \"no skippable cutscene\";\nfloat left = s.startTime + s.delayBeforeSkippable - LevelSeed.LevelTime();\nreturn left < 0f ? \"cutscene skippable\" : \"waiting: \" + left + \" s before the cutscene takes a skip\";"
       },
       "until": {
         "timeout": 20,
@@ -1252,7 +1261,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var s = UnityEngine.Object.FindObjectOfType<SkippableCutsceneControl>();\nif (s == null) return \"no skippable cutscene\";\nfloat left = s.startTime + s.delayBeforeSkippable - UnityEngine.Time.time;\nreturn left < 0f ? \"cutscene skippable\" : \"waiting: \" + left + \" s before the cutscene takes a skip\";"
+        "code": "var s = UnityEngine.Object.FindObjectOfType<SkippableCutsceneControl>();\nif (s == null) return \"no skippable cutscene\";\nfloat left = s.startTime + s.delayBeforeSkippable - LevelSeed.LevelTime();\nreturn left < 0f ? \"cutscene skippable\" : \"waiting: \" + left + \" s before the cutscene takes a skip\";"
       },
       "until": {
         "timeout": 20,

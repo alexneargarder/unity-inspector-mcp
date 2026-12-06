@@ -2,13 +2,15 @@ import { LAUNCH_RECORDS_SCRATCH, NOT_WSL, NO_OP_LAUNCH_CMD } from './support/ses
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs/promises';
-import { execFileSync, spawn } from 'child_process';
-import { existsSync } from 'fs';
+import { execFileSync, spawn, spawnSync } from 'child_process';
+import { existsSync, readFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
+import { fileURLToPath } from 'url';
 
-import { STUB_GAME_ROOT, fakeInspector, instanceListJsonl, seedInstanceDir, useStubLauncher, writeStubStopCommand } from './support/stub-launcher.js';
+import { STUB_GAME_ROOT, fakeInspector, instanceListJsonl, seedInstanceDir, useStubLauncher, writeEndpointRecord, writeStubStopCommand } from './support/stub-launcher.js';
 import { conditionalProcReader, fakeFileSystem, fakeProcReader } from './support/fake-proc.js';
+import { reply, startStubServer } from './support/stub-server.js';
 import { cancelAtEnd, until } from './support/until.js';
 
 const isLinux = process.platform === 'linux';
@@ -21,6 +23,7 @@ const { instanceDir, launcher, stagePath } = await useStubLauncher({ session: SE
 const {
   activeTarget,
   adoptRunningInstance,
+  buildToolList,
   configureLaunchTiming,
   discoverInstancesRoot,
   handleToolCall,
@@ -35,9 +38,10 @@ const {
   userGame,
 } = await import('../index.js');
 const INSTANCE_BUDGET_CEILING_MS = configureLaunchTiming().instanceBudgetMs;
+const LAUNCH_POLL_CEILING_MS = configureLaunchTiming().launchPollMs;
 const { LINUX_GAME_COMM, forgetGameDataLocations, gameDataLocations, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, lastSpawnOptions, parseStatStartTicks, resetInstanceModeProbe, setCommandSpawner, setKillSignaler, setProcReader, setStderrDrainProgram } = await import('../lib/game-process.js');
 const { launchOutputFile, launchRecordFile } = await import('../lib/session-stores.js');
-const { INSTANCE_PROBE_TIMEOUT_MS } = await import('../lib/instance.js');
+const { INSTANCE_PROBE_TIMEOUT_MS, claudeSession, ownInstanceSessionProblem, sessionFolder, sessionInstanceId } = await import('../lib/instance.js');
 const { forgetLaunchRecords, launchRecordsWritten } = await import('../lib/launch-record.js');
 
 const inspector = await fakeInspector();
@@ -75,7 +79,7 @@ beforeEach(async () => {
   process.env.CLAUDE_SESSION_ID = SESSION;
   await fs.rm(instanceDir, { recursive: true, force: true });
   await fs.rm(callsLog, { force: true });
-  for (const name of ['cap-refusals', 'launch-fails', 'skip-port', 'slow-launch', 'slow-fail', 'stderr-only', 'decoy-port', 'bad-port', 'list-fails-after', 'list.json', 'stop-leaves-survivor', 'user-game-stopped', 'owner-at-launch', 'slow-help', 'creates-nothing', 'stop-fails', 'help-fails', 'no-instance-mode', 'hang-help', 'create-late', 'launch-terminated', 'stop-refused', 'held-launch', 'cap-refusal-times', 'held-until-stop', 'held-stopped', 'stop-held', 'stop-holding', 'stop-released', 'cap-refusal-pids', 'empties-log', 'port-then-fail', 'port-then-fail-released']) await clearControl(name);
+  for (const name of ['cap-refusals', 'launch-fails', 'skip-port', 'slow-launch', 'slow-fail', 'stderr-only', 'decoy-port', 'bad-port', 'list-fails-after', 'list.json', 'stop-leaves-survivor', 'user-game-stopped', 'owner-at-launch', 'slow-help', 'creates-nothing', 'stop-fails', 'help-fails', 'no-instance-mode', 'hang-help', 'create-late', 'launch-terminated', 'stop-refused', 'held-launch', 'cap-refusal-times', 'held-until-stop', 'held-stopped', 'stop-held', 'stop-holding', 'stop-released', 'cap-refusal-pids', 'empties-log', 'port-then-fail', 'port-then-fail-released', 'help-fails-count', 'needs-tmp']) await clearControl(name);
   await control('allocated-port', String(inspector.port));
 });
 
@@ -107,6 +111,15 @@ const instanceGameOnceLaunched = (pid = 4242) => setProcReader(conditionalProcRe
   extra: { [pid]: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } },
 }));
 
+test('with an instance launcher configured, launch_game and stop_game speak of this session\'s instance', { timeout: 30000, skip: !isLinux }, async () => {
+  await resolveTarget();
+  const tools = await buildToolList();
+  const tool = (name) => tools.find((entry) => entry.name === name);
+  assert.match(tool('launch_game').description, /by default this session's own game instance \(own profile, saves and port\), with steam: true the user's game/);
+  assert.match(tool('launch_game').inputSchema.properties.launchArgs.description, /the instance launch by default, the user's game's with steam: true/);
+  assert.match(tool('stop_game').inputSchema.properties.remove.description, /delete this session's instance/);
+});
+
 test('launch_game starts this session\'s instance and reads the allocated port back', { timeout: 30000, skip: !isLinux }, async (t) => {
   const result = payload(await launch(t));
 
@@ -135,6 +148,47 @@ test('launch_game starts this session\'s instance and reads the allocated port b
     'the launcher is asked for its instance mode, then for where it keeps its instances');
   assert.ok(calls.includes(`instance ${SESSION} launch`), calls.join(' | '));
   assert.ok(!calls.some(call => call.includes('--port')), 'the server never asks for a port');
+});
+
+// A mod whose answer to the launch's scene-load read is `pending`, null once the game's own startup loads are done
+async function startingInspector(t) {
+  const mod = { pending: 'the game is still on its LoadingScreen scene', reads: 0 };
+  const server = await startStubServer((request, socket) => {
+    if (request.method !== 'execute_code') return reply(socket, request.id, {});
+    mod.reads++;
+    reply(socket, request.id, { success: true, result: mod.pending, resultSet: true, output: '' });
+  });
+  t.after(() => server.close());
+  await control('allocated-port', String(server.port));
+  return mod;
+}
+
+test('launch_game answers only once the game\'s own startup scene loads are done', { timeout: 30000, skip: !isLinux }, async (t) => {
+  const mod = await startingInspector(t);
+  const call = launch(t);
+
+  await until(() => mod.reads >= 2, t, call, 'a second scene-load read');
+  mod.pending = null;
+  const result = payload(await call);
+
+  assert.equal(result.success, true, result.message);
+  assert.ok(mod.reads >= 3, `${mod.reads} reads`);
+});
+
+test('a launch whose startup scene loads never settle fails at the instance budget, naming what is pending', { timeout: 30000, skip: !isLinux }, async (t) => {
+  const mod = await startingInspector(t);
+  const instanceBudgetMs = 1500;
+  configureLaunchTiming({ instanceBudgetMs });
+
+  const started = Date.now();
+  const result = payload(await launch(t));
+
+  assert.equal(result.success, false, result.message);
+  assert.equal(result.state, 'unsettled');
+  assert.match(result.message, /The game answers, but its scene loads had not settled after [\d.]+s \(\d+ attempts\): the game is still on its LoadingScreen scene/);
+  assert.match(result.message, /call wait_for_game to keep waiting for it/);
+  assert.ok(Date.now() - started >= instanceBudgetMs, `answered ${Date.now() - started}ms in`);
+  assert.ok(mod.reads >= 2, `${mod.reads} reads`);
 });
 
 test('a launch that finds the instance already running names the game it would have started', { timeout: 30000, skip: !isLinux }, async (t) => {
@@ -238,7 +292,7 @@ test('an instance launch command whose game is seen is waited for no longer than
     when: async () => held.child !== null,
     extra: { 4242: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } },
   }));
-  configureLaunchTiming({ instanceBudgetMs: 300, launchCommandMs: 60000, portWaitMs: 600 });
+  configureLaunchTiming({ instanceBudgetMs: 300, portWaitMs: 600 });
 
   const result = payload(await launch(t));
 
@@ -274,7 +328,7 @@ test('a launch refused at the cap launches again every capPollMs, reading no lis
 test('a cap that never frees ends at capWaitMs, quoting the launcher\'s last refusal and naming no running instances', { timeout: 30000, skip: !isLinux }, async (t) => {
   await control('cap-refusals', '99');
   const capPollMs = 100;
-  configureLaunchTiming({ capPollMs, capWaitMs: 120000, instanceBudgetMs: 60000 });
+  configureLaunchTiming({ capPollMs, capWaitMs: 120000 });
 
   const launching = launch(t);
   await until(async () => (await capRefusalTimes()).length >= 3, t, launching);
@@ -710,7 +764,7 @@ test('a list the launcher cannot print leaves the session with no target until i
 
   assert.equal(await resolveTarget(), null);
 
-  const state = payload(await handleToolCall({ params: { name: 'game_state', arguments: {} } }));
+  const state = payload(await handleToolCall({ params: { name: 'game_state', arguments: { detail: true } } }));
   assert.equal(state.target, null);
   assert.equal(state.port, null);
   assert.equal(state.success, false);
@@ -730,7 +784,7 @@ test('a list the launcher cannot print leaves the session with no target until i
 
   await clearControl('list-fails-after');
   configureLaunchTiming({ rootRetryMs: 0 });
-  const settled = payload(await handleToolCall({ params: { name: 'game_state', arguments: {} } }));
+  const settled = payload(await handleToolCall({ params: { name: 'game_state', arguments: { detail: true } } }));
   assert.equal(settled.target, 'instance');
   assert.equal(activeTarget(), 'instance');
   assert.deepEqual(settled.instance, { id: SESSION, port: null, root: instanceDir, stage: stagePath });
@@ -944,7 +998,7 @@ test('game_state recovers the root for a session with no instance of its own', {
 
   assert.equal(await resolveTarget(), 'steam');
   const unknown = payload(await handleToolCall({ params: { name: 'game_state', arguments: {} } }));
-  assert.match(unknown.instanceReason, /CLAUDE_SESSION_ID is not set/);
+  assert.match(unknown.instanceReason, /neither CLAUDE_SESSION_ID nor CLAUDE_CODE_SESSION_ID is set/);
   assert.equal(userGame().instancesRoot, null);
 
   await clearControl('list-fails-after');
@@ -952,7 +1006,7 @@ test('game_state recovers the root for a session with no instance of its own', {
 
   const recovered = payload(await handleToolCall({ params: { name: 'game_state', arguments: {} } }));
   // The reason is still the session's own missing id, and the root came back all the same
-  assert.match(recovered.instanceReason, /CLAUDE_SESSION_ID is not set/);
+  assert.match(recovered.instanceReason, /neither CLAUDE_SESSION_ID nor CLAUDE_CODE_SESSION_ID is set/);
   assert.equal(userGame().instancesRoot, root);
 });
 
@@ -993,7 +1047,7 @@ test('game_state alone drives the probe retry and the discovery after it', { tim
   await fs.writeFile(portFile, '9931');
 
   assert.equal(await resolveTarget(), null);
-  const unanswered = payload(await handleToolCall({ params: { name: 'game_state', arguments: {} } }));
+  const unanswered = payload(await handleToolCall({ params: { name: 'game_state', arguments: { detail: true } } }));
   assert.equal(unanswered.instance, null);
   assert.equal(unanswered.target, null);
   assert.match(unanswered.instanceReason, /did not answer `--help` \(it exited with status 3/);
@@ -1002,12 +1056,14 @@ test('game_state alone drives the probe retry and the discovery after it', { tim
   configureLaunchTiming({ probeRetryMs: 0 });
 
   // One reply later the launcher has been asked again, and the list after it
-  const answered = payload(await handleToolCall({ params: { name: 'game_state', arguments: {} } }));
+  const answered = payload(await handleToolCall({ params: { name: 'game_state', arguments: { detail: true } } }));
   assert.equal(answered.instanceReason, undefined, answered.instanceReason);
   assert.equal(answered.target, 'instance');
   assert.deepEqual(answered.instance, { id: SESSION, port: null, root: instanceDir, stage: stagePath });
   assert.deepEqual((await launcherCalls()).filter(call => call === '--help'), ['--help', '--help']);
   assert.ok((await launcherCalls()).includes('instance list --json'));
+  const compact = payload(await handleToolCall({ params: { name: 'game_state', arguments: {} } }));
+  assert.deepEqual(compact.instance, { id: SESSION, port: null }, 'without detail the instance names no folders');
 });
 
 test('a config taken before the root was known gains it', { timeout: 30000, skip: !isLinux }, async () => {
@@ -1068,6 +1124,43 @@ test('a launch of the user\'s game is held back while --help goes unanswered', {
   assert.deepEqual((await launcherCalls()).filter(call => call.includes('list')), [],
     'the list was asked for by a launcher that had answered nothing');
   assert.deepEqual(signaled, []);
+});
+
+test('a launch decides from one read of the launcher, so a --help retry landing mid-call never reaches the user\'s game', { timeout: LAUNCH_POLL_CEILING_MS + 30000, skip: !isLinux }, async (t) => {
+  configureLaunchTiming({ probeRetryMs: 0 });
+  const marker = path.join(root, 'user-game-launched');
+  const script = path.join(binDir, 'stub-user-launch');
+  await fs.writeFile(script, `#!/bin/sh\n: > '${marker}'\nexit 0\n`, { mode: 0o755 });
+  process.env.BROFORCE_LAUNCH_CMD = script;
+  const signaled = [];
+  userGameRunning(signaled);
+  t.after(async () => {
+    process.env.BROFORCE_LAUNCH_CMD = NO_OP_LAUNCH_CMD;
+    clearProcessStubs();
+    await fs.rm(marker, { force: true });
+  });
+
+  for (const failing of [1, 2, 3, 4]) {
+    resetInstanceModeProbe();
+    resetTargetResolution();
+    unityClient.disconnect();
+    await fs.rm(instanceDir, { recursive: true, force: true });
+    await control('help-fails-count', String(failing));
+
+    const reply = await launch(t, { restart: true });
+    const text = reply.content.map((c) => c.text).join('\n');
+    if (reply.isError && text.startsWith('Error: ')) {
+      assert.match(text, new RegExp(`^Error: Nothing was launched\\. This server has no target yet: this session has instance ${SESSION} of its own, and the configured launcher did not answer \`--help\``),
+        `${failing} failing --help: ${text}`);
+    } else {
+      const launched = payload(reply);
+      assert.equal(launched.success, true, `${failing} failing --help: ${launched.message}`);
+      assert.equal(launched.target, 'instance', `${failing} failing --help: ${text}`);
+      assert.equal(launched.instance.id, SESSION);
+    }
+    await assert.rejects(fs.access(marker), `${failing} failing --help: the user's game was launched from a session with an instance of its own`);
+    assert.deepEqual(signaled, [], `${failing} failing --help: the user's game was signaled`);
+  }
 });
 
 test('a --help that answered and named no instance mode is never asked again', { timeout: 30000, skip: !isLinux }, async () => {
@@ -1260,6 +1353,27 @@ test('stop_game with remove deletes the instance through the launcher', { timeou
 
   assert.equal(result.removed, true, result.message);
   assert.ok((await launcherCalls()).includes(`instance ${SESSION} remove`));
+  await assert.rejects(fs.access(instanceDir), 'the instance directory outlived remove');
+});
+
+test('stop_game with remove reaches the launcher once the temp dir TMPDIR names is deleted, as nix-shell deletes its own', { timeout: 30000, skip: !isLinux }, async (t) => {
+  await fs.mkdir(instanceDir, { recursive: true });
+  await fs.writeFile(path.join(instanceDir, 'port'), String(inspector.port));
+  await control('needs-tmp', '');
+  const gone = await fs.mkdtemp(path.join(os.tmpdir(), 'deleted-tmp-'));
+  await fs.rm(gone, { recursive: true });
+  const kept = process.env.TMPDIR;
+  process.env.TMPDIR = gone;
+  t.after(() => {
+    if (kept === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = kept;
+  });
+
+  const result = payload(await stop(t, { remove: true }));
+
+  assert.equal(result.removed, true, result.message);
+  const calls = await launcherCalls();
+  assert.ok(calls.includes(`instance ${SESSION} stop`) && calls.includes(`instance ${SESSION} remove`), calls.join(' | '));
   await assert.rejects(fs.access(instanceDir), 'the instance directory outlived remove');
 });
 
@@ -2306,7 +2420,7 @@ test('two launches for opposite targets at once: the second is refused, not swit
   assert.equal(ran.target, activeTarget(), 'the launch that ran ended pointed somewhere else');
 });
 
-test('a launch uses its allocated port only while the contract keeps it reserved', { timeout: 30000, skip: !isLinux }, async (t) => {
+test('a launch does not use its allocated port past the contract\'s reservation', { timeout: 30000, skip: !isLinux }, async (t) => {
   setProcReader(fakeProcReader({}));
   t.after(() => setProcReader(null));
   configureLaunchTiming({ instanceBudgetMs: 1500, portReservationMs: 0 });
@@ -2317,9 +2431,12 @@ test('a launch uses its allocated port only while the contract keeps it reserved
   assert.equal(expired.success, false, expired.message);
   assert.equal(expired.state, 'no-port');
   assert.equal(inspector.hellos.length, hellosBefore, 'the poll connected to a port past its reservation');
+});
 
-  configureLaunchTiming({ instanceBudgetMs: 6000, portReservationMs: 180000 });
-  await fs.rm(path.join(instanceDir, 'game.pid'), { force: true });
+test('a launch uses its allocated port while the contract keeps it reserved', { timeout: 30000, skip: !isLinux }, async (t) => {
+  setProcReader(fakeProcReader({}));
+  t.after(() => setProcReader(null));
+
   const reserved = payload(await launch(t));
   assert.equal(reserved.success, true, reserved.message);
 });
@@ -2334,11 +2451,11 @@ async function runningInstanceGame() {
 async function startSweepBehind(t, release) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sweep-overlap-'));
   const before = inspector.lines.length;
-  const sweep = calledInTest(t, 'capture_animations', { out: path.join(dir, 'out'), timeout: 1 });
+  const sweep = calledInTest(t, 'capture_animations', { out: path.join(dir, 'out') });
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   await until(() => inspector.lines.slice(before).some((line) => line.method === 'ping'), t, sweep);
   await release();
-  return { sweep, sentSince: () => inspector.lines.slice(before).map((line) => line.method) };
+  return { sentSince: () => inspector.lines.slice(before).map((line) => line.method) };
 }
 
 for (const [name, args] of [['simulate_input', { action: 'jump' }], ['run_test_script', { script: 'input' }]]) {
@@ -2372,13 +2489,12 @@ for (const [name, args] of [['simulate_input', { action: 'jump' }], ['run_test_s
     const held = calledInTest(t, name, args);
     await reached;
     invalidateGameProcessScan();
-    const { sweep, sentSince } = await startSweepBehind(t, releaseScan);
+    const { sentSince } = await startSweepBehind(t, releaseScan);
 
     const response = await held;
     assert.equal(response.isError, true, response.content[0].text);
     assert.match(response.content[0].text, new RegExp(`Cannot run ${name} while a capture_animations sweep`));
     assert.ok(!sentSince().includes(name), 'the held call reached the game beside the sweep');
-    await sweep;
   });
 }
 
@@ -2407,13 +2523,12 @@ for (const name of ['execute_script', 'unload_script']) {
 
     const held = calledInTest(t, name, { path: fifo });
     await reached;
-    const { sweep, sentSince } = await startSweepBehind(t, release);
+    const { sentSince } = await startSweepBehind(t, release);
 
     const response = await held;
     assert.equal(response.isError, true, response.content[0].text);
     assert.match(response.content[0].text, new RegExp(`Cannot run ${name} while a capture_animations sweep`));
     assert.ok(!sentSince().includes(name), 'the held call reached the game beside the sweep');
-    await sweep;
   });
 }
 
@@ -2546,7 +2661,6 @@ test('an instance launch records its launcher\'s pid and start time', { timeout:
 test('a cap relaunch replaces the recorded launcher with the new launcher\'s identity', { timeout: 30000, skip: !isLinux }, async (t) => {
   await control('held-launch', '0.3');
   await control('cap-refusals', '1');
-  configureLaunchTiming({ capPollMs: 50, capWaitMs: 10000 });
   const seen = await launcherIdentities(t);
   await resolveTarget();
 
@@ -2563,7 +2677,6 @@ test('a cap relaunch replaces the recorded launcher with the new launcher\'s ide
 test('stop_game while this server\'s launch command still runs asks the launcher, though the instance directory is not there yet', { timeout: 30000, skip: !isLinux }, async (t) => {
   await control('create-late', '1');
   t.after(() => until(async () => (await fs.readFile(path.join(instanceDir, 'launch.log'), 'utf8').catch(() => '')).includes('launch: ready')));
-  configureLaunchTiming({ instanceBudgetMs: 300 });
   await resolveTarget();
 
   const launching = launch(t);
@@ -2576,4 +2689,218 @@ test('stop_game while this server\'s launch command still runs asks the launcher
   assert.doesNotMatch(stopped.message, /already gone/);
   const verbs = (await launcherCalls()).filter((call) => / (launch|stop|remove)$/.test(call));
   assert.deepEqual(verbs, [`instance ${SESSION} launch`, `instance ${SESSION} stop`, `instance ${SESSION} remove`]);
+});
+
+test('game.js serve reads the stage from game_state with detail', { timeout: 60000, skip: !isLinux }, async (t) => {
+  const { startGameServer } = await import('../lib/game-server.js');
+  const started = await startGameServer();
+  assert.equal(started.error, undefined, started.error);
+  const { server } = started;
+  t.after(() => server.end());
+  assert.equal(server.state.instance.root, path.join(root, server.id));
+  assert.equal(server.stage, path.join(path.dirname(path.dirname(stagePath)), server.id, 'UMM'));
+});
+
+test('only a server game.js check starts reads a log over the reply limit whole: game.js serve\'s and an MCP client\'s are cut', { timeout: 60000, skip: !isLinux }, async (t) => {
+  const { startGameServer } = await import('../lib/game-server.js');
+  const { REPLY_MAX_CHARS, UNCUT_REPLIES_ENV } = await import('../lib/reply-bound.js');
+  const lines = Array.from({ length: 200 }, (_, i) => `[FixtureMod] [Error] line ${i} of the fixture's log ${'x'.repeat(120)}`);
+  const readLog = async (dir, ask) => {
+    const file = path.join(dir, 'home', 'unity3d', 'Free Lives', 'Broforce', 'Player.log');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, `${lines.join('\n')}\n`);
+    return JSON.parse(await ask({ name: 'read_log', arguments: { lines: 200 } }));
+  };
+  const viaServer = (server) => async (params) => (await server.request('tools/call', params).answered).result.content[0].text;
+  const saved = { [UNCUT_REPLIES_ENV]: process.env[UNCUT_REPLIES_ENV], UNITY_INSPECTOR_MCP_CHILD: process.env.UNITY_INSPECTOR_MCP_CHILD };
+  process.env[UNCUT_REPLIES_ENV] = '1';
+  process.env.UNITY_INSPECTOR_MCP_CHILD = fileURLToPath(new URL('./support/fenced-server.js', import.meta.url));
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const checkServer = await startGameServer({ uncutReplies: true });
+  assert.equal(checkServer.error, undefined, checkServer.error);
+  t.after(() => checkServer.server.end());
+  const whole = await readLog(checkServer.server.state.instance.root, viaServer(checkServer.server));
+  assert.equal(whole.cut, undefined);
+  assert.ok(JSON.stringify(whole).length > REPLY_MAX_CHARS, 'the log read passes the reply limit');
+  assert.deepEqual(whole.content.split('\n').filter(Boolean), lines);
+
+  const served = await startGameServer();
+  assert.equal(served.error, undefined, served.error);
+  t.after(() => served.server.end());
+  const serveCut = await readLog(served.server.state.instance.root, viaServer(served.server));
+  assert.ok(serveCut.cut, 'game.js serve\'s server answered the log read uncut');
+
+  const clientCut = await readLog(instanceDir, async (params) => (await handleToolCall({ params })).content[0].text);
+  assert.ok(clientCut.cut, 'an MCP client\'s server answered the log read uncut');
+});
+
+test('only a server game.js check starts answers run_test_script with its whole results: game.js serve\'s gets them compacted', { timeout: 60000, skip: !isLinux }, async (t) => {
+  const { startGameServer } = await import('../lib/game-server.js');
+  const { REPLY_MAX_CHARS } = await import('../lib/reply-bound.js');
+  const { startStubServer, reply } = await import('./support/stub-server.js');
+  const STEPS = 20;
+  const stepResult = 'x'.repeat(2000);
+  const game = await startStubServer((request, socket) => reply(socket, request.id,
+    request.method === 'execute_code' && String(request.params?.code).includes('fixture step') ? stepResult : null));
+  t.after(() => game.close());
+  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'uncut-run-'));
+  t.after(() => fs.rm(scratch, { recursive: true, force: true }));
+  const tokenFile = path.join(scratch, 'inspector.token');
+  await fs.writeFile(tokenFile, `${'a'.repeat(64)}\n`);
+  const script = path.join(scratch, 'whole.json');
+  await fs.writeFile(script, JSON.stringify({
+    steps: Array.from({ length: STEPS }, (_, i) => ({ command: 'execute_code', params: { code: `return "fixture step ${i}";` } })),
+  }));
+  // An endpoint record reads running only while `watch` names a live local process with that start time
+  const stat = readFileSync('/proc/self/stat', 'utf8');
+  const watch = `${process.pid} ${stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]}`;
+  const saved = { UNITY_INSPECTOR_MCP_CHILD: process.env.UNITY_INSPECTOR_MCP_CHILD, FENCED_SERVER_WATCH: process.env.FENCED_SERVER_WATCH };
+  process.env.UNITY_INSPECTOR_MCP_CHILD = fileURLToPath(new URL('./support/fenced-server.js', import.meta.url));
+  process.env.FENCED_SERVER_WATCH = watch;
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const runScript = async (options) => {
+    const started = await startGameServer(options);
+    assert.equal(started.error, undefined, started.error);
+    t.after(() => started.server.end());
+    await writeEndpointRecord(started.server.state.instance.root, { host: '127.0.0.1', port: game.port, tokenFile, watch, state: 'up' });
+    const call = async (name, args) => (await started.server.request('tools/call', { name, arguments: args }).answered).result.content[0].text;
+    await until(async () => JSON.parse(await call('game_state', {})).remote !== undefined, t);
+    return JSON.parse(await call('run_test_script', { script }));
+  };
+
+  const whole = await runScript({ uncutReplies: true });
+  assert.equal(whole.successfulSteps, STEPS, JSON.stringify(whole).slice(0, 2000));
+  assert.ok(JSON.stringify(whole).length > REPLY_MAX_CHARS, 'the run\'s results pass the reply limit');
+  assert.deepEqual(whole.results.map(({ step, success, result }) => ({ step, success, result })),
+    Array.from({ length: STEPS }, (_, i) => ({ step: i + 1, success: true, result: stepResult })));
+  assert.equal(whole.resultsFile, undefined);
+
+  const compacted = await runScript({});
+  assert.equal(compacted.successfulSteps, STEPS, JSON.stringify(compacted).slice(0, 2000));
+  assert.deepEqual(compacted.results, [], 'game.js serve\'s reply listed the passed steps');
+  assert.equal(typeof compacted.resultsFile, 'string');
+  assert.ok(JSON.stringify(compacted).length <= REPLY_MAX_CHARS);
+});
+
+const OTHER_SESSION = 'code-session-id';
+const SESSION_CLASSES = [
+  { input: 'only CLAUDE_CODE_SESSION_ID', env: { CLAUDE_CODE_SESSION_ID: OTHER_SESSION }, id: OTHER_SESSION, name: 'CLAUDE_CODE_SESSION_ID' },
+  { input: 'both set', env: { CLAUDE_SESSION_ID: SESSION, CLAUDE_CODE_SESSION_ID: OTHER_SESSION }, id: SESSION, name: 'CLAUDE_SESSION_ID' },
+  { input: 'neither set', env: {}, id: null, name: 'CLAUDE_SESSION_ID' },
+  { input: 'CLAUDE_SESSION_ID blank beside CLAUDE_CODE_SESSION_ID', env: { CLAUDE_SESSION_ID: '  ', CLAUDE_CODE_SESSION_ID: OTHER_SESSION }, id: OTHER_SESSION, name: 'CLAUDE_CODE_SESSION_ID' },
+  { input: 'CLAUDE_SESSION_ID empty alone', env: { CLAUDE_SESSION_ID: '' }, id: null, name: 'CLAUDE_SESSION_ID' },
+];
+
+for (const { input, env, id, name } of SESSION_CLASSES) {
+  test(`the server takes its session id from CLAUDE_SESSION_ID, else CLAUDE_CODE_SESSION_ID: ${input}`, () => {
+    assert.deepEqual(claudeSession(env), { name, raw: id ?? '' });
+    const resolved = sessionInstanceId(env, { platform: 'linux', warn: () => {} });
+    assert.equal(resolved.id, id);
+    if (id === null) assert.match(resolved.reason, /^neither CLAUDE_SESSION_ID nor CLAUDE_CODE_SESSION_ID is set/);
+    assert.equal(sessionFolder(env, 4242), id ?? 'pid-4242');
+    assert.equal(ownInstanceSessionProblem(env), id === null ? ownInstanceSessionProblem({}) : null);
+  });
+}
+
+test('a malformed CLAUDE_SESSION_ID beside a usable CLAUDE_CODE_SESSION_ID still wins, and is named', () => {
+  const env = { CLAUDE_SESSION_ID: 'two words', CLAUDE_CODE_SESSION_ID: OTHER_SESSION };
+  const warnings = [];
+  const resolved = sessionInstanceId(env, { platform: 'linux', warn: (message) => warnings.push(message) });
+  assert.equal(resolved.id, null);
+  assert.match(resolved.reason, /^CLAUDE_SESSION_ID is not a usable instance id/);
+  assert.match(warnings.join('\n'), /^CLAUDE_SESSION_ID="two words" does not match/);
+  assert.match(ownInstanceSessionProblem(env), /^CLAUDE_SESSION_ID "two words" is unusable/);
+  assert.match(ownInstanceSessionProblem({ CLAUDE_CODE_SESSION_ID: 'two words' }), /^CLAUDE_CODE_SESSION_ID "two words" is unusable/);
+  assert.equal(ownInstanceSessionProblem({ CLAUDE_SESSION_ID: 'a'.repeat(55) }), null);
+  assert.match(ownInstanceSessionProblem({ CLAUDE_SESSION_ID: 'a'.repeat(56) }), /CLAUDE_SESSION_ID "a{56}" is unusable: .*1 to 55 letters/);
+});
+
+const gameCli = (args, session) => {
+  const env = { ...process.env };
+  delete env.CLAUDE_SESSION_ID;
+  delete env.CLAUDE_CODE_SESSION_ID;
+  Object.assign(env, session);
+  return spawnSync(process.execPath, args, { cwd: path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), env, encoding: 'utf8', timeout: 20000 });
+};
+const LONG_SOCKET = path.join(os.tmpdir(), 's'.repeat(200));
+
+const CLI_CLASSES = [
+  { input: 'only CLAUDE_CODE_SESSION_ID', env: { CLAUDE_CODE_SESSION_ID: OTHER_SESSION }, refusal: null },
+  { input: 'both set, the first refused', env: { CLAUDE_SESSION_ID: 'two words', CLAUDE_CODE_SESSION_ID: OTHER_SESSION }, refusal: /CLAUDE_SESSION_ID "two words" is unusable/ },
+  { input: 'both set, the first usable', env: { CLAUDE_SESSION_ID: SESSION, CLAUDE_CODE_SESSION_ID: 'two words' }, refusal: null },
+  { input: 'neither set', env: {}, refusal: /neither CLAUDE_SESSION_ID nor CLAUDE_CODE_SESSION_ID is set: each game\.js server names its game instance after the session id/ },
+  { input: 'CLAUDE_SESSION_ID blank beside CLAUDE_CODE_SESSION_ID', env: { CLAUDE_SESSION_ID: '  ', CLAUDE_CODE_SESSION_ID: OTHER_SESSION }, refusal: null },
+  { input: 'CLAUDE_SESSION_ID empty alone', env: { CLAUDE_SESSION_ID: '' }, refusal: /neither CLAUDE_SESSION_ID nor CLAUDE_CODE_SESSION_ID is set/ },
+  { input: 'CLAUDE_CODE_SESSION_ID too long alone', env: { CLAUDE_CODE_SESSION_ID: 'a'.repeat(56) }, refusal: /CLAUDE_CODE_SESSION_ID "a{56}" is unusable/ },
+];
+
+for (const { input, env, refusal } of CLI_CLASSES) {
+  test(`game.js serve and check, and the wrapper serve starts, read the session id from either variable: ${input}`, { skip: !isLinux }, () => {
+    const serve = gameCli(['game.js', 'serve', '--socket', LONG_SOCKET], env);
+    assert.equal(serve.status, 2, serve.stderr);
+    assert.equal(serve.stdout, '');
+    assert.match(serve.stderr, /serve and check need CLAUDE_SESSION_ID, or else CLAUDE_CODE_SESSION_ID/, 'the usage text names both settings');
+    const check = gameCli(['game.js', 'check'], env);
+    assert.equal(check.status, 2, check.stderr);
+    assert.match(check.stderr, /no check file given/);
+    if (refusal === null) {
+      assert.match(serve.stderr, /over the \d+-byte socket path limit/, 'serve got past the session id');
+      assert.doesNotMatch(serve.stderr + check.stderr, /is unusable|is set:/);
+      return;
+    }
+    assert.match(serve.stderr, refusal);
+    assert.doesNotMatch(serve.stderr, /socket path limit/);
+    assert.match(check.stderr, refusal);
+    const wrapper = gameCli(['wrapper.js', '--own-instance'], env);
+    assert.equal(wrapper.status, 1, wrapper.stderr);
+    assert.match(wrapper.stderr, /^wrapper\.js --own-instance cannot start: /);
+    assert.match(wrapper.stderr, refusal);
+  });
+}
+
+test('wrapper.js --own-instance mints its id from CLAUDE_CODE_SESSION_ID alone and hands it over on fd 3', { skip: !isLinux, timeout: 30000 }, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wrapper-mint-'));
+  const session = `${OTHER_SESSION}-mint`;
+  const env = { ...process.env, XDG_STATE_HOME: path.join(dir, 'state'), UNITY_INSPECTOR_MCP_WRAPPER_LOG: path.join(dir, 'wrapper.log') };
+  delete env.CLAUDE_SESSION_ID;
+  delete env.BROFORCE_INSTANCE_CMD;
+  env.CLAUDE_CODE_SESSION_ID = session;
+  env.UNITY_INSPECTOR_MCP_ID_FD = '3';
+  const wrapper = spawn(process.execPath, ['wrapper.js', '--own-instance'], {
+    cwd: path.join(path.dirname(fileURLToPath(import.meta.url)), '..'),
+    env,
+    stdio: ['pipe', 'ignore', 'pipe', 'pipe'],
+  });
+  const exited = new Promise((resolve) => wrapper.once('exit', resolve));
+  const reaped = () => fs.readFile(path.join(dir, 'wrapper.log'), 'utf8').catch(() => '').then((log) => /Removed the server files of instance/.test(log));
+  t.after(async () => {
+    wrapper.stdin.end();
+    const killer = setTimeout(() => wrapper.kill('SIGKILL'), 10000);
+    await exited;
+    clearTimeout(killer);
+    await until(reaped, 15000);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  let handed = '';
+  wrapper.stdio[3].setEncoding('utf8').on('data', (chunk) => { handed += chunk; });
+  let stderr = '';
+  wrapper.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+
+  await until(() => handed.endsWith('\n'), t);
+  wrapper.stdin.end();
+
+  assert.match(handed, new RegExp(`^${session}-[0-9a-f]{8}\\n$`), stderr);
+  const code = await exited;
+  assert.equal(code, 0, stderr);
 });

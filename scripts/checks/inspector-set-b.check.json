@@ -1,0 +1,38 @@
+{
+  "check": "inspector-set-b",
+  "description": "Group B of the in-game set",
+  "knownLines": [
+    "inspector-set-lines.json"
+  ],
+  "builds": {
+    "control-enemies-mod": {
+      "mask": true,
+      "into": "Mods/Control Enemies Mod"
+    }
+  },
+  "sides": [
+    "head"
+  ],
+  "plays": [
+    {
+      "id": "scripts-lifecycle",
+      "script": "scripts-lifecycle"
+    },
+    {
+      "id": "levels",
+      "script": "levels"
+    },
+    {
+      "id": "bros",
+      "script": "bros"
+    },
+    {
+      "id": "library-scripts",
+      "script": "library-scripts"
+    },
+    {
+      "id": "capture-helpers",
+      "script": "capture-helpers"
+    }
+  ]
+}

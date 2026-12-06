@@ -7,6 +7,7 @@ import path from 'path';
 
 import {
   buildScriptCatalog,
+  evaluateExpectations,
   parseScriptMetadata,
   readScriptSource,
   listTestScripts,
@@ -396,6 +397,47 @@ test('a step without expect keeps the old pass/fail behavior', async (t) => {
   assert.equal(run.results[0].success, false);
   assert.equal(run.results[0].error, 'error CS0122: inaccessible');
   assert.equal(run.results[0].expectations, undefined);
+});
+
+async function expectOnJsonStringStep(t, expect) {
+  const scriptPath = await writeTestScript(t, [{ command: 'execute_code', params: { code: 'return x;' }, expect }]);
+  const run = await runTestScript(scriptPath, stubClient([{ success: true, resultSet: true, result: '{"a":1}' }]));
+  return run.results[0];
+}
+
+test('contains matches an execute_code result\'s JSON string in its parsed pretty form and as the string it is', async (t) => {
+  const step = await expectOnJsonStringStep(t, { contains: ['"a": 1', '"a":1'] });
+  assert.equal(step.success, true, JSON.stringify(step));
+  assert.deepEqual(step.expectations.unmet, []);
+});
+
+test('contains still matches the whole reply\'s pretty JSON, the result\'s own text and the thrown message', async (t) => {
+  const whole = await expectOnJsonStringStep(t, { contains: ['"success": true', '"resultSet": true'] });
+  assert.equal(whole.success, true, JSON.stringify(whole));
+
+  assert.deepEqual(evaluateExpectations({ contains: ['"a": 1', '"a":1'] }, { result: '{"a":1}' }).unmet, [], 'a reply that is the JSON string itself');
+  assert.deepEqual(evaluateExpectations({ contains: ['boom'] }, { result: null, errorMessage: 'it went boom' }).unmet, []);
+  assert.equal(evaluateExpectations({ contains: ['"a": 1'] }, { result: null, errorMessage: 'it went boom' }).unmet.length, 1, 'a thrown step has only its message to match');
+});
+
+test('contains fails when the needle is in no haystack', async (t) => {
+  const absent = await expectOnJsonStringStep(t, { contains: ['"b": 2'] });
+  assert.equal(absent.success, false);
+  assert.deepEqual(absent.expectations.unmet, ['expected result to contain "\\"b\\": 2"']);
+});
+
+test('notContains fails when the needle is in any one haystack and passes when it is in none', async (t) => {
+  for (const [needle, where] of [['"a": 1', 'the parsed pretty form'], ['"a":1', 'the result string'], ['"resultSet": true', 'the reply\'s pretty JSON']]) {
+    const found = await expectOnJsonStringStep(t, { notContains: [needle] });
+    assert.equal(found.success, false, `${needle} is in ${where}`);
+    assert.deepEqual(found.expectations.unmet, [`expected result not to contain ${JSON.stringify(needle)}`]);
+  }
+  const thrown = evaluateExpectations({ notContains: ['boom'] }, { result: null, errorMessage: 'it went boom' });
+  assert.deepEqual(thrown.unmet, ['expected result not to contain "boom"'], 'the thrown message is a haystack');
+
+  const clear = await expectOnJsonStringStep(t, { notContains: ['"b": 2', '"b":2'] });
+  assert.equal(clear.success, true, JSON.stringify(clear));
+  assert.equal(clear.expectations.met.length, 2);
 });
 
 test('test scripts reject a malformed expect', () => {
@@ -833,6 +875,31 @@ test('a misspelled script key is refused before anything is sent', async (t) => 
   assert.match(run.error, /unknown script key "continueOnFailur" \(allowed: name, description, args, steps, cleanup, continueOnFailure, expectCallers, hold\)/);
   assert.match(run.error, /unknown script key "cleanp"/);
   assert.equal(client.sent.length, 0);
+});
+
+test('an expected caller takes the assembly-qualified frame the recorder writes and refuses a malformed one before anything is sent', async (t) => {
+  const record = { command: 'simulate_input', params: { sequence: [{ wait: 100 }] }, record: { seconds: 1, name: 'rec', video: false, events: [{ method: 'HeroController.get_InstanceExists', caller: true }] } };
+  const written = ['Utility Mod:Utility_Mod.Main.OnUpdate', 'Assembly-CSharp:SingletonMono`1.DestroyDuplicates', 'UnityModManager:UnityModManagerNet.UnityModManager+UI.Update', 'MyRunner.Tick'];
+  const scriptPath = await writeScriptFile(t, { name: 'Callers', steps: [record], expectCallers: written.map((caller) => ({ record: 'rec', caller })) });
+  await assert.doesNotReject(prepareTestScript(scriptPath));
+
+  const malformed = [':Main.OnUpdate', 'Utility Mod:OnUpdate', ' Utility Mod:Utility_Mod.Main.OnUpdate', 'Utility Mod :Utility_Mod.Main.OnUpdate', 'A:B:C.d', 'Asm:A..b', 'Asm:A.b<C.d'];
+  const client = stubClient([]);
+  const run = await runTestScript(await writeScriptFile(t, { name: 'Bad callers', steps: [record], expectCallers: malformed.map((caller) => ({ record: 'rec', caller })) }), client);
+  assert.equal(run.passed, false);
+  malformed.forEach((caller, index) => assert.ok(run.error.includes(`"expectCallers" entry ${index + 1}'s "caller" must be one frame as the recorder writes it, Assembly:Namespace.Type.Method`), `${caller} is refused`));
+  assert.equal(client.sent.length, 0);
+});
+
+test('an events file\'s caller cells take assembly names with spaces, nested and generic types, and script types, and refuse other shapes', async () => {
+  const { validateEventsTsv } = await import('../lib/check/format/frames.js');
+  const header = 'gameFrame\tframe\tmethod\twhen\targs\tvalues\tcaller';
+  const row = (caller) => `${header}\n10\t0\tHeroController.get_InstanceExists\tbefore\t[]\t\t${caller}\n`;
+  assert.deepEqual(validateEventsTsv(row('Assembly-CSharp:GameModeController.get_Instance<Utility Mod:Utility_Mod.Main.OnUpdate<UnityModManager:UnityModManagerNet.UnityModManager+UI.Update')), []);
+  assert.deepEqual(validateEventsTsv(row('Assembly-CSharp:SingletonMono`1.DestroyDuplicates<MyRunner.Tick')), []);
+  for (const bad of ['Utility Mod:Main', ':Main.OnUpdate', 'Utility Mod:Main.On Update', 'Asm :Main.OnUpdate']) {
+    assert.match(validateEventsTsv(row(bad)).join('\n'), /caller/, `${bad} is refused`);
+  }
 });
 
 test('an execute_script step sends its origin: the one it names, else the file its path read, and a compileOnly step none', async (t) => {

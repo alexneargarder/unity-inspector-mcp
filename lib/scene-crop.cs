@@ -130,38 +130,10 @@
 
     private int Draw(Matrix4x4 crop, List<Renderer> hidden)
     {
-        List<Renderer> opaque = UnityEngine.Object.FindObjectsOfType<Renderer>().Where(r => r.enabled && r.gameObject.activeInHierarchy && r.sharedMaterial != null && r.sharedMaterial.renderQueue <= 2500).ToList();
-        int[] ownOrders = opaque.Select(r => r.sortingOrder).ToArray();
-        // Unity sorts the opaque queue by sorting layer and order, queue, the view depth's float exponent, shader, then the low 12 bits of the material's instance id
-        // A run-time material's id falls with each one made, so its whole id draws a unit's run-time materials newest first, as the game does but for the 12-bit wrap
-        int[][] sortKeys = opaque.Select((r, i) => new[] { SortingLayer.GetLayerValueFromID(r.sortingLayerID), ownOrders[i], r.sharedMaterial.renderQueue, 0, r.sharedMaterial.shader.GetInstanceID(), r.sharedMaterial.GetInstanceID() < 0 ? r.sharedMaterial.GetInstanceID() : r.sharedMaterial.GetInstanceID() & 0xFFF }).ToArray();
-        Camera.CameraCallback rank = cam =>
-        {
-            Vector3 eye = cam.transform.position, ahead = cam.transform.forward;
-            float[] depths = new float[opaque.Count];
-            List<int> seen = new List<int>();
-            for (int i = 0; i < opaque.Count; i++)
-            {
-                if (opaque[i] == null || (cam.cullingMask & (1 << opaque[i].gameObject.layer)) == 0) continue;
-                depths[i] = Vector3.Dot(opaque[i].bounds.center - eye, ahead);
-                sortKeys[i][3] = BitConverter.ToInt32(BitConverter.GetBytes(depths[i]), 0) >> 23;
-                seen.Add(i);
-            }
-            seen.Sort((x, y) =>
-            {
-                for (int k = 0; k < sortKeys[x].Length; k++)
-                {
-                    if (sortKeys[x][k] != sortKeys[y][k]) return sortKeys[x][k].CompareTo(sortKeys[y][k]);
-                }
-                Vector3 p = opaque[x].transform.position, q = opaque[y].transform.position;
-                int by = depths[y].CompareTo(depths[x]);
-                if (by == 0) by = p.x.CompareTo(q.x);
-                if (by == 0) by = p.y.CompareTo(q.y);
-                if (by == 0) by = string.CompareOrdinal(opaque[x].name, opaque[y].name);
-                return by != 0 ? by : string.CompareOrdinal(SiblingPath(opaque[x].transform), SiblingPath(opaque[y].transform));
-            });
-            for (int i = 0; i < seen.Count; i++) opaque[seen[i]].sortingOrder = i + 1;
-        };
+        OpaqueOrder order = new OpaqueOrder();
+        Camera.CameraCallback rank = order.Rank;
+        int[] drawing = OpaqueOrder.Drawing();
+        if (drawing != null) drawing[0]++;
         Camera.onPreCull += rank;
         try
         {
@@ -206,18 +178,9 @@
         finally
         {
             Camera.onPreCull -= rank;
-            for (int i = 0; i < opaque.Count; i++)
-            {
-                if (opaque[i] != null) opaque[i].sortingOrder = ownOrders[i];
-            }
+            order.PutBack();
+            if (drawing != null) drawing[0]--;
         }
-    }
-
-    public static string SiblingPath(Transform t)
-    {
-        string path = "";
-        for (Transform up = t; up != null; up = up.parent) path = up.GetSiblingIndex() + "/" + path;
-        return path;
     }
 
     // The screen's own span plus one keeps the size steady while the box moves about the screen

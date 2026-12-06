@@ -17,6 +17,8 @@ export async function writeStubLauncher(binDir, instancesRoot) {
 root="\${STUB_INSTANCES_ROOT:-${instancesRoot}}"
 stamp() { printf '[2026-01-02 03:04:05] %s\\n' "$1" >> "$dir/launch.log"; }
 printf '%s\\n' "$*" >> "$root/calls.log"
+# A launcher that writes a temp file, as one calling mktemp does, fails once the temp dir it was handed is gone
+if [ -f "$root/needs-tmp" ]; then t=$(mktemp) || exit 1; rm -f "$t"; fi
 vanilla=0
 for arg in "$@"; do [ "$arg" = --vanilla ] && vanilla=1; done
 
@@ -74,6 +76,11 @@ case "$1" in
     [ -f "$root/hang-help" ] && sleep 30
     # A --help that could not answer settles nothing, and is asked again
     [ -f "$root/help-fails" ] && exit 3
+    # The next <help-fails-count> asks fail as that one does, and the one after answers
+    if [ -s "$root/help-fails-count" ]; then
+      left=$(cat "$root/help-fails-count")
+      [ "$left" -gt 0 ] && { printf '%s' "$((left - 1))" > "$root/help-fails-count"; exit 3; }
+    fi
     printf 'Usage: stub [profile] [options]\\n'
     # One that answers and names no instance mode is a launcher without one, for good
     [ -f "$root/no-instance-mode" ] || printf '  stub instance <id> <cmd>   launch, stop, status or remove an agent instance\\n'

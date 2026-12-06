@@ -1,0 +1,25 @@
+{
+  "check": "example-jump",
+  "description": "A change to MyMod leaves a standing jump as it was",
+  "builds": {
+    "mod": { "repo": "MyMod", "target": "release" },
+    "swap-bros": { "repo": "BroforceMods", "target": "swap-bros-mod", "commit": "master" }
+  },
+  "subject": "mod",
+  "plays": [
+    {
+      "id": "jump",
+      "script": "jump.json",
+      "args": { "bro": "Rambro" },
+      "repeat": 1,
+      "setup": ["Rambro, picked with swap_bro nextSpawn, jumps once from rest on a seeded load of campaign 0 level 0"],
+      "expect": [
+        { "on": "*", "path": "rows.jump.broY", "agg": "max", "op": ">", "to": { "path": "rows.jump.broY", "at": 0 }, "plus": 8, "text": "The jump rises more than 8 units" },
+        { "on": "*", "path": "rows.jump.yI", "agg": "max", "op": ">", "value": 0 }
+      ]
+    }
+  ],
+  "compare": [
+    { "play": "jump", "pair": ["head", "base"], "expected": "match" }
+  ]
+}

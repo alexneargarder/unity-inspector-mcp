@@ -1,0 +1,45 @@
+{
+  "name": "Example: a standing jump",
+  "description": "Picks the bro, seeds a load of campaign 0 level 0, waits for him to stand at rest and records one jump with his vertical speed, then reloads the level it started in",
+  "args": {
+    "bro": { "default": "Rambro", "description": "The bro the play picks, by list_bros roster name" },
+    "seed": { "default": 7, "description": "The level seed, the same on every side" }
+  },
+  "steps": [
+    { "command": "execute_code",
+      "params": { "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: fading\";\nreturn \"settled in \" + sc;" },
+      "until": { "timeout": 90, "interval": 1 }, "expect": { "contains": ["settled in"] } },
+    { "command": "execute_code",
+      "params": { "code": "var d = System.AppDomain.CurrentDomain;\nstring lv = null;\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) lv = i + \"|\" + LevelSelectionController.CurrentLevelNum;\n}\nd.SetData(\"example.jump.level\", lv);\nreturn \"recorded level=\" + (lv ?? \"none\");" },
+      "expect": { "contains": ["recorded level="] } },
+    { "command": "execute_code",
+      "params": { "code": "var d = System.AppDomain.CurrentDomain;\nvar set = Swap_Bros_Mod.Main.settings;\nSwap_Bros_Mod.API.EnsureBroListUpdated();\nvar l = Swap_Bros_Mod.Main.currentBroList;\nstring sw = set.alwaysChosen + \"|\" + set.ignoreCurrentUnlocked;\nfor (int i = 0; i < 4; i++) sw += \"|\" + l[set.selGridInt[i]];\nd.SetData(\"uimtest.swap\", sw);\nreturn \"recorded swap=\" + sw;" },
+      "expect": { "success": true, "contains": ["recorded swap="] } },
+    { "command": "swap_bro", "params": { "broName": "{{bro}}", "playerNum": 0, "nextSpawn": true },
+      "expect": { "contains": ["\"nextBro\": \"{{bro}}\""] } },
+    { "command": "execute_code", "params": { "code": "// #include LevelSeed" }, "expect": { "success": true } },
+    { "command": "execute_code", "params": { "code": "LevelSeed.Set({{seed}});\nreturn \"seeded\";" }, "expect": { "contains": ["seeded"] } },
+    { "command": "go_to_level", "params": { "campaignIndex": 0, "levelIndex": 0 } },
+    { "waitFor": { "cond": ["ready", "rest"], "within": 600 } },
+    { "command": "simulate_input",
+      "params": { "sequence": [ { "action": "jump", "duration": 200 }, { "wait": 1000 } ] },
+      "record": { "name": "jump", "seconds": 2, "backdrop": "#404040",
+        "columns": [ { "name": "yI", "of": "bro", "path": "yI" } ] } },
+    { "command": "execute_code",
+      "params": { "code": "var d = System.AppDomain.CurrentDomain;\nstring log = \"\";\nvar sw = d.GetData(\"uimtest.swap\") as string;\nd.SetData(\"uimtest.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    if (set.enableBromaker) Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    string missing = \"\";\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); if (ix < 0) missing += \"swap settings restore failed: \" + p[2 + i] + \" not in the list \"; else set.selGridInt[i] = ix; }\n    log += missing.Length == 0 ? \"swap-settings-restored \" : missing;\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\nreturn log.Length == 0 ? \"nothing to restore\" : log;" },
+      "expect": { "success": true, "contains": ["swap-settings-restored"], "notContains": ["failed"] } },
+    { "command": "execute_code",
+      "params": { "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = d.GetData(\"example.jump.level\") as string;\nd.SetData(\"example.jump.level\", null);\nif (rec == null) return \"no level recorded\";\nvar p = rec.Split('|');\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);" },
+      "expect": { "notContains": ["success=False"] } },
+    { "command": "game_state", "until": { "timeout": 60, "interval": 1 }, "expect": { "contains": ["\"state\": \"alive\""] } }
+  ],
+  "cleanup": [
+    { "command": "execute_code",
+      "params": { "code": "var d = System.AppDomain.CurrentDomain;\nstring log = \"\";\nvar sw = d.GetData(\"uimtest.swap\") as string;\nd.SetData(\"uimtest.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    if (set.enableBromaker) Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    string missing = \"\";\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); if (ix < 0) missing += \"swap settings restore failed: \" + p[2 + i] + \" not in the list \"; else set.selGridInt[i] = ix; }\n    log += missing.Length == 0 ? \"swap-settings-restored \" : missing;\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\nreturn log.Length == 0 ? \"nothing to restore\" : log;" },
+      "expect": { "success": true, "notContains": ["failed"] } },
+    { "command": "execute_code",
+      "params": { "code": "var d = System.AppDomain.CurrentDomain;\nvar rec = d.GetData(\"example.jump.level\") as string;\nd.SetData(\"example.jump.level\", null);\nif (rec == null) return \"no level recorded\";\nvar p = rec.Split('|');\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(int.Parse(p[0]), int.Parse(p[1]));\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nreturn \"loading recorded level \" + rec + \": success=\" + j[\"success\"] + \" \" + j.ToString(Newtonsoft.Json.Formatting.None);" },
+      "expect": { "notContains": ["success=False"] } },
+    { "command": "game_state", "until": { "timeout": 60, "interval": 1 }, "expect": { "contains": ["\"state\": \"alive\""] } }
+  ]
+}

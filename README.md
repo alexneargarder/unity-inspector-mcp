@@ -80,10 +80,10 @@ All of these are optional and go in the `env` block. `~/.local/state` below mean
 | `BROFORCE_PROFILE` | `Default` | The r2modman profile the Steam launch loads mods from: a name, or the profile folder's absolute path. |
 | `BROFORCE_PROFILE_FLATPAK` | unset | `true` if that profile is the Flatpak r2modman's, wherever its data folder is, or `false` if it's the regular r2modman's. Linux only. |
 | `BROFORCE_LAUNCH_TYPE` | `auto` | `native` or `proton`: how the Steam launch runs the game on Linux. |
-| `BROFORCE_STOP_CMD` | unset | Command line `stop_game` runs to stop your own game. Unset, the server signals the game's process. |
-| `BROFORCE_INSTANCE_CMD` | unset | The launcher for [separate game instances](#separate-game-instances). |
+| `BROFORCE_STOP_CMD` | unset | Linux only. Command line `stop_game` runs to stop your own game, with nothing added to it. Unset, the server signals the game's process. |
+| `BROFORCE_INSTANCE_CMD` | unset | The launcher for [separate game instances](#separate-game-instances), a program you supply that implements [docs/launcher-contract.md](docs/launcher-contract.md). None ships with the server. |
 | `BROFORCE_BUILD_CMD` | unset | Command line of a builder implementing [docs/builder-contract.md](docs/builder-contract.md), which `node game.js check` runs to build a check's repo roles. None ships with the server. |
-| `UNITY_INSPECTOR_INSTANCE_ID` | unset | Instance id the server runs under in place of the session's; set, the server never serves your own game. |
+| `UNITY_INSPECTOR_INSTANCE_ID` | unset | Instance id the server runs under in place of the session's. Set, the server never serves your own game, and without a usable instance it refuses every tool that needs a game, except one on a remote target. |
 | `UNITY_INSPECTOR_HOST` | `127.0.0.1` | Host your own game runs on ([docs/remote-game.md](docs/remote-game.md#environment-variables)). |
 | `UNITY_INSPECTOR_TOKEN_FILE` | searched for | Path to the token file the mod writes. |
 | `UNITY_INSPECTOR_LOG` | searched for | Path to the log `read_log` reads. |
@@ -98,11 +98,11 @@ When `BROFORCE_LAUNCH_CMD` isn't set, `launch_game` starts your own game with mo
 
 ## Separate game instances
 
-On Linux, each Claude Code session can get its own game instance: a second copy of the game with its own profile, saves, logs, port and virtual display, so an agent can play its own game while you play yours. `BROFORCE_INSTANCE_CMD` turns this on by naming the launcher that creates and runs instances. `launch_game` then starts the session's instance, and `launch_game { steam: true }` points the server at your own game instead. [docs/launcher-contract.md](docs/launcher-contract.md) is what a launcher has to implement.
+On Linux, each Claude Code session can get its own game instance: a second copy of the game with its own profile, saves, logs, port and virtual display, so an agent can play its own game while you play yours. `BROFORCE_INSTANCE_CMD` turns this on by naming the launcher that creates and runs instances. `launch_game` then starts the session's instance, and `launch_game { steam: true }` points the server at your own game instead. The session id is `CLAUDE_SESSION_ID`, or `CLAUDE_CODE_SESSION_ID` when that is unset or blank. No launcher ships with the server, so you need one that implements [docs/launcher-contract.md](docs/launcher-contract.md).
 
-`game.js` runs a server with a game instance of its own and drives it from the shell, so one caller can run several games: `node game.js serve` prints the instance id, and `call <id> <tool> <json>`, `tools <id>` and `stop <id>` use it.
+`game.js` runs a server with a game instance of its own and drives it from the shell, so one caller can run several games: `node game.js serve` prints the instance id, and `call <id> <tool> <json>`, `tools <id>` and `stop <id>` use it. Like `check`, `serve` ends when the process that started it exits, such as the shell `nix-shell --run` starts it from, unless it leads its own process group. It needs that launcher, and a session id of up to 55 letters, digits, `_` and `-`, which it names each instance after. `serve` and `check` take `BROFORCE_LAUNCH_CMD`, `BROFORCE_INSTANCE_CMD` and `BROFORCE_STOP_CMD`, when they aren't set, from the `env` of the Claude Code MCP entry that runs this repository's `wrapper.js`.
 
-`node game.js check <check file>... --out <folder>` runs check files unattended on the builds they name, with each run's results and run file under the folder: see [docs/checks.md](docs/checks.md). It runs on Linux only, with `CLAUDE_SESSION_ID` set, ffmpeg ([`UNITY_INSPECTOR_FFMPEG`](#environment-variables)) and a launcher in `BROFORCE_INSTANCE_CMD` that implements [docs/launcher-contract.md](docs/launcher-contract.md) with its composed receipt, build sets, log archive and `residue`; a check that builds a repository also needs a builder in `BROFORCE_BUILD_CMD`.
+`node game.js check <check file>... --out <folder>` runs check files unattended on the builds they name, with each run's results and run file under the folder: see [docs/checks.md](docs/checks.md). It runs on Linux only, with a session id, ffmpeg ([`UNITY_INSPECTOR_FFMPEG`](#environment-variables)) and a launcher in `BROFORCE_INSTANCE_CMD` that implements [docs/launcher-contract.md](docs/launcher-contract.md) with its composed receipt, build sets, log archive and `residue`; a check that builds a repository also needs a builder in `BROFORCE_BUILD_CMD`.
 
 ## Remote game
 
@@ -140,12 +140,12 @@ There are 33, 32 from the server and `restart_server` from the wrapper.
 | `list_scripts` | List the C# script library. |
 | `unload_script` | Unload a running script, removing its patches and objects. |
 | `list_test_scripts` | List the JSON test scripts. |
-| `run_test_script` | Run a JSON test script and report each step. |
+| `run_test_script` | Run a JSON test script and list the steps that failed. |
 | `capture_animations` | Capture a bro's animation states as PNG strips and check them against a state list. |
 | `read_log` | Read the game's log, or only the lines written since the last read. |
-| `launch_game` | Launch Broforce and wait until it answers, or point the server at a running or remote game. |
+| `launch_game` | Launch Broforce and wait until it answers with its own startup scene loads done, or point the server at a running or remote game. |
 | `stop_game` | Stop the game this server is pointed at. |
-| `wait_for_game` | Wait until the game answers. |
+| `wait_for_game` | Wait until the game answers and no scene load is under way. |
 | `restart_server` | Restart `index.js` in place to pick up code changes. Provided by `wrapper.js`. |
 
 ## Scripts
@@ -170,4 +170,4 @@ If the server crashes three times inside 30 seconds, the wrapper stops restartin
 
 ## Development
 
-The tests are `npm test`, with Node's built in runner and no test dependencies, and none of them need the game. [AGENTS.md](AGENTS.md) covers the architecture, adding a tool and the repo's conventions.
+The tests are `npm test`, with Node's built in runner and no test dependencies, and none of them need the game. [AGENTS.md](AGENTS.md) covers the architecture and the repo's conventions.

@@ -1,0 +1,38 @@
+{
+  "check": "inspector-set-c",
+  "description": "Group C of the in-game set",
+  "knownLines": [
+    "inspector-set-lines.json"
+  ],
+  "builds": {
+    "control-enemies-mod": {
+      "mask": true,
+      "into": "Mods/Control Enemies Mod"
+    }
+  },
+  "sides": [
+    "head"
+  ],
+  "plays": [
+    {
+      "id": "execute-code-shapes",
+      "script": "execute-code-shapes"
+    },
+    {
+      "id": "player-states",
+      "script": "player-states"
+    },
+    {
+      "id": "inspection",
+      "script": "inspection"
+    },
+    {
+      "id": "game-states",
+      "script": "game-states"
+    },
+    {
+      "id": "spawning",
+      "script": "spawning"
+    }
+  ]
+}

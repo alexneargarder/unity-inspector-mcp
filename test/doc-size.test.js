@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const MAX_DOC_CHARS = 40000;
+const MAX_DOC_CHARS = 11500;
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const read = (file) => readFileSync(repo + file, 'utf8');
 const rules = readdirSync(repo + '.claude/rules').filter((f) => f.endsWith('.md')).map((f) => `.claude/rules/${f}`);

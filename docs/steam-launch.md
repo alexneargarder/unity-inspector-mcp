@@ -78,4 +78,4 @@ The `WINEDLLOVERRIDES` part is optional. When a launch from an r2modman profile 
 
 ## Waits
 
-For a modded Steam launch the server polls until the mod answers, for up to 120 seconds, to cover Steam starting from cold. For a vanilla Steam launch it waits up to 120 seconds for the game's process to appear and stay up for 2 seconds. It doesn't wait for Steam's process to exit, since a cold start can leave it running as the Steam client. Only a non-zero exit from it ends the wait early.
+For a modded Steam launch the server polls until the mod answers and the game's own startup scene loads are done, for up to 120 seconds, to cover Steam starting from cold. For a vanilla Steam launch it waits up to 120 seconds for the game's process to appear and stay up for 2 seconds. It doesn't wait for Steam's process to exit, since a cold start can leave it running as the Steam client. Only a non-zero exit from it ends the wait early.

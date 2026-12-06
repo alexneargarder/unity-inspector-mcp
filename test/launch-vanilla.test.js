@@ -15,7 +15,7 @@ import { cancelAtEnd, until } from './support/until.js';
 const { LAUNCH_OUTPUT_MARK, commandIsRunnable, configureLaunchTiming, handleToolCall, launcherExitWatcher, launchPending, pollUntilResponsive, setLaunchResolver, unityClient, userGame, vanillaTookEffect } = await import('../index.js');
 const { LINUX_GAME_COMM, composeExtraLaunchArgs, lastSpawnOptions, nameBasedGameRunning, resolveLaunchCommand, setCommandSpawner, setKillSignaler, setProcReader, setStderrDrainProgram, setWslProbe } = await import('../lib/game-process.js');
 const { launchOutputFile } = await import('../lib/session-stores.js');
-const { tokenizeCommand } = await import('../lib/command-line.js');
+const { spawnArgs, tokenizeCommand } = await import('../lib/command-line.js');
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'vanilla-'));
 test.after(() => fs.rm(scratch, { recursive: true, force: true }));
@@ -104,6 +104,65 @@ test('--vanilla in launchArgs is a vanilla launch, up to a -- that hands the res
   const forGame = await resolveLaunchCommand(composeExtraLaunchArgs({ launchArgs: '-- --vanilla' }), env, 'linux');
   assert.equal(vanillaTookEffect(forGame), false);
   assert.deepEqual(forGame.args, ['--', '--vanilla']);
+});
+
+test('a command line keeps a Windows path\'s backslashes on Windows, and shell quoting elsewhere', async () => {
+  const win = (input) => tokenizeCommand(input, 'win32');
+  assert.deepEqual(win('C:\\tools\\start-broforce.cmd --vanilla'), ['C:\\tools\\start-broforce.cmd', '--vanilla']);
+  assert.deepEqual(win('"C:\\Program Files\\Broforce\\launch.exe" -x'), ['C:\\Program Files\\Broforce\\launch.exe', '-x']);
+  assert.deepEqual(win('\\\\server\\share\\launch.exe'), ['\\\\server\\share\\launch.exe'], 'a UNC path');
+  assert.deepEqual(win('"C:\\saves\\\\" next'), ['C:\\saves\\', 'next'], 'a quoted folder ending in a backslash');
+  assert.deepEqual(win('a\\"b "say ""hi""" \\\\\\"c'), ['a"b', 'say "hi"', '\\"c'], 'escaped double quotes');
+  assert.deepEqual(win("C:\\Users\\O'Brien\\launch.exe ''"), ["C:\\Users\\O'Brien\\launch.exe", "''"], 'a single quote is literal');
+  assert.deepEqual(win('-x "" -y'), ['-x', '', '-y']);
+  assert.throws(() => win('"C:\\Program Files\\launch.exe'), /Unbalanced double quote/);
+
+  assert.deepEqual(tokenizeCommand('C:\\tools\\x.cmd', 'linux'), ['C:toolsx.cmd'], 'a backslash escapes in a shell');
+  assert.deepEqual(tokenizeCommand(`'C:\\tools\\x.cmd' "a\\"b" 'it'\\''s'`, 'linux'), ['C:\\tools\\x.cmd', 'a"b', "it's"]);
+  assert.deepEqual(tokenizeCommand('my\\ launcher --profile "two words"', 'darwin'), ['my launcher', '--profile', 'two words']);
+
+  const env = { BROFORCE_LAUNCH_CMD: 'C:\\tools\\start-broforce.cmd --profile D:\\mods' };
+  const launch = await resolveLaunchCommand(composeExtraLaunchArgs({ launchArgs: '--log C:\\logs\\run.txt' }, 'win32'), env, 'win32');
+  assert.equal(launch.command, 'C:\\tools\\start-broforce.cmd');
+  assert.deepEqual(launch.args, ['--profile', 'D:\\mods', '--log', 'C:\\logs\\run.txt']);
+});
+
+test('a batch file runs through cmd.exe with every argument quoted against cmd.exe and read back whole', () => {
+  const env = { ComSpec: 'C:\\Windows\\system32\\cmd.exe' };
+  const script = 'C:\\Program Files\\Broforce\\start broforce.cmd';
+  const encoded = [
+    ['plain-C:\\x\\y.txt', 'plain-C:\\x\\y.txt'],
+    ['two words', '"two words"'],
+    ['say "hi"', '"say ""hi"""'],
+    ['a\\"b', '"a\\\\""b"'],
+    ['a&b|c<d>e^f', '"a&b|c<d>e^f"'],
+    ['%PATH%', '"%%cd:~,%PATH%%cd:~,%"'],
+    ['!PATH!', '"!PATH!"'],
+    ['C:\\saves\\', '"C:\\saves\\\\"'],
+    ['', '""'],
+    ['a,b;c=d(e)\tf', '"a,b;c=d(e)\tf"'],
+    ['José', 'José'],
+    ['a\u0085b', '"a\u0085b"'],
+  ];
+  const options = { detached: true, stdio: 'ignore' };
+  const [command, args, shaped] = spawnArgs(script, encoded.map(([arg]) => arg), options, 'win32', env);
+  assert.equal(command, 'C:\\Windows\\system32\\cmd.exe');
+  assert.deepEqual(args, ['/d', '/e:ON', '/v:OFF', '/s', '/c', `""${script}" ${encoded.map(([, out]) => out).join(' ')}"`]);
+  assert.deepEqual(shaped, { ...options, windowsVerbatimArguments: true });
+
+  const readBack = encoded.filter(([arg]) => !arg.includes('%'));
+  assert.deepEqual(tokenizeCommand(readBack.map(([, out]) => out).join(' '), 'win32'), readBack.map(([arg]) => arg), 'a Windows program the batch file hands %* to reads each token back');
+
+  assert.equal(spawnArgs('C:\\x\\LAUNCH.BAT', [], {}, 'win32', {})[0], 'cmd.exe', 'cmd.exe without ComSpec');
+  assert.equal(spawnArgs('C:\\x\\launch.cmd. ', [], {}, 'win32', env)[0], env.ComSpec, 'Windows drops trailing dots and spaces');
+  assert.deepEqual(spawnArgs('C:\\x\\launch.exe', ['a&b'], options, 'win32', env), ['C:\\x\\launch.exe', ['a&b'], options]);
+  assert.deepEqual(spawnArgs('C:\\x\\launch.cmd.exe', ['a'], options, 'win32', env), ['C:\\x\\launch.cmd.exe', ['a'], options]);
+  assert.deepEqual(spawnArgs('/opt/launch.cmd', ['a&b'], options, 'linux', env), ['/opt/launch.cmd', ['a&b'], options]);
+  for (const bad of ['C:\\100%\\launch.cmd', 'C:\\a^b\\launch.cmd', 'C:\\a"b\\launch.cmd']) {
+    assert.throws(() => spawnArgs(bad, [], {}, 'win32', env), /a batch file path cannot hold/);
+  }
+  assert.throws(() => spawnArgs(script, ['a\nb'], {}, 'win32', env), /cannot take an argument holding a line break/);
+  assert.throws(() => spawnArgs(script, ['a\rb'], {}, 'win32', env), /cannot take an argument holding a line break/);
 });
 
 test('a vanilla launch the command carries out reports the game started without mods', { timeout: 60000 }, async (t) => {
@@ -217,12 +276,11 @@ test('a vanilla launch of the user\'s game reports its own budget', { timeout: 6
       return spawn(command, args, options);
     });
     if (process.platform === 'linux') userGameOnceLaunched(marker);
-    // The instance budget belongs to the other target and must not be the one reported here
-    configureLaunchTiming({ vanillaExitWaitMs: 200, instanceBudgetMs: 20000 });
+    configureLaunchTiming({ vanillaExitWaitMs: 200 });
     t.after(async () => {
       setCommandSpawner();
       process.env.BROFORCE_LAUNCH_CMD = NO_OP_LAUNCH_CMD;
-      configureLaunchTiming({ vanillaExitWaitMs: 45000, instanceBudgetMs: 180000 });
+      configureLaunchTiming({ vanillaExitWaitMs: 45000 });
       if (process.platform === 'linux') setProcReader(fakeProcReader({}));
       await fs.rm(marker, { force: true });
     });
@@ -361,7 +419,7 @@ test('a launch command\'s error output is quoted as it stood at its exit, never 
     'exit 0',
   ].join('\n') + '\n');
   process.env.BROFORCE_LAUNCH_CMD = `sh ${script}`;
-  shortLaunchWaits(t, { launchPollMs: 2500, launchCommandMs: 8000 });
+  shortLaunchWaits(t, { launchPollMs: 2500 });
   outputBound(t, PAST_THE_TEST_TIMEOUT_MS);
   t.after(() => {
     setStderrDrainProgram();
@@ -649,7 +707,7 @@ test('a launch command that prints nothing is answered with no error output sect
   const script = path.join(scratch, 'silent-failing-launcher.sh');
   await fs.writeFile(script, 'exit 7\n');
   process.env.BROFORCE_LAUNCH_CMD = `sh ${script}`;
-  shortLaunchWaits(t, { launchPollMs: 400, launchCommandMs: 3000 });
+  shortLaunchWaits(t, { launchPollMs: 400 });
   t.after(clearStubs);
 
   const failed = JSON.parse(textOf(await launchInTest(t, { vanilla: true })));
@@ -1000,7 +1058,7 @@ test('a launch of the user\'s game is ready once its inspector answers', { timeo
   noGame();
   let pings = 0;
   const game = await startStubServer((request, socket) => {
-    if (++pings === 1) socket.destroy();
+    if (request.method === 'ping' && ++pings === 1) socket.destroy();
     else reply(socket, request.id, {});
   });
   process.env.UNITY_INSPECTOR_PORT = String(game.port);
@@ -1059,11 +1117,11 @@ test('a restart never takes the old game, still answering as it shuts down, for 
   const answeredBy = [];
   const game = await startStubServer((request, socket) => {
     if (processes[800]) {
-      answeredBy.push(termSent ? 'old after it was told to stop' : 'old');
+      if (request.method === 'ping') answeredBy.push(termSent ? 'old after it was told to stop' : 'old');
       reply(socket, request.id, { game: 'old' });
     } else if (existsSync(launched)) {
       processes[801] ??= { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 200 };
-      answeredBy.push('new');
+      if (request.method === 'ping') answeredBy.push('new');
       reply(socket, request.id, { game: 'new' });
     } else {
       socket.destroy();
@@ -1216,11 +1274,10 @@ test('a launch command that exits at once with no game is no-process after the p
 
 // After the spawn, a modded launch's second check follows the poll's first wake, at the plain budget's end, and a vanilla launch's first follows its wait for the command's exit
 function atCheck(t, nth, act, processes = {}) {
-  const seen = { checks: 0, firstAt: null, actedAt: null, exitedAt: null };
-  let spawned = false;
+  const seen = { checks: 0, firstAt: null, actedAt: null, exitedAt: null, spawned: false };
   setCommandSpawner((command, args, options) => {
     const child = spawn(command, args, options);
-    spawned = true;
+    seen.spawned = true;
     child.once('exit', () => { seen.exitedAt = performance.now(); });
     return child;
   });
@@ -1228,7 +1285,7 @@ function atCheck(t, nth, act, processes = {}) {
   setProcReader({
     ...table,
     async pids() {
-      if (spawned) {
+      if (seen.spawned) {
         seen.firstAt ??= Date.now();
         if (++seen.checks === nth) {
           seen.actedAt = Date.now();
@@ -1298,8 +1355,7 @@ test('a launch command that fails after the plain budget ends the wait at once a
   const held = await heldLauncher(t, 'late-failing-launcher', { exitCode: 3 });
   process.env.BROFORCE_LAUNCH_CMD = held.command;
   const budgetMs = 2000;
-  shortLaunchWaits(t, { launchPollMs: budgetMs, launchCommandMs: 60000 });
-  outputBound(t, 0);
+  shortLaunchWaits(t, { launchPollMs: budgetMs });
   const seen = atCheck(t, 2, held.release);
   t.after(clearStubs);
 
@@ -1362,7 +1418,7 @@ test('a launch canceled while its command is still running with no game stops wa
   const held = await heldLauncher(t, 'canceled-launcher');
   process.env.BROFORCE_LAUNCH_CMD = held.command;
   const budgetMs = 2000;
-  shortLaunchWaits(t, { launchPollMs: budgetMs, launchCommandMs: 8000 });
+  shortLaunchWaits(t, { launchPollMs: budgetMs });
   const controller = new AbortController();
   let abortedAt = null;
   const seen = atCheck(t, 2, () => setImmediate(() => {
@@ -1404,24 +1460,47 @@ test('a launch canceled while its command is still running with no game stops wa
 test('a vanilla launch canceled while its command is still running with no game stops waiting at once', { timeout: 15000, skip: !isLinux }, async (t) => {
   const held = await heldLauncher(t, 'canceled-vanilla-launcher');
   process.env.BROFORCE_LAUNCH_CMD = held.command;
-  shortLaunchWaits(t, { vanillaExitWaitMs: 200, launchCommandMs: 5000 });
+  const { vanillaExitWaitMs } = configureLaunchTiming();
   const controller = new AbortController();
   let checksAtCancel = null;
+  let abortedAt = null;
   const seen = atCheck(t, 1, () => setImmediate(() => {
     checksAtCancel = seen.checks;
+    abortedAt = performance.now();
     controller.abort();
   }));
   t.after(clearStubs);
 
-  const responding = handleToolCall({ params: { name: 'launch_game', arguments: { vanilla: true } } }, { signal: controller.signal });
-  t.after(() => {
-    controller.abort();
-    return responding;
-  });
-  const response = await responding;
+  // The wait sleeps on this clock, so its first check comes only once the test moves the clock past the plain wait
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  let response = null;
+  let answeredOnCancel;
+  try {
+    const responding = handleToolCall({ params: { name: 'launch_game', arguments: { vanilla: true } } }, { signal: controller.signal })
+      .then((answer) => { response = answer; });
+    t.after(() => {
+      controller.abort();
+      return responding;
+    });
+    await until(() => seen.spawned, t, responding);
+    while (seen.checks === 0 && response === null && !t.signal.aborted) {
+      t.mock.timers.tick(vanillaExitWaitMs);
+      await new Promise((resolve) => { const timer = setInterval(() => { clearInterval(timer); resolve(); }, 10); });
+    }
+    await until(() => response !== null || (abortedAt !== null && performance.now() - abortedAt >= 10000), t);
+    answeredOnCancel = response !== null;
+    while (response === null && !t.signal.aborted) {
+      t.mock.timers.tick(vanillaExitWaitMs);
+      await new Promise((resolve) => { const timer = setInterval(() => { clearInterval(timer); resolve(); }, 10); });
+    }
+    await responding;
+  } finally {
+    t.mock.timers.reset();
+  }
 
   assert.equal(response.isError, true, textOf(response));
   assert.match(textOf(response), /launch_game was canceled/);
+  assert.ok(answeredOnCancel, 'the wait for the launch command slept on to its next wake after the cancel');
   assert.equal(seen.checks, checksAtCancel, 'the wait for the launch command went on checking for the game after the cancel');
 });
 

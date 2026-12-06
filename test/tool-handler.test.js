@@ -265,21 +265,29 @@ test('capture_animations is refused while a test script runs, its waits included
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const scriptPath = path.join(dir, 'slow.json');
   await fs.writeFile(scriptPath, JSON.stringify({
-    name: 'slow', steps: [{ command: 'ping', params: {}, wait: 1500 }],
+    name: 'slow', steps: [{ command: 'ping', params: {}, wait: 2147483647 }],
   }));
 
   const before = requests.length;
-  const running = cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'run_test_script', arguments: { script: scriptPath } } }, { signal }));
-  await until(() => requests.length !== before, t, running);
+  const ended = new AbortController();
+  const running = cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'run_test_script', arguments: { script: scriptPath } } }, { signal: AbortSignal.any([signal, ended.signal]) }));
+  await until(() => requests.length !== before && unityClient.inFlightCommands().length === 0, t, running);
 
   const refused = await call('capture_animations', { out: path.join(dir, 'out') });
   assert.equal(refused.isError, true);
   assert.match(textOf(refused), /Cannot start an animation capture sweep while test script .*slow\.json is running/);
 
+  ended.abort();
   const finished = await running;
-  assert.ok(!finished.isError, textOf(finished));
-  const after = await cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'capture_animations', arguments: { out: path.join(dir, 'out'), timeout: 0.01 } } }, { signal }));
-  assert.doesNotMatch(textOf(after), /while test script/, 'the record is cleared when the script ends');
+  assert.match(JSON.parse(textOf(finished)).canceled, /^the run was canceled after 1 of 1 steps/, textOf(finished));
+  const sweepStart = requests.length;
+  const sweepEnded = new AbortController();
+  let afterAnswered = false;
+  const after = cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'capture_animations', arguments: { out: path.join(dir, 'out') } } }, { signal: AbortSignal.any([signal, sweepEnded.signal]) }));
+  after.then(() => { afterAnswered = true; });
+  await until(() => afterAnswered || requests.slice(sweepStart).some((request) => request.method === 'ping'), t);
+  sweepEnded.abort();
+  assert.doesNotMatch(textOf(await after), /while test script/, 'the record is cleared when the script ends');
 });
 
 test('a capture sweep and a test script sent together do not both run', { timeout: 20000 }, async (t) => {
@@ -287,13 +295,20 @@ test('a capture sweep and a test script sent together do not both run', { timeou
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const scriptPath = path.join(dir, 'slow.json');
   await fs.writeFile(scriptPath, JSON.stringify({
-    name: 'slow', steps: [{ command: 'ping', params: {}, wait: 1000 }],
+    name: 'slow', steps: [{ command: 'ping', params: {}, wait: 2147483647 }],
   }));
 
-  const [capture, script] = await Promise.all([
-    cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'capture_animations', arguments: { out: path.join(dir, 'out'), timeout: 1 } } }, { signal })),
-    cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'run_test_script', arguments: { script: scriptPath } } }, { signal })),
-  ]);
+  // The call that runs holds the game until the other has answered
+  const ended = new AbortController();
+  const calls = [
+    ['capture_animations', { out: path.join(dir, 'out') }],
+    ['run_test_script', { script: scriptPath }],
+  ].map(([name, args]) => cancelAtEnd(t, (signal) => handleToolCall({ params: { name, arguments: args } }, { signal: AbortSignal.any([signal, ended.signal]) })));
+  let answered = 0;
+  for (const answering of calls) answering.then(() => { answered++; }, () => { answered++; });
+  await until(() => answered > 0, t);
+  ended.abort();
+  const [capture, script] = await Promise.all(calls);
   const refusals = [capture, script].filter((response) => /Cannot (start an animation capture sweep|run run_test_script) while/.test(textOf(response)));
   assert.equal(refusals.length, 1, `capture: ${textOf(capture)}\nscript: ${textOf(script)}`);
 });
@@ -529,7 +544,7 @@ test('a null argument is an absent one', async () => {
 
   const listed = await call('list_gameobjects', { includeInactive: null, maxResults: null });
   assert.ok(!listed.isError, textOf(listed));
-  assert.deepEqual(lastRequest('list_gameobjects').params, { includeInactive: true, maxResults: 100 });
+  assert.deepEqual(lastRequest('list_gameobjects').params, { includeInactive: true, maxResults: 25 });
 
   await assertRefusedBeforeTheGame('set_game_speed', { speed: null }, /Speed value is required/);
   await assertRefusedBeforeTheGame('teleport_player', { x: null, y: 2 }, /X and Y coordinates are required/);
@@ -638,7 +653,7 @@ test('the defaults a tool fills in reach the game', async () => {
     return lastRequest(name).params;
   };
 
-  assert.deepEqual(await sent('list_gameobjects', {}), { includeInactive: true, maxResults: 100 });
+  assert.deepEqual(await sent('list_gameobjects', {}), { includeInactive: true, maxResults: 25 });
   assert.deepEqual(
     await sent('list_gameobjects', { includeInactive: false, maxResults: 0 }),
     { includeInactive: false, maxResults: 0 },
@@ -962,4 +977,124 @@ test('unload_script takes execute_script\'s path and sends the name the script w
 
   await call('unload_script', { path: 'lifecycle-inline' });
   assert.deepEqual(lastRequest('unload_script').params, { name: 'lifecycle-inline' }, 'a name no file has goes as given');
+});
+
+test('every reply is compact JSON', async () => {
+  const response = await call('list_campaigns', {});
+  const text = textOf(response);
+  assert.equal(text, JSON.stringify(JSON.parse(text)));
+});
+
+test('list_enemies answers name, type, x, y and health per enemy, and detail the game\'s whole entry', async (t) => {
+  const enemy = { name: 'Mook(Clone)', type: 'Mook', unitType: 'Mook', category: 'normal', isMook: true, position: { x: 10.5, y: 20 }, health: 3, isAlive: true };
+  answers.set('list_enemies', { count: 1, aliveCount: 1, mapLoaded: true, enemies: [enemy], enemySpawnSuppressed: false, suppressedBy: [], enemySpawnPrefixOwners: [] });
+  t.after(() => answers.delete('list_enemies'));
+
+  const compact = JSON.parse(textOf(await call('list_enemies', {})));
+  assert.deepEqual(compact.enemies, [{ name: 'Mook(Clone)', type: 'Mook', x: 10.5, y: 20, health: 3 }]);
+  assert.deepEqual([compact.count, compact.aliveCount, compact.mapLoaded], [1, 1, true]);
+  assert.deepEqual(JSON.parse(textOf(await call('list_enemies', { detail: true }))).enemies, [enemy]);
+  assert.deepEqual(lastRequest('list_enemies').params, {}, 'detail never reaches the game');
+});
+
+test('list_bros leaves out the full rosters unless detail asks for them', async (t) => {
+  const rosters = { allNormal: ['Rambro'], allExpendabros: ['Broney Ross'], allUnfinished: ['Chev Brolios'] };
+  answers.set('list_bros', { success: true, currentBro: 'Rambro', availableBros: ['Rambro'], ...rosters });
+  t.after(() => answers.delete('list_bros'));
+
+  assert.deepEqual(JSON.parse(textOf(await call('list_bros', {}))), { success: true, currentBro: 'Rambro', availableBros: ['Rambro'] });
+  const detailed = JSON.parse(textOf(await call('list_bros', { detail: true })));
+  assert.deepEqual([detailed.allNormal, detailed.allExpendabros, detailed.allUnfinished], Object.values(rosters));
+  assert.deepEqual(lastRequest('list_bros').params, { playerNum: 0 });
+});
+
+test('list_gameobjects drops a root\'s name and activeInHierarchy where its path and isActive repeat them', async (t) => {
+  const repeated = { name: 'Camera', path: '/Camera', instanceId: 1, scene: 'Test Evan2', isActive: true, activeInHierarchy: true, childCount: 0 };
+  const differing = { name: 'a/b', path: '/a/b/x', instanceId: 2, scene: 'Test Evan2', isActive: true, activeInHierarchy: false, childCount: 1 };
+  answers.set('list_gameobjects', { totalCount: 2, returnedCount: 2, truncated: false, truncatedBy: null, gameObjects: [repeated, differing] });
+  t.after(() => answers.delete('list_gameobjects'));
+
+  const listed = JSON.parse(textOf(await call('list_gameobjects', {})));
+  assert.deepEqual(listed.gameObjects, [{ path: '/Camera', instanceId: 1, scene: 'Test Evan2', isActive: true, childCount: 0 }, differing]);
+  assert.equal(lastRequest('list_gameobjects').params.maxResults, 25);
+});
+
+test('game_state leaves out the log paths unless detail asks for them', async () => {
+  const compact = JSON.parse(textOf(await call('game_state', {})));
+  assert.equal(compact.logs, undefined);
+  assert.equal(compact.target, 'steam');
+  const detailed = JSON.parse(textOf(await call('game_state', { detail: true })));
+  assert.ok('umm' in detailed.logs && 'player' in detailed.logs, JSON.stringify(detailed.logs));
+});
+
+test('list_test_scripts answers each script\'s name, title, step count and arg names, and detail the whole entry', async () => {
+  const compact = JSON.parse(textOf(await call('list_test_scripts', {})));
+  const detailed = JSON.parse(textOf(await call('list_test_scripts', { detail: true })));
+  assert.equal(compact.count, detailed.count);
+  assert.equal(compact.scriptsDirectory, detailed.scriptsDirectory);
+  for (const [index, entry] of detailed.scripts.entries()) {
+    const args = entry.args ? Object.keys(entry.args) : [];
+    assert.deepEqual(compact.scripts[index], { name: entry.name, title: entry.title, steps: entry.steps, ...(args.length > 0 ? { args } : {}) });
+    assert.ok(entry.description && entry.path, entry.name);
+  }
+  assert.ok(compact.scripts.some((entry) => entry.args), 'a script declaring args lists their names');
+});
+
+test('list_scripts answers each script\'s name and arg names, and detail the whole entry', async () => {
+  const compact = JSON.parse(textOf(await call('list_scripts', {})));
+  const detailed = JSON.parse(textOf(await call('list_scripts', { detail: true })));
+  assert.equal(compact.scriptsDirectory, CSHARP_SCRIPTS_DIR);
+  for (const [index, entry] of detailed.scripts.entries()) {
+    const args = entry.args.map((text) => text.split(':')[0].trim());
+    assert.deepEqual(compact.scripts[index], { name: entry.name, ...(args.length > 0 ? { args } : {}) });
+    assert.ok(entry.file && entry.path && 'tags' in entry && 'description' in entry, entry.name);
+  }
+});
+
+test('a reply over the bound is cut to fit, the uncut reply in the file it names', async (t) => {
+  const objects = Array.from({ length: 400 }, (_, i) => ({ name: `Object${i}`, path: `/a/Object${i}`, instanceId: i, components: ['Transform', 'SpriteSM'] }));
+  answers.set('query_gameobjects', { success: true, count: 400, gameObjects: objects });
+  t.after(() => answers.delete('query_gameobjects'));
+
+  const text = textOf(await call('query_gameobjects', { namePattern: 'Object*' }));
+  assert.ok(text.length <= 20000, `the reply is ${text.length} characters`);
+  const cut = JSON.parse(text);
+  assert.deepEqual(cut.gameObjects, objects.slice(0, cut.gameObjects.length));
+  assert.deepEqual(cut.cut.fields, [{ at: '$.gameObjects', kept: cut.gameObjects.length, of: 400 }]);
+  assert.equal(cut.cut.narrow, 'pass namePattern, componentType or a smaller maxResults');
+  assert.deepEqual(JSON.parse(await fs.readFile(cut.cut.file, 'utf8')).gameObjects, objects);
+});
+
+test('an error over the bound is cut to its head, the whole text in the .txt file it names', async (t) => {
+  const long = `first line\n${'x'.repeat(30000)}`;
+  answers.set('execute_code', { success: false, error: long });
+  t.after(() => answers.delete('execute_code'));
+
+  const refused = await call('execute_code', { code: 'return 1;' });
+  assert.equal(refused.isError, true);
+  assert.ok(textOf(refused).length <= 20000);
+  const body = JSON.parse(textOf(refused));
+  assert.ok(long.startsWith(body.error) && body.error.length > 15000, `${body.error.length} characters kept`);
+  assert.deepEqual(body.cut.fields, [{ at: '$.error', keptChars: body.error.length, of: long.length }]);
+  assert.match(body.cut.file, /execute_code-\d+-[\dT-]+Z\.txt$/);
+  assert.equal(await fs.readFile(body.cut.file, 'utf8'), long);
+
+  const key = 'k'.repeat(30000);
+  const thrown = await call('ping', { [key]: 1 });
+  assert.equal(thrown.isError, true);
+  const text = textOf(thrown);
+  assert.ok(text.length <= 20000, `the reply is ${text.length} characters`);
+  const [head, note] = text.split('\n\ncut: ');
+  const whole = await fs.readFile(JSON.parse(note).file, 'utf8');
+  assert.match(whole, /^Error: ping has no argument "k+"; it takes no arguments$/);
+  assert.ok(whole.startsWith(head));
+  assert.deepEqual(JSON.parse(note).fields, [{ at: '$', keptChars: head.length, of: whole.length }]);
+});
+
+test('a step refuses detail, since a step always gets the game\'s full reply', () => {
+  for (const command of ['list_enemies', 'list_bros', 'game_state']) {
+    assert.deepEqual(validateTestScriptSteps([{ command, params: { detail: true } }], { toolArguments: toolArguments() }), [
+      'step 1: a step always gets the game\'s full reply, so its params take no "detail"',
+    ]);
+  }
 });

@@ -12,6 +12,8 @@ paths:
 - A play's sides come from `playSides()` (`format/check-file.js`); never read a play's `on` or `notOn` directly.
 - Run one `afterStop` per recorded launch, a launch whose call failed included, and only once a game that may still run is stopped.
 - Pass `cancellable: false` to every call the run's end makes.
+- Start every game server with `startGameServer({ uncutReplies: true })`.
+- Start no play on a launch until `launch_game` has answered success.
 - Reserve a launch's `n` before the launch call's first await.
 - Copy every file a run keeps out of an instance and its server before that instance's `stop_game { remove: true }` and the server's end.
 - Every change that can open a queue to a waiting instance wakes it through `changed()`, never a timed poll.

@@ -13,12 +13,13 @@ paths:
 
 # Reads
 
-- Send every entry the script's keys name to the game in the one pre-run `resolveInGame()` (`steps/record-columns.js`), never a call per key.
+- Send every entry the script's keys name to the game in `runTestScript()`'s one pre-run `resolveInGame()` (`steps/record-columns.js`), never a call per key.
 
 ## Declared reads
 
 - Add no per-frame member lookup or reflection read: compile a path's segments once per runtime class into a cached `DynamicMethod`.
 - Compile an instance method segment as a virtual call.
+- Read an `AudioSource`'s `isPlaying`, `time` and `timeSamples` through the readers `LevelSeed.PatchAudio` publishes at `AudioSlot`'s index 3, in `HeldAudioReads`' order; `ReadPath.HeldAudioSlot` is `LevelSeed.AudioSlot`: change both together.
 - Keep `record-columns.js`' path check refusing, in `ReadPath.Resolve`'s words, the path grammar `Resolve` refuses before it reads a type, and an `arg:` root outside an event in `ArgParameter()`'s; the past-the-last-argument, `out` and by-ref refusals are `ArgParameter()`'s alone.
 - Cache a segment's accessor under its `Slot`: a suffix key's is the key it resolved to, never its tail.
 - A `this` or `arg:` path searches the types deriving from its declared type only at arm, once per `Resolve`, reading of a derived type's members only `Name`, except those the segment names, and building no closest-name list for one.
@@ -26,7 +27,7 @@ paths:
 - Keep the `issues` root's baseline (`BroMakerIssues.TakeBaseline()`) in the `AppDomain` slot `BaselineSlot`, never a static. A key holding declared reads adds an `issues` entry to the pre-run check (`resolveInGame()`) for an `issues` root.
 - An Issues entry snapshots with the fields and values `BroMakerIssues.Read()` writes: change both together.
 - Write every sidecar and events cell through `ReadPath.Cell()`, JSON cells included.
-- Name every caller frame through `ReadPath.CallerFrame`, which `ReadPath.ResolveCaller` matches against; a change to its naming changes `CALLER_RE` in `lib/compare/expect.js` with it.
+- Name every caller frame through `ReadPath.CallerFrame`, which `ReadPath.ResolveCaller` matches against; a change to its naming changes `CALLER_RE` in `lib/compare/expect.js` and `CALLER_FRAME` in `lib/check/format/frames.js` with it.
 - Resolve every event method through `ReadPath.ResolveMethod`, a `Derived.Method`'s type through `ReadPath.EventType` and every `arg:` value through `ArgParameter()`.
 - Check an event method string's shape on the server through `eventMethodProblems()` (`record-columns.js`), wherever a key takes one.
 - `expect` tells one events entry's rows from another's by the `method` and `when` cells alone: keep `record-columns.js` refusing two entries of one record with the same method string and `when`.
@@ -47,7 +48,7 @@ paths:
 
 ## The event hook
 
-`EventHook` (`lib/includes/EventHook.cs`) is the game half of an event condition.
+`EventHook` (`lib/includes/EventHook.cs`):
 
 - **The resident** (`ResidentSlot`, `HarmonyId`): only a `Watch` from a copy of another hash unpatches, then patches the methods with live arms again; with no live arm on a method, its prefix returns at once.
 - A target stays in the slot's unrebuilt list from its patch until a `PatchCallers` of it rebuilds, with no failure, every caller still pending for it (`lib/AGENTS.md` › Inlined targets), and every `Watch` that patches its method passes each target the list holds to `PatchCallers`.
@@ -63,7 +64,7 @@ paths:
 - Keep `Condition.Evaluate()` reading each part at most once per `Time.frameCount`: a second call in a frame returns the first call's verdict and `Values`.
 - An event leaf whose `on` reads null at `Begin()` arms nothing and never holds: never call `EventHook.Watch` with a null instance for it.
 - A named condition is a `Conditions.Named` entry and a `NAMED_CONDITIONS` name in `lib/conditions.js`: add both together.
-- Give a script the server loads for a step a name and top-level type unique per step, unload it on every path, and add a failed unload to the step's outcome, never hiding it.
+- A script a step loads for itself, a watcher or a plan runner, has a script name and top-level type unique per step, and is unloaded on every path, a failed unload added to the step's outcome, never hiding it.
 - A leaf's right side read takes the literal's place: resolve it at arm and read it in the same `Evaluate()` as the left.
 - A `float` left read compares with the literal or right side narrowed to float.
 - `ready` reads the private `Unit.Invulnerable`, never the `invulnerable` property, and keeps its `health > 0`, `invulnerable` and `bubbleHidden` parts.

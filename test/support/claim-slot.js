@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { OPAQUE_ORDER_LET_CODE, opaqueOrderHoldCode } from '../../lib/script-include.js';
 
 // The AppDomain slot the claim, the sweep and the fetch lease share, read back from the code the server sends
 export function fakeSlot() {
@@ -23,6 +24,7 @@ export function fakeSlot() {
     return { kind: 'claim', token: JSON.parse(token), out: JSON.parse(out), lease: Number(seconds), leaseEnd: slot.now + Number(seconds) };
   };
   slot.answer = (code) => {
+    if (code === opaqueOrderHoldCode() || code === OPAQUE_ORDER_LET_CODE) return null;
     if (code.includes('bool mine = held == null')) {
       const token = JSON.parse(own.exec(code)[1]);
       const mine = held(token) === null || (slot.entry?.kind === 'sweep' && slot.entry.out === JSON.parse(ours.exec(code)[1]));

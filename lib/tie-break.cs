@@ -32,7 +32,7 @@
             return b.min.z == b.max.z && b.min.x < boxRight && b.max.x > boxLeft && b.min.y < boxTop && b.max.y > boxBottom && !SeeThrough(e.Key);
         }).GroupBy(e => e.Key.bounds.min.z))
         {
-            List<Renderer> tied = level.OrderBy(e => e.Value.x).ThenBy(e => e.Value.y).ThenBy(e => e.Key.name, StringComparer.Ordinal).ThenBy(e => SceneCrop.SiblingPath(e.Key.transform), StringComparer.Ordinal).Select(e => e.Key).ToList();
+            List<Renderer> tied = level.OrderBy(e => e.Value.x).ThenBy(e => e.Value.y).ThenBy(e => e.Key.name, StringComparer.Ordinal).ThenBy(e => OpaqueOrder.SiblingPath(e.Key.transform), StringComparer.Ordinal).Select(e => e.Key).ToList();
             if (tied.Count < 2) continue;
             int[] ranks = Ranks(tied, (a, b) => (seenBy[a.gameObject.layer] & seenBy[b.gameObject.layer]) != 0);
             for (int i = 0; i < tied.Count; i++)

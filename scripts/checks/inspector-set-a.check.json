@@ -1,0 +1,26 @@
+{
+  "check": "inspector-set-a",
+  "description": "Group A of the in-game set",
+  "knownLines": [
+    "inspector-set-lines.json"
+  ],
+  "builds": {
+    "control-enemies-mod": {
+      "mask": true,
+      "into": "Mods/Control Enemies Mod"
+    }
+  },
+  "sides": [
+    "head"
+  ],
+  "plays": [
+    {
+      "id": "execute-code-errors",
+      "script": "execute-code-errors"
+    },
+    {
+      "id": "input",
+      "script": "input"
+    }
+  ]
+}

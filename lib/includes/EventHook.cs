@@ -91,7 +91,7 @@
 
         Arm arm = new Arm();
         arm.Method = key;
-        arm.Entry = new object[] { method.IsStatic || named == method.DeclaringType ? null : named, instanceOrNull, (Action<int>)(frame => arm.FirstFrame = frame) };
+        arm.Entry = new object[] { ReadPath.EventFilter(method, named), instanceOrNull, (Action<int>)(frame => arm.FirstFrame = frame) };
         List<object[]> list;
         if (!live.TryGetValue(key, out list)) live[key] = list = new List<object[]>();
         list.Add(arm.Entry);
