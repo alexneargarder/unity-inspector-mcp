@@ -7,6 +7,8 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 
+import { until } from './support/until.js';
+
 process.env.CLAUDE_SESSION_ID = 'check-test-session';
 const { checkCommand } = await import('../lib/check/command.js');
 const { REPLY_MAX_CHARS } = await import('../lib/reply-bound.js');
@@ -16,16 +18,19 @@ const passed = { success: true, passed: true, totalSteps: 1, successfulSteps: 1,
 const failedWith = (step) => ({ success: true, passed: false, totalSteps: 1, successfulSteps: 0, results: [{ step: 1, command: 'execute_code', success: false, ...step }] });
 const REFUSAL = 'Nothing was run, since the clip cannot be recorded: a still is wider than the screen';
 
-async function runCheck(t, plays, flags = []) {
+async function runChecks(t, checks, flags = []) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'check-runner-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  const file = path.join(dir, 'c.check.json');
-  await fs.writeFile(file, JSON.stringify({ check: 'c', description: 'runner retries', plays }));
+  const files = [];
+  for (const check of checks) {
+    files.push(path.join(dir, `${check.check}.check.json`));
+    await fs.writeFile(files.at(-1), JSON.stringify(check));
+  }
   const out = path.join(dir, 'out');
   const write = process.stderr.write;
   process.stderr.write = () => true;
   try {
-    await checkCommand([file, '--out', out, ...flags]);
+    await checkCommand([...files, '--out', out, ...flags]);
   } finally {
     process.stderr.write = write;
   }
@@ -33,6 +38,8 @@ async function runCheck(t, plays, flags = []) {
   const tried = (play, side) => toolCalls.filter((call) => call.name === 'run_test_script' && playOf(call.args) === play && call.args.script.includes(`${path.sep}${side}${path.sep}`)).length;
   return { summary, out, tried };
 }
+
+const runCheck = (t, plays, flags) => runChecks(t, [{ check: 'c', description: 'runner retries', plays }], flags);
 
 const rows = (summary, play) => summary.plays.filter((row) => row.play === play).map(({ side, take, status, tries, reason }) => ({ side, take, status, tries, reason }));
 
@@ -111,4 +118,67 @@ test("a failed identity check's note reads the whole log read from a server star
   assert.deepEqual(identity.mismatches.map(({ file, problem }) => ({ file, problem })), [
     { file: 'Mods/Fixture Mod/FixtureMod.dll', problem: `not loaded; Unity Mod Manager's log: ${loadError}` },
   ]);
+});
+
+const checkOf = (args) => /[/\\]checks[/\\]([^/\\]+)[/\\]/.exec(args.script)[1];
+const ping = [{ command: 'ping' }];
+
+function placeOnHosts() {
+  const hosts = new Map();
+  answerTool('launch_game', ({ id }) => {
+    if (!hosts.has(id)) hosts.set(id, `h${hosts.size + 1}`);
+    return { success: true, runningInstances: [{ id, host: hosts.get(id) }] };
+  });
+}
+
+const idleStopped = (check) => {
+  const idle = toolCalls.find((call) => call.name === 'run_test_script' && checkOf(call.args) === check)?.id;
+  return toolCalls.some((call) => call.id === idle && call.name === 'stop_game' && call.args.remove !== true);
+};
+const callsOf = (instance) => toolCalls.filter((call) => call.id === instance && ['launch_game', 'stop_game', 'run_test_script'].includes(call.name))
+  .map((call) => (call.name === 'run_test_script' ? `${checkOf(call.args)}/${playOf(call.args)}` : `${call.name} ${JSON.stringify(call.args)}`));
+const launchesOf = async (out) => Promise.all((await fs.readdir(path.join(out, 'launches'))).map(async (n) => JSON.parse(await fs.readFile(path.join(out, 'launches', n, 'launch.json'), 'utf8'))));
+
+test('a waiting instance stops its game while the only pending queue of its launch words is bound to the other host', { timeout: 60000 }, async (t) => {
+  answerRunTestScript((args) => {
+    if (checkOf(args) !== 'bound') return passed;
+    return until(() => idleStopped('quick'), t, null, 'the idle instance stopping its game').then(() => passed);
+  });
+  placeOnHosts();
+  const { summary, out } = await runChecks(t, [
+    { check: 'bound', plays: [{ id: 'p', steps: ping }, { id: 'q', steps: ping }] },
+    { check: 'quick', sides: ['head'], plays: [{ id: 'p', steps: ping }] },
+  ], ['--instances', '2']);
+
+  assert.ok(summary.plays.every((row) => row.status === 'complete'), JSON.stringify(summary.plays));
+  const launches = await launchesOf(out);
+  const idle = launches.find((launch) => launch.composition === 'quick/head').instance.id;
+  const busy = launches.find((launch) => launch.composition === 'bound/head').instance.id;
+  assert.deepEqual(launches.map((launch) => `${launch.composition} ${launch.reason}`).sort(), ['bound/head first', 'quick/head first']);
+  assert.deepEqual(callsOf(idle), ['launch_game {"launchArgs":""}', 'quick/p', 'stop_game {}', 'stop_game {"remove":true}']);
+  assert.deepEqual(callsOf(busy), ['launch_game {"launchArgs":""}', 'bound/p', 'bound/q', 'bound/p', 'bound/q', 'stop_game {}', 'stop_game {"remove":true}']);
+});
+
+test('an instance that stopped its game for a queue bound to another host launches again for it once that host has no instance left to take it', { timeout: 60000 }, async (t) => {
+  answerRunTestScript((args) => {
+    const play = playOf(args);
+    if (checkOf(args) !== 'a') return passed;
+    if (play === 'other') return failedWith({ error: 'the step failed' });
+    if (play !== 'twice') return passed;
+    return until(() => idleStopped('b'), t, null, 'the idle instance stopping its game')
+      .then(() => ({ ...passed, cleanup: [{ step: 1, command: 'ping', success: false, error: 'the cleanup failed' }] }));
+  });
+  placeOnHosts();
+  answerTool('ping', () => ({ success: true, mainThreadAnswered: false }));
+  const { summary, out } = await runChecks(t, [
+    { check: 'a', sides: ['head'], launch: { args: '--seed w' }, plays: [{ id: 'twice', steps: ping }, { id: 'other', steps: ping }, { id: 'third', steps: ping }] },
+    { check: 'b', sides: ['head'], launch: { args: '--seed w' }, plays: [{ id: 'p', steps: ping }] },
+  ], ['--instances', '2']);
+
+  assert.deepEqual(summary.plays.map((row) => [row.check, row.play, row.status]), [['a', 'twice', 'complete'], ['a', 'other', 'incomplete'], ['a', 'third', 'complete'], ['b', 'p', 'complete']]);
+  const launches = await launchesOf(out);
+  assert.deepEqual(launches.map((launch) => `${launch.composition} ${launch.reason}`).sort(), ['a/head first', 'a/head first', 'a/head recover', 'b/head first']);
+  const idle = launches.find((launch) => launch.composition === 'b/head').instance.id;
+  const launch = '{"launchArgs":"--seed w"}';
+  assert.deepEqual(callsOf(idle), [`launch_game ${launch}`, 'b/p', 'stop_game {}', `launch_game ${launch}`, 'a/third', 'stop_game {}', 'stop_game {"remove":true}']);
 });

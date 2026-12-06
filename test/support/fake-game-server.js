@@ -78,13 +78,13 @@ export async function startGameServer(options = {}) {
     id,
     state: { instance: { root: path.join(root, id) } },
     request(method, { name, arguments: args }) {
-      toolCalls.push({ name, args });
+      toolCalls.push({ id, name, args });
       record({ id, name, args });
       const given = answers.get(name)?.({ args, id, dir: server.state.instance.root });
       const reply = name === 'run_test_script' ? runScript(args) : given ?? (ANSWERS[name] ?? (() => ({})))(id);
-      const answer = { result: { content: [{ type: 'text', text: JSON.stringify(reply) }] } };
+      const answer = Promise.resolve(reply).then((value) => ({ result: { content: [{ type: 'text', text: JSON.stringify(value) }] } }));
       const point = name === 'run_test_script' ? 'take' : name === 'stop_game' && args?.remove === true ? 'remove' : null;
-      if (point === null || !holds(point)) return { id: next++, answered: Promise.resolve(answer), cancel() {} };
+      if (point === null || !holds(point)) return { id: next++, answered: answer, cancel() {} };
       let cancel;
       const canceled = new Promise((resolve) => { cancel = () => resolve(null); });
       return { id: next++, answered: held(point, canceled).then((value) => (value === null ? null : answer)), cancel };
