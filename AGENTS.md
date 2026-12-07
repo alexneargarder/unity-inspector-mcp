@@ -2,7 +2,7 @@
 
 Node.js MCP server bridging an MCP client to the Unity Inspector Mod, the C# mod inside Broforce, which lives in [BroforceMods](https://github.com/alexneargarder/BroforceMods) and is built and installed separately.
 
-**Test**: `npm test`. A change to `index.js` or `lib/` adds a server test for every input class it introduces. Before a tool change's PR, follow `.claude/rules/testing.md`.
+**Test**: `npm test`. Add a server test, or a step to a script in the in-game set, only for a defect the change fixes, and make it fail on the code before the fix. Before a tool change's PR, follow `.claude/rules/testing.md`.
 
 After editing `index.js` or anything under `lib/`, call `restart_server` instead of reconnecting the client; after editing `wrapper.js`, reconnect the client (`/mcp` in Claude Code).
 

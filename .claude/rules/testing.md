@@ -33,5 +33,4 @@ Before its PR, a tool change runs `npm test` and the set from its branch's check
 
 ## Rule for changes
 
-1. A tool change adds a step in an in-game script for every branch in the mod and every game state it introduces.
-2. An in-game script follows the `unity-inspector-test-scripts` skill's Writing a script rules 1, 2, 3 and 7, and one that loads levels rules 4 and 5 too.
+An in-game script follows the `unity-inspector-test-scripts` skill's Writing a script rules 1, 2, 3 and 7, and one that loads levels rules 4 and 5 too.
