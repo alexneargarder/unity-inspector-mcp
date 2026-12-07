@@ -5,6 +5,7 @@ paths:
   - "lib/remote-files.js"
   - "lib/game-process.js"
   - "lib/animation-capture.js"
+  - "lib/clip-recording.js"
   - "lib/script-library.js"
   - "test/placed-instance.test.js"
 ---
@@ -19,3 +20,4 @@ paths:
 - A mirror's mtime is the game file's: the log choice ranks candidates by mtime.
 - Every game process of an OS user shares `temporaryCachePath`, so a game-side capture folder is keyed by game process id and claim token (`REMOTE_CAPTURE_DIR`).
 - Once the capture script has started, the sweep's `finally` writes this run's lease over the sweep entry before the teardown's unload, so the slot never reads free while the server fetches.
+- A sweep's or clip's fetch sends its commands through `leasedClient()` and has no deadline of its own.

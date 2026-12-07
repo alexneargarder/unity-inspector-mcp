@@ -642,6 +642,22 @@ test('a held run that takes a screenshot ranks its frames from before its first 
   assert.deepEqual(requests.map(orderLine), ['ping']);
 });
 
+test('a held until step keeps trying to its timeout\'s frames however long the game takes to advance them', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  let states = 0;
+  answer = (request, socket) => reply(socket, request.id, request.method === 'game_state' ? { attempt: ++states === 4 ? 'ready' : 'not yet' } : { success: true, frame: 1 });
+  startRecording();
+  let clock = 0;
+  const run = await runTestScript(await writeScript(t, {
+    hold: true,
+    steps: [{ command: 'game_state', expect: { contains: ['"ready"'] }, until: { timeout: 2, interval: 0.5 } }],
+  }), client, { isRunning: async () => true, now: () => (clock += 30000) });
+  assert.equal(run.passed, true, JSON.stringify(run));
+  assert.equal(run.results[0].attempts, 4);
+  assert.deepEqual(requests.map(orderLine), ['begin', 'game_state', 'advance', 'game_state', 'advance', 'game_state', 'advance', 'game_state', 'end']);
+});
+
 test('a held run whose steps take no image sends no order gate commands, a screenshot in its cleanup, which runs after the hold, included', async (t) => {
   startRecording();
   const plain = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'ping' }, { command: 'game_state' }], cleanup: [{ command: 'list_campaigns' }] }), client, { isRunning: async () => true });

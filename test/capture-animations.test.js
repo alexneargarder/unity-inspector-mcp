@@ -988,7 +988,7 @@ test('an expired claim is taken over', { timeout: sweepCeiling({}, 2) }, async (
   assert.notEqual(fake.claims[fake.claims.length - 1].token, 'stale');
 });
 
-test('the lease covers every wait and command of its setup, each frame lockstep runs at its allowance', () => {
+test('the lease covers every wait and command of its setup at normal speed, each frame lockstep runs at its allowance', () => {
   const poll = commandTimeout('game_state');
   const press = commandTimeout('simulate_input', { action: 'start', duration: 200 });
   const frames = (ms) => Math.round((ms * 30) / 1000) * LOCKSTEP_FRAME_ALLOWANCE_MS;
@@ -1258,6 +1258,24 @@ test('a cutscene under lockstep is pressed again once its frames have outlasted 
   const between = lines.slice(lines.indexOf('simulate_input') + 1, lines.lastIndexOf('simulate_input'));
   const frames = between.filter((line) => line.startsWith('lockstep advance')).map((line) => Number(line.split(' ')[2]));
   assert.deepEqual(frames, [15, 15, 15, 15, 15, 15], 'pressed again once 90 frames, 3 s of game time, had run');
+});
+
+test('a held setup wait whose bro is ready after its timeout, within the frames its polls advance in that time, sweeps', { timeout: 20000 }, async (t) => {
+  let polls = 0;
+  const { client, stub } = await heldGame(t, {
+    at: () => (++polls < 4 ? { scene: 'Intro', players: [] } : slotState(RAMBRO_OBJECT)),
+    hold: (request, socket) => {
+      if (request.method !== 'lockstep' || request.params.action !== 'advance') return false;
+      setTimeout(() => reply(socket, request.id, { success: true, frame: 1 }), 250);
+      return true;
+    },
+  });
+  const result = await cancelAtEnd(t, async (signal) => runCapture(await captureOptionsFor(t, { timeoutMs: 400 }), client, { pollMs: 100, signal }));
+  assert.equal(result.outcome.status, 'done');
+  const lines = stub.lines.map(describeLine);
+  assert.deepEqual(lines.slice(lines.indexOf('game_state'), lines.indexOf('probe')), [
+    'game_state', 'lockstep advance 3', 'game_state', 'lockstep advance 3', 'game_state', 'lockstep advance 3', 'game_state',
+  ], 'polled past its 400ms, each advance taking 250ms, until its frames ran');
 });
 
 test('waitForSweepable times its repeated cutscene press by the cutscene\'s clock when it has one', async () => {

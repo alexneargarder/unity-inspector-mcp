@@ -18,6 +18,7 @@ paths:
 - Set the reply's `refused: true` only on a refusal before step 1 that no retry or restart on the same builds changes.
 - A step key whose values take placeholders joins `FILLED_KEYS` (`lib/script-library.js`); `cond` never joins it. Its check skips each value `pending(value)` holds and runs again, filled, at the step's turn.
 - A change to how a step's `save` value is stored changes `takeValues()` (`lib/compare/results.js`) with it.
+- A held `until` step ends on its frames, a failed advance, a cancel or the game's end, never on a wall-clock deadline; a failed step command inside it is retried.
 - **A conditioned plan outside a record** (`runStep()`): its `PlanRunner` ticks only inside the server's read of `PlanRunnerHost.State`, once per `Time.frameCount`, never in a per-frame callback, and the read in the step's start frame starts the plan. Its includes are `PlanRunner` plus `conditionIncludes()` over its conditions, never `RECORDER_INCLUDES`; its `Unload()` calls `Release()`, and its advance is capped at `planBound()` frames.
 
 ## Held frames

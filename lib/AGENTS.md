@@ -8,7 +8,7 @@
 
 ## The animation-capture sweep driver
 
-- **The claim**: `claimLeaseMs()` covers every wait setup can spend; a new setup wait adds its budget there. `liveRule()` and the `LiveClaim` include (`live-claim.cs`) are one rule: change both together.
+- **The claim**: `claimLeaseMs()` covers setup: a new setup wait adds its budget there and polls through `waits`. `liveRule()` and the `LiveClaim` include (`live-claim.cs`) are one rule: change both together.
 - **Cutscenes**: press only `CutscenePause`; any other pause is the caller's. A bro swapped in under a cutscene is lost and respawned, so look for a cutscene before the swap.
 - **The class probe**: change `probeCode()` together with the script's `ResolveCharacter` and `ResolveField`, and with `test/support/capture-probe.js`.
 

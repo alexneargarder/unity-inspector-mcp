@@ -114,7 +114,7 @@ function finishRecording(game, args, { plan = PLAN_RESULT, frames = Number(args.
 
 const RECORDER_OBJECT_ID = -4242;
 
-async function clipGame(t, { onRecorder = finishRecording, scriptReply = null, progress = { frames: 7, of: 30, realFps: 4.5 }, located = { instanceId: RECORDER_OBJECT_ID, type: 'ClipRecorder_0123456789abcdef' }, loaded = [], lockstep = null, others = {} } = {}) {
+async function clipGame(t, { onRecorder = finishRecording, scriptReply = null, progress = { frames: 7, of: 30, realFps: 4.5 }, located = { instanceId: RECORDER_OBJECT_ID, type: 'ClipRecorder_0123456789abcdef' }, loaded = [], lockstep = null, others = {}, delay = null } = {}) {
   const remote = fakeRemoteFs({ temporaryCachePath: path.join(scratch, 'game-cache') });
   const slot = fakeSlot();
   const game = { remote, slot, seen: [], times: [], recorder: null, scripts: new Set(loaded), unloads: [], frame: 100, held: false, replied: [], statusReads: [] };
@@ -166,9 +166,10 @@ async function clipGame(t, { onRecorder = finishRecording, scriptReply = null, p
     },
     ...others,
   });
-  const stub = await startStubServer((request, socket) => {
+  const stub = await startStubServer(async (request, socket) => {
     game.seen.push(request);
     game.times.push(Date.now());
+    if (delay) await delay(request);
     return handler(request, socket);
   });
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
@@ -392,7 +393,7 @@ test('a recording claims the game, clears what earlier runs left, runs the recor
     plan: undefined, outDir: undefined, claim: undefined, hold: undefined,
     player: '0', frames: '30', width: '6', height: '4', offsetX: '1', offsetY: '-2', follow: 'false', video: 'true', backdrop: '#404040',
   });
-  assert.ok(Number(args.hold) > 60, 'the finished recorder holds the game past the fetch budget');
+  assert.ok(Number(args.hold) > 60, 'the finished recorder holds the game past the fetch lease');
 
   assert.deepEqual(game.unloads, ['record-clip-999-deadbeef', name], 'the dead server\'s recorder, then this run\'s');
   assert.deepEqual(game.slot.history.map((step) => step.why), ['claim', 'unload', 'script', 'finish', 'lease', 'unload', 'release']);
@@ -549,6 +550,33 @@ test('a frames file over one transfer comes in segments, appended to disk', asyn
   assert.equal(reads.length, Math.ceil((512 * 128 * 3 * 30) / (2 * 1024 * 1024)));
   assert.ok(reads.every((call) => call.params.segments.length === 1));
   assert.equal((await fs.readFile(STUB_FFMPEG_INPUT)).length, 512 * 128 * 3 * 30);
+});
+
+test('a fetch that outlasts its claim\'s lease while every read answers renews the lease, and the clip arrives whole', async (t) => {
+  clipTiming.fetchBaseMs = 200;
+  const fetching = (request) => request.method === 'execute_code' && /^\/\/ remote-files (read|stat) /.test(request.params.code);
+  let skew = 0;
+  const now = () => Date.now() + skew;
+  const game = await clipGame(t, {
+    delay: async (request) => {
+      if (fetching(request)) {
+        skew += 9000;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      const { slot, remote, recorder } = game;
+      slot.now = skew / 1000;
+      if (slot.entry?.kind === 'claim' && slot.entry.leaseEnd <= slot.now && recorder) {
+        for (const file of game.filesUnder(recorder.args.outDir)) remote.files.delete(file);
+      }
+    },
+  });
+  const { run, sidecar } = await recordRun(t, game, { steps: [markedStep({ seconds: 2, box: [256, 64] })], options: { now } });
+  assert.equal(run.passed, true, JSON.stringify(run.results));
+  const reads = game.seen.filter(fetching).length;
+  assert.ok(reads * 9 > Number(game.recorder.args.hold), 'the fetch ran the game\'s clock past the recorder\'s hold');
+  assert.ok(game.slot.history.filter((entry) => entry.why === 'lease').length >= 2, 'the lease was renewed as the reads answered');
+  assert.equal((await fs.readFile(STUB_FFMPEG_INPUT)).length, 512 * 128 * 3 * 60);
+  assert.ok((await fs.readFile(sidecar, 'utf-8')).startsWith('frame\trealMs'));
 });
 
 const failures = [
