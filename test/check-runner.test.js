@@ -12,6 +12,7 @@ import { until } from './support/until.js';
 process.env.CLAUDE_SESSION_ID = 'check-test-session';
 const { checkCommand } = await import('../lib/check/command.js');
 const { REPLY_MAX_CHARS } = await import('../lib/reply-bound.js');
+const { judgeIdentity } = await import('../lib/check/identity.js');
 
 const playOf = (args) => /[/\\]plays[/\\]([^/\\]+)[/\\]/.exec(args.script)[1];
 const passed = { success: true, passed: true, totalSteps: 1, successfulSteps: 1, results: [{ step: 1, command: 'ping', success: true, result: 5 }] };
@@ -229,4 +230,12 @@ test('a known-lines file edited mid-run leaves the run accounting against the li
 
   const accounting = JSON.parse(await fs.readFile(path.join(out, 'launches', '1', 'accounting.json'), 'utf8'));
   assert.deepEqual(accounting.issues.map(({ message, known }) => ({ message, known })), [{ message: 'The fixture issue', known: 'fixture-issue' }]);
+});
+
+test('a DLL in a Config build entry\'s folder raises no identity problem against the receipt\'s empty view of it', () => {
+  const receipt = { entries: [{ kind: 'Config', name: 'MyMod', source: 'build-set', role: 'pin', record: null, masked: false, dlls: [] }] };
+  const composition = [{ role: 'pin', into: 'Config/MyMod', folder: '/abs/pin', record: null }];
+  const folderHashes = { '/abs/pin': { 'fixture.dll': 'a'.repeat(64) } };
+  const { mismatches } = judgeIdentity({ launch: 1, receipt, composition, folderHashes });
+  assert.deepEqual(mismatches, []);
 });
