@@ -4,11 +4,12 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync
 import net from 'net';
 import os from 'os';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { parseArgs } from 'util';
 
-import { SESSION_ID_RE, ownInstanceSessionProblem, serverStateDir } from './lib/instance.js';
+import { SESSION_ID_RE, ownInstanceSessionProblem, serverStateDir, useOwnTempDir } from './lib/instance.js';
 import { CHECK_USAGE, checkCommand } from './lib/check/command.js';
+import { copyServerCode } from './lib/check/code-copy.js';
 import { tokenizeCommand } from './lib/command-line.js';
 import { readLines, send, startGameServer } from './lib/game-server.js';
 import { isMainModule } from './lib/main-module.js';
@@ -569,13 +570,27 @@ export function launcherSettingsFromMcpConfig({ env = process.env, cwd = process
   return {};
 }
 
-const COMMANDS = { serve: serveCommand, call: callCommand, tools: toolsCommand, stop: stopCommand, check: checkCommand };
+async function checkFromCopy(argv) {
+  if (ownInstanceSessionProblem()) return checkCommand(argv);
+  let copy;
+  try {
+    copy = await copyServerCode();
+  } catch (err) {
+    log(`The server's code could not be copied for the run: ${err.message}`);
+    return EXIT_FAILED;
+  }
+  const { checkCommand: run } = await import(pathToFileURL(path.join(copy.root, 'lib', 'check', 'command.js')).href);
+  return run(argv, { server: copy.server });
+}
+
+const COMMANDS = { serve: serveCommand, call: callCommand, tools: toolsCommand, stop: stopCommand, check: checkFromCopy };
 
 async function main([command, ...argv]) {
   const run = COMMANDS[command];
   try {
     if (!run) throw new UsageError(command === undefined ? 'No command given' : `Unknown command ${command}`);
-    if (run === serveCommand || run === checkCommand) {
+    if (run === serveCommand || run === checkFromCopy) {
+      useOwnTempDir();
       Object.assign(process.env, launcherSettingsFromMcpConfig());
       const parent = process.ppid;
       let group = null;

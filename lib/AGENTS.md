@@ -81,6 +81,5 @@
 
 - Split every setting holding a command plus arguments, and `launchArgs`, with `tokenizeCommand()`.
 - Spawn a configured program that can run on Windows through `spawnArgs()`.
-- Spawn every launcher command, and every command a teardown runs, through `spawnArgs()` or with `env: withoutVanishedTempDirs()`.
 - Test whether a file is the process's main entry with `isMainModule()` (`main-module.js`).
 - Read logs through `linesBackward()`, `sameLogRun()` (the relaunch check), `readDelta()` and `markLogEnd()`.

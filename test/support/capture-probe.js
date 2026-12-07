@@ -1,5 +1,5 @@
 import { DEFAULT_TIMEOUT_MS, PROBE_MARK, SPAWN_SEED_SCRIPT, claimLeaseMs, fetchLeaseMs } from '../../lib/animation-capture.js';
-import { LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE } from '../../lib/script-include.js';
+import { LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE } from '../../lib/script-include.js';
 import { reply } from './stub-server.js';
 
 export const CLASS_DEFAULTS = { gunSpriteHangingFrame: 6, 'dancingFramesSheetPosition.x': 15, 'dancingFramesSheetPosition.y': 14 };
@@ -44,6 +44,20 @@ export const isLevelSeed = (request) => request.method === 'execute_code' && /^L
 export const isLevelSeedHold = (request) => request.method === 'execute_code' && /\nLevelSeed\.Hold\((true|false)\);$/.test(request.params?.code ?? '');
 export const isLevelSeedSlice = (request) => request.method === 'execute_code' && request.params?.code === LEVEL_SEED_SLICE_CODE;
 export const isLevelUnhook = (request) => request.method === 'execute_code' && request.params?.code === LEVEL_SEED_UNHOOK_CODE;
+
+export function teardownParts(request) {
+  const code = request.method === 'execute_code' ? request.params?.code ?? '' : '';
+  if (!code.includes('left.ToArray()')) return null;
+  const literal = '("(?:[^"\\\\]|\\\\.)*")';
+  const found = (pattern, name) => [...code.matchAll(pattern)].map((match) => ({ at: match.index, part: name(match) }));
+  return [
+    ...found(new RegExp(`ScriptManager\\.UnloadScript\\(${literal}\\)`, 'g'), (match) => `unload ${JSON.parse(match[1])}`),
+    ...found(new RegExp(`\\(live\\[0\\] as string\\) == ${literal}`, 'g'), (match) => `release ${JSON.parse(match[1])}`),
+    ...found(/UnityEngine\.Time\.timeScale = ([\d.e+-]+)f;/g, (match) => `speed ${match[1]}`),
+    ...[[LEVEL_SEED_UNHOOK_CODE, 'unhook'], [OPAQUE_ORDER_LET_CODE, 'order off']].filter(([part]) => code.includes(part)).map(([part, name]) => ({ at: code.indexOf(part), part: name })),
+  ].sort((a, b) => a.at - b.at).map(({ part }) => part);
+}
+
 const INSTALLED = JSON.stringify({ done: true, stage: 'done', progress: 1 });
 
 // A sweep's lockstep and level seeding, answered apart as the mod answers them, so a stub's own handler sees the rest

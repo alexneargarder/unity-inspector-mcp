@@ -17,11 +17,11 @@ import { fileURLToPath } from 'url';
 
 import { COMMAND_CANCELED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, canceledError, defaultPort, digestToken, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, readTokenFile, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
 import { captureCommandHelp, configuredGameHost, defaultProcReader, isLoopbackHost, parseStatStartTicks, remoteEndpoint, activeUmmLog, composeExtraLaunchArgs, forgetCommandHelp, gameBuild, gameDataLocations, setUnplaceableInstancesCheck, gameStartTime, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, isGameRunning, isWsl, killGame, listInstances, ownedGameProcesses, parseRemoteAddress, probeInstanceMode, processIdentityLive, readEndpointRecord, readValidatedPidfile, removeInstance, resolveLaunchCommand, runCommandCapture, spawnDetached, userGameOutOfReach } from './lib/game-process.js';
-import { INSTANCE_ID_ENV, NO_INSTANCE_REASONS, instanceConfig, launcherConfig, ownInstanceMode, steamConfig, withRoot } from './lib/instance.js';
+import { IGNORE_SIGNALS_FLAG, INSTANCE_ID_ENV, NO_INSTANCE_REASONS, instanceConfig, launcherConfig, ownInstanceMode, steamConfig, withRoot, withUserTempDirs } from './lib/instance.js';
 import { LAUNCH_REFUSED, PROFILE_ENV, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, withdrawWrapperArgs } from './lib/steam-launch.js';
 import { tokenizeCommand } from './lib/command-line.js';
 import { backdropColor, screenshotReply } from './lib/backdrop.js';
-import { CAPTURE_FILE, CAPTURE_STATES_DIR, DEFAULT_SETTLE_MS, DEFAULT_STATES_PATH, DEFAULT_SWAP_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, REPORT_FILE, STATES_COPY_NAME, claimLeaseMs, fetchLeaseMs, formatLogTail, isAbsoluteGamePath, outDirProblem, parseLevel, releaseClaim, removeSpawnSeed, runCapture, teardownGame } from './lib/animation-capture.js';
+import { CAPTURE_FILE, CAPTURE_STATES_DIR, DEFAULT_SETTLE_MS, DEFAULT_STATES_PATH, DEFAULT_SWAP_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, REPORT_FILE, STATES_COPY_NAME, claimLeaseMs, fetchLeaseMs, formatLogTail, isAbsoluteGamePath, outDirProblem, parseLevel, releaseStatements, runCapture } from './lib/animation-capture.js';
 import {
   argumentTypeProblems,
   buildScriptCatalog,
@@ -36,9 +36,9 @@ import {
 } from './lib/script-library.js';
 import { START_TIME_TOLERANCE_MS, fileIdOf, isPlayerLogName, linesBackward, markLogEnd, markedStart, readGuard, sameLogRun, sameRun } from './lib/log-delta.js';
 import { STALE_CODE_NOTICE_START, changedSince, serverCodeFiles } from './lib/stale-code.js';
-import { checkedLogMirrorPaths, logMirrorPaths, mirroredGame, removeLogMirror, withLogMirrors } from './lib/remote-files.js';
+import { checkedLogMirrorPaths, csString, logMirrorPaths, mirroredGame, removeLogMirror, withLogMirrors } from './lib/remote-files.js';
 import { forgetLaunchRecords, lastLaunch, launchRecordsWritten, recordLaunch } from './lib/launch-record.js';
-import { goneInstanceMarker, launchOutputFile } from './lib/session-stores.js';
+import { adoptionMarker, goneInstanceMarker, launchOutputFile } from './lib/session-stores.js';
 import { isMainModule } from './lib/main-module.js';
 import { UNCUT_REPLIES_ENV, compactReply, replyText } from './lib/reply-bound.js';
 import { LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE } from './lib/script-include.js';
@@ -67,9 +67,6 @@ const INSTANCE_CAP_EXIT = 75;
 const PORT_FILE_POLL_MS = 250;
 // How often a first launch looks for the directory the launcher is creating, to claim the id in it
 const OWNER_CLAIM_POLL_MS = 100;
-// The probe's 5s and this together stay inside the 15s a replaced server's wrapper waits before it
-// stops the game, which is the window a reconnecting server has to claim the id back in
-const ROOT_DISCOVERY_TIMEOUT_MS = 4000;
 // A launcher that could not answer once is asked again rather than written off for the process's
 // life: until it answers, the user's game cannot be told from another session's instance
 const LAUNCHER_RETRY_MS = 15000;
@@ -305,7 +302,7 @@ const launchTiming = {
   wineserverPollMs: 250,
   capPollMs: 5000,
   capWaitMs: 120000,
-  portWaitMs: 10000,
+  portWaitMs: 60000,
   portReservationMs: 180000,
   instanceBudgetMs: INSTANCE_LAUNCH_POLL_TIMEOUT_MS,
   argsHelpGraceMs: 1500,
@@ -871,6 +868,18 @@ async function logNotFoundError() {
 }
 
 export const unityClient = new UnityInspectorClient();
+// Greeted while a run or sweep holds the game: a stop's teardown that needed a new connection could wait on its hello past the kill
+const standbyClient = new UnityInspectorClient();
+let shutdownBegun = false;
+
+function holdStandby() {
+  standbyClient.pointAt({ port: unityClient.port, gameConfig: unityClient.gameConfig, noPortMessage: unityClient.noPortMessage, tokenSearch: unityClient.tokenSearch });
+  standbyClient.connect().catch(() => {});
+}
+
+function dropStandby() {
+  if (activeTestScripts.size === 0 && activeSweep === null && !shutdownBegun) standbyClient.disconnect('No run or sweep holds the game any more');
+}
 
 // Nothing user-facing ever prints a null port
 export function noPortMessage(config = activeConfig()) {
@@ -1277,9 +1286,7 @@ export async function discoverInstancesRoot() {
 
   rootDiscovery ??= (async () => {
     const listing = `\`${[launcher.launchCommand, ...launcher.listArgs].join(' ')}\``;
-    // Its own budget, well short of the probe's: the two together have to settle inside the
-    // takeover poll the wrapper of a replaced server is sitting in
-    const summary = await listInstances(launcher, { timeoutMs: ROOT_DISCOVERY_TIMEOUT_MS }).catch(() => null);
+    const summary = await listInstances(launcher).catch(() => null);
 
     let reason = null;
     if (summary === null) {
@@ -1632,10 +1639,9 @@ async function restoreTarget(snapshot) {
   if (targetPending === null && currentTarget !== null) await pointClientAtTarget();
 }
 
-async function runningInstanceReport(launcher = null) {
+async function instanceListReport(launcher = null) {
   if (!(await launcherRootKnown(launcher))) return null;
-  const summary = await listInstances(sessionLauncher());
-  return summary ? summary.running : null;
+  return listInstances(sessionLauncher());
 }
 
 export async function instanceField(launcher) {
@@ -1697,8 +1703,10 @@ export async function serverStateFields({ withInstanceList = false } = {}) {
     logs: pending ? { umm: null, player: null } : await targetLogPaths(),
   };
   if (withInstanceList) {
-    const running = await runningInstanceReport(launcher);
-    if (running) fields.runningInstances = running;
+    const list = await instanceListReport(launcher);
+    if (list) fields.runningInstances = list.running;
+    const host = fields.instance ? list?.hosts.get(fields.instance.id) : undefined;
+    if (host !== undefined) fields.instance.host = host;
   }
   return fields;
 }
@@ -1877,7 +1885,7 @@ function toolDefinitions({ launchHelp = "", instances = false } = {}) {
       },
       {
         name: "execute_code",
-        description: "Run C# in the game: statements, and 'return expr;' or a trailing expression for the result. Locals do not persist between calls; use static members for that. Code running past 9s is stopped at its next loop or call. Imports System, System.{Collections, Collections.Generic, IO, Linq, Reflection, Text}, UnityEngine, HarmonyLib, Unity_Inspector_Mod; other namespaces need a using or full name. Private and internal members and types are reachable. Math is the game's class: use System.Math or Mathf. string.Join takes a string[]: call .ToArray().",
+        description: "Run C# in the game: statements, and 'return expr;' or a trailing expression for the result. Locals do not persist between calls; use static members for that. Code running past 9s of CPU time is stopped at its next loop or call. Imports System, System.{Collections, Collections.Generic, IO, Linq, Reflection, Text}, UnityEngine, HarmonyLib, Unity_Inspector_Mod; other namespaces need a using or full name. Private and internal members and types are reachable. Math is the game's class: use System.Math or Mathf. string.Join takes a string[]: call .ToArray().",
         inputSchema: {
           type: "object",
           properties: {
@@ -3198,7 +3206,7 @@ async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasI
   if (args.restart && (config.isAgentInstance || gameRunning || (await isGameRunning(config)) === true)) {
     unityClient.disconnect('launch_game restarted the game before this command was answered');
     const signalRefusal = await steamKillRefusal(launcher);
-    const killResult = await killGame({ config: activeConfig(), signalRefusal });
+    const killResult = await killGame({ config: activeConfig(), signalRefusal, seenRunning: ownsGame });
     stoppedFirst = !config.isAgentInstance || killResult.killed === true;
     console.error(`launch_game: ${killResult.detail}`);
 
@@ -3236,6 +3244,7 @@ async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasI
       const child = await spawnDetached(launch.command, launch.args, {
         stderrTo: outputFile ? { file: outputFile, limitBytes: LAUNCH_OUTPUT_LIMIT_BYTES } : null,
         stdoutToo: config.isAgentInstance,
+        env: config.isAgentInstance ? process.env : withUserTempDirs(),
       });
       if (config.isAgentInstance) {
         runningInstanceLaunches++;
@@ -3454,7 +3463,7 @@ async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasI
     },
   );
   if (poll?.success) {
-    const running = config.isAgentInstance ? await runningInstanceReport() : null;
+    const running = config.isAgentInstance ? (await instanceListReport())?.running ?? null : null;
     return withTargetNotes({
       success: true,
       launchCommand: launch.display,
@@ -3698,22 +3707,45 @@ async function stopGame(args, order) {
   }
 }
 
-export const SHUTDOWN_TEARDOWN_COMMAND_MS = 800;
-export const SHUTDOWN_TEARDOWN_BUDGET_MS = 2000;
+export const SHUTDOWN_TEARDOWN_BUDGET_MS = 15000;
 
 const levelSeedLeft = (teardown) => (
   `The ${teardown} did not take out the level seeding, which seeds every later level load and spawn and holds progress with saves skipped. ` +
   `Run execute_code with: ${LEVEL_SEED_UNHOOK_CODE}`
 );
 
+function lateTeardown(what, { scripts = [], seeding = false, order = false, speed = null }) {
+  const undo = [
+    scripts.length > 0 && `unload_script on a made-up name lists the scripts still loaded: unload any of ${scripts.join(', ')}`,
+    seeding && `run execute_code with: ${LEVEL_SEED_UNHOOK_CODE}`,
+    order && `run execute_code with: ${OPAQUE_ORDER_LET_CODE}`,
+    speed !== null && `set_game_speed ${speed} if the game stays frozen`,
+  ].filter(Boolean);
+  return `The ${what} was sent but not answered in time. The game runs it once its main thread is free, unless the main thread stays stuck for 60s before then `
+    + `or the code runs past the CPU time the mod allows it${undo.length > 0 ? `; then ${undo.join('; ')}` : ''}.`;
+}
+
+const guarded = (what, code) => `try {\n${code}\n} catch (System.Exception ex) { left.Add(${what} + ": " + (ex.InnerException ?? ex).Message); }`;
+
+const unloadStatement = (name) => guarded(`"the script " + ${csString(name)}`,
+  `var unloaded = Newtonsoft.Json.Linq.JToken.FromObject(Unity_Inspector_Mod.ScriptManager.UnloadScript(${csString(name)}));\n`
+  + `var why = (string)unloaded["error"]; if (why != null && !why.StartsWith("Script not found")) left.Add("the script " + ${csString(name)} + ": " + why);`);
+
 // A sweep holds the clock at zero with the capture script's patches installed, so a server that just
 // exits under one leaves the game frozen.
 export async function shutdownServer(signal, { exit = (code) => process.exit(code) } = {}) {
   console.error(`Shutting down Unity Inspector MCP server (${signal})...`);
+  const startedAt = Date.now();
+  shutdownBegun = true;
 
   const sweep = activeSweep;
-  const seededRuns = [...activeTestScripts].filter((run) => run.levelSeed);
-  const heldRuns = [...activeTestScripts].filter((run) => run.heldOrder);
+  const runs = [...activeTestScripts];
+  const seededRuns = runs.filter((run) => run.levelSeed);
+  const heldRuns = runs.filter((run) => run.heldOrder);
+  const unloads = [...new Set(runs.flatMap((run) => [...run.scripts]))].reverse();
+  const claims = [...new Set(runs.flatMap((run) => [...run.claims]))];
+  for (const run of runs) run.stopping = true;
+  const runNames = runs.map((run) => run.script).join(', ');
   const watched = creationWatch;
   let timer = null;
   const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(true), SHUTDOWN_TEARDOWN_BUDGET_MS); });
@@ -3723,52 +3755,97 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
     : Promise.resolve(null);
   if (sweep) sweep.stopping = true;
   const sweepTeardown = sweep && (sweep.claim || sweep.scriptName || sweep.spawnSeed || sweep.levelSeed || sweep.lockstep);
-  if (sweepTeardown || seededRuns.length > 0 || heldRuns.length > 0) {
-    let hookRemoved = false;
-    let seedRemoved = false;
-    let runSeedRemoved = false;
+  const sweepRemovals = sweepTeardown && (sweep.claim || sweep.scriptName || sweep.spawnSeed || sweep.levelSeed);
+  const runTeardown = unloads.length > 0 || claims.length > 0 || seededRuns.length > 0 || heldRuns.length > 0;
+  if (sweepTeardown || runTeardown) {
+    const speed = sweep?.restoreSpeed > 0 ? sweep.restoreSpeed : 1;
+    const fates = new Map();
+    const replies = new Map();
+    // The client sends one command at a time, so a command still in flight would hold the removals past the budget
+    const busy = unityClient.inFlightCommands().length > 0;
+    const remover = standbyClient.isConnected() && (busy || !unityClient.isConnected()) ? standbyClient : unityClient;
+    const budgetLeft = () => Math.max(1, startedAt + SHUTDOWN_TEARDOWN_BUDGET_MS - Date.now());
+    // One command with runToEnd: a mod that stops a closed connection's code still runs it, and a second command would not reach the game after this server exits
+    const tearDown = (label, statements) => {
+      fates.set(label, 'unsent');
+      const code = ['var left = new System.Collections.Generic.List<string>();', ...statements, 'return string.Join("; ", left.ToArray());'].join('\n');
+      return remover.sendCommand('execute_code', { code, runToEnd: true }, budgetLeft(),
+        { onWrite: () => fates.set(label, 'sent'), wallDeadline: true })
+        .then((reply) => {
+          fates.set(label, reply?.success === false ? 'refused' : 'answered');
+          replies.set(label, reply);
+        }, () => {});
+    };
     const teardown = (async () => {
-      // The client sends one command at a time, so a command still in flight would hold the removals past the budget
-      if (unityClient.inFlightCommands().length > 0) unityClient.disconnect('The MCP server shut down before this command was answered');
-      if (sweepTeardown) {
-        if (sweep.spawnSeed) await removeSpawnSeed(sweep.client, SHUTDOWN_TEARDOWN_COMMAND_MS).then(() => { hookRemoved = true; }, () => {});
-        if (sweep.levelSeed) {
-          await sweep.client.sendCommand('execute_code', { code: LEVEL_SEED_UNHOOK_CODE }, SHUTDOWN_TEARDOWN_COMMAND_MS)
-            .then((reply) => { seedRemoved = reply?.success !== false; }, () => {});
-        }
-        if (sweep.claim) await releaseClaim(sweep.client, sweep.claim, SHUTDOWN_TEARDOWN_COMMAND_MS);
-        if (sweep.scriptName) {
-          await teardownGame(sweep.client, {
-            timeoutMs: SHUTDOWN_TEARDOWN_COMMAND_MS,
-            name: sweep.scriptName,
-            speed: sweep.restoreSpeed,
-          });
-        }
-        if (sweep.lockstep) await sweep.client.sendCommand('lockstep', { action: 'end' }, SHUTDOWN_TEARDOWN_COMMAND_MS).catch(() => {});
+      if (busy) unityClient.disconnect('The MCP server shut down before this command was answered');
+      if (sweepRemovals) {
+        await tearDown('sweep', [
+          ...(sweep.spawnSeed ? [unloadStatement(sweep.spawnSeed)] : []),
+          ...(sweep.levelSeed ? [guarded('"the level seeding"', LEVEL_SEED_UNHOOK_CODE)] : []),
+          ...(sweep.claim ? [guarded('"the sweep\'s claim"', releaseStatements(sweep.claim))] : []),
+          ...(sweep.scriptName
+            ? ['int beforeUnload = left.Count;', unloadStatement(sweep.scriptName),
+              `if (left.Count > beforeUnload) ${guarded('"the game speed"', `UnityEngine.Time.timeScale = ${speed}f;`)}`]
+            : []),
+        ]);
       }
-      if (seededRuns.length > 0) {
-        await unityClient.sendCommand('execute_code', { code: LEVEL_SEED_UNHOOK_CODE }, SHUTDOWN_TEARDOWN_COMMAND_MS)
-          .then((reply) => { runSeedRemoved = reply?.success !== false; }, () => {});
+      if (sweepTeardown && sweep.lockstep) await sweep.client.sendCommand('lockstep', { action: 'end' }, budgetLeft(), { wallDeadline: true }).catch(() => {});
+      if (runTeardown) {
+        await tearDown('run', [
+          ...unloads.map(unloadStatement),
+          ...claims.map((token) => guarded('"the recording\'s claim"', releaseStatements(token))),
+          ...(heldRuns.length > 0 ? [guarded('"the order gate"', OPAQUE_ORDER_LET_CODE)] : []),
+          ...(seededRuns.length > 0 ? [guarded('"the level seeding"', LEVEL_SEED_UNHOOK_CODE)] : []),
+        ]);
       }
-      if (heldRuns.length > 0) await unityClient.sendCommand('execute_code', { code: OPAQUE_ORDER_LET_CODE }, SHUTDOWN_TEARDOWN_COMMAND_MS).catch(() => {});
-    })().then(() => false, () => false);
+    })();
 
-    const overran = await Promise.race([teardown, expired]);
-    if (sweepTeardown && sweep.spawnSeed && !hookRemoved) {
-      console.error(
-        `The capture teardown did not take out the spawn hook, which seeds every later bro spawn and pins each CustomHero's variant to 0. ` +
-        `Unload the ${sweep.spawnSeed} script with unload_script.`
-      );
+    await Promise.race([teardown, expired]);
+    const outcome = (label) => {
+      const fate = fates.get(label) ?? 'unsent';
+      const reply = replies.get(label);
+      return { fate, left: fate === 'answered' ? String(reply?.result ?? '') : `it did not run${reply?.error ? `: ${reply.error}` : ''}` };
+    };
+    if (sweepRemovals) {
+      const { fate, left } = outcome('sweep');
+      const failed = (part) => fate !== 'answered' || left.includes(part);
+      if (fate === 'sent') {
+        console.error(lateTeardown('capture teardown', {
+          scripts: [sweep.spawnSeed, sweep.scriptName].filter(Boolean),
+          seeding: sweep.levelSeed,
+          speed: sweep.scriptName ? speed : null,
+        }));
+      } else {
+        if (sweep.spawnSeed && failed(`the script ${sweep.spawnSeed}:`)) {
+          console.error(
+            `The capture teardown did not take out the spawn hook, which seeds every later bro spawn and pins each CustomHero's variant to 0. ` +
+            `Unload the ${sweep.spawnSeed} script with unload_script.`
+          );
+        }
+        if (sweep.levelSeed && failed('the level seeding')) console.error(levelSeedLeft('capture teardown'));
+        if (sweep.scriptName && failed(`the script ${sweep.scriptName}:`) && failed('the game speed')) {
+          console.error(
+            `The capture teardown did not unload the ${sweep.scriptName} script, so the game may still be frozen. Unload it with ` +
+            `unload_script, and set_game_speed ${speed} if it stays frozen.`
+          );
+        }
+      }
     }
-    if (sweepTeardown && sweep.levelSeed && !seedRemoved) console.error(levelSeedLeft('capture teardown'));
-    if (seededRuns.length > 0 && !runSeedRemoved) {
-      console.error(levelSeedLeft(`teardown of test script ${seededRuns.map((run) => run.script).join(', ')}`));
-    }
-    if (overran && sweepTeardown && sweep.scriptName) {
-      console.error(
-        `The capture teardown did not finish in time — the game may still be frozen. Unload the ` +
-        `${sweep.scriptName} script with unload_script, and set_game_speed ${sweep.restoreSpeed ?? 1} if it stays frozen.`
-      );
+    if (runTeardown) {
+      const { fate, left } = outcome('run');
+      if (fate === 'sent') {
+        console.error(lateTeardown(`teardown of test script ${runNames}`, { scripts: unloads, seeding: seededRuns.length > 0, order: heldRuns.length > 0 }));
+      } else {
+        if (seededRuns.length > 0 && (fate !== 'answered' || left.includes('the level seeding'))) {
+          console.error(levelSeedLeft(`teardown of test script ${seededRuns.map((run) => run.script).join(', ')}`));
+        }
+        if (left !== '' && (unloads.length > 0 || claims.length > 0 || heldRuns.length > 0)) {
+          console.error(
+            `The teardown of test script ${runNames} did not take all of the run out of the game: ${left}.` +
+            (unloads.length > 0 ? ` Unload whichever of ${unloads.join(', ')} unload_script still lists.` : '')
+          );
+        }
+      }
     }
   }
   await claim;
@@ -3776,6 +3853,8 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
   clearTimeout(timer);
 
   unityClient.disconnect('The MCP server shut down before this command was answered');
+  standbyClient.disconnect('The MCP server shut down');
+  shutdownBegun = false;
   exit(0);
 }
 
@@ -4002,7 +4081,7 @@ async function callTool(request, signal) {
     // launch_game settles the target itself; everything else acts on the one already resolved
     if (!TARGET_FREE_TOOLS.has(name) && name !== 'launch_game') {
       await resolveTarget();
-      if (targetPending === null) await pointClientAtTarget();
+      if (targetPending === null) { if (name !== 'stop_game') await pointClientAtTarget(); }
       else if (name !== 'game_state') throw Object.assign(new Error(pendingRefusal()), targetAbsent ? { meta: { instanceAbsent: true } } : {});
       refuseDuringSweep(name, args);
     }
@@ -4218,7 +4297,10 @@ async function callTool(request, signal) {
       case "game_state": {
         const fields = await serverStateFields({ withInstanceList: true });
         if (targetPending !== null) {
-          result = { ...(targetAbsent ? {} : { success: false }), message: pendingRefusal(), ...fields };
+          const failed = probeFailure ?? rootDiscoveryFailure;
+          const retryInMs = failed === null ? 0
+            : Math.max(0, failed.at + (probeFailure ? launchTiming.probeRetryMs : launchTiming.rootRetryMs) - Date.now());
+          result = { ...(targetAbsent ? {} : { success: false, instancePending: { retryInMs } }), message: pendingRefusal(), ...fields };
           break;
         }
         try {
@@ -4255,9 +4337,10 @@ async function callTool(request, signal) {
         if (!script) {
           throw new Error("Script name or path is required");
         }
-        const running = { script, levelSeed: false, heldOrder: false };
+        const running = { script, levelSeed: false, heldOrder: false, scripts: new Set(), claims: new Set(), stopping: false };
         const config = activeConfig();
         activeTestScripts.add(running);
+        holdStandby();
         try {
           result = await withHeldMirror(async (endpoint) => {
             const full = await runTestScript(script, unityClient, {
@@ -4281,6 +4364,7 @@ async function callTool(request, signal) {
           });
         } finally {
           activeTestScripts.delete(running);
+          dropStandby();
         }
         break;
       }
@@ -4343,6 +4427,7 @@ async function callTool(request, signal) {
           claim: null, scriptName: null, restoreSpeed: null, spawnSeed: null, levelSeed: false, lockstep: false,
         };
         activeSweep = sweep;
+        holdStandby();
 
         try {
           result = await withHeldMirror(async (endpoint) => {
@@ -4352,6 +4437,7 @@ async function callTool(request, signal) {
           });
         } finally {
           if (activeSweep === sweep) activeSweep = null;
+          dropStandby();
         }
         break;
       }
@@ -4444,7 +4530,8 @@ export function shutdownOnce(reason, options = {}) {
 
 function installShutdownTriggers() {
   // Cleanup on exit
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => shutdownOnce(signal));
+  const ignoreSignals = process.argv.includes(IGNORE_SIGNALS_FLAG);
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { if (!ignoreSignals) shutdownOnce(signal); });
   process.stdin.on('end', () => shutdownOnce('stdin end'));
   // Node ignores SIGPIPE, so a write nobody will read fails as an error event, uncaught without this
   process.stdout.on('error', (err) => shutdownOnce(`stdout ${err.code ?? 'error'}`));
@@ -4460,7 +4547,11 @@ async function main() {
   startInstanceHelpCapture().catch((err) => console.error(`Could not read the instance launcher's help: ${err.message}`));
 
   // Asking the launcher takes a moment, and the handshake must not wait on it
-  resolveTarget().then(
+  resolveTarget().finally(async () => {
+    const marker = adoptionMarker();
+    const named = await fs.readFile(marker, 'utf8').catch(() => null);
+    if (named !== null && named.trim() === (await ownerIdentity().catch(() => null))) await fs.rm(marker, { force: true }).catch(() => {});
+  }).then(
     async (target) => console.error(
       target === null
         ? `Target: none yet (${targetPending})`

@@ -1,6 +1,6 @@
 {
   "name": "spawn_entity, list_enemies and trace_spawns",
-  "description": "Covers spawn_entity with Utility Mod's disableEnemySpawn on, off, bypassed with ignoreSuppression, and with Utility Mod disabled in memory; every route (networked mooks, the mooks the networked prefab list lacks spawned locally, local vehicles, bosses and worms, the Facehugger and Screecher helpers), the local mooks, the citizen, the Facehugger and the Screecher parented under the map and registered with the network registry, name forms, unknown names and Bro, villager and animal prefab names, which suppression leaves alone, an enemy's prefab name refused as unknown, a Citizen joining Map.citizens and a bro's high-five connecting with it, positions and initial velocity; list_enemies with suppression on and off, after spawns, over a full level and on Challenge_Alien with its inactive face huggers left out, with a corpse lying in the level, and while a MonoBehaviour's Update holds the main thread past its 5 s budget; alien and hell units spawned in a jungle level; and trace_spawns refusals, those the server refuses first sent to the mod's message handler directly, the idle read, the default and every named target, a replacing start, since cursors, ring overflow, and stop, which removes its own prefixes. Plays campaign 0 level 2; spawns happen at x 600-660, at x 300 with the game frozen and, for the high-five, beside the bro moved to x 784; the bro is made invulnerable and every spawned unit is destroyed after it is listed. Needs Swap Bros Mod, BroMakerLib, Utility Mod and campaign 16. A settings save during the run writes the disableEnemySpawn it found, not the value a step set in memory: step 6 loads the utility-mod-save-guard library script, step 134 proves it with a real save and step 135 unloads it; Utility Mod's enabled flag is a static no save writes. Its first steps undo whatever an earlier run left changed; its last steps restore Utility Mod's settings, stop the trace and reload the level it started in. Its cleanup ends a high-five's slow motion and runs the restore again whatever ended the steps: pause, speed, the second player, IronBro, the lock, the Swap Bros selection, and the Utility Mod settings and HeroController values it recorded; it also stops the trace, reloads the level it started in and unloads the save guard.",
+  "description": "Covers spawn_entity with Utility Mod's disableEnemySpawn on, off, bypassed with ignoreSuppression, and with Utility Mod disabled in memory; every route (networked mooks, the mooks the networked prefab list lacks spawned locally, local vehicles, bosses and worms, the Facehugger and Screecher helpers), the local mooks, the citizen, the Facehugger and the Screecher parented under the map and registered with the network registry, name forms, unknown names and Bro, villager and animal prefab names, which suppression leaves alone, an enemy's prefab name refused as unknown, a Citizen joining Map.citizens and a bro's high-five connecting with it, positions and initial velocity; list_enemies with suppression on and off, after spawns, over a full level and on Challenge_Alien with its inactive face huggers left out, with a corpse lying in the level, and sent while a MonoBehaviour's Update holds the main thread for 12 s, which waits for the thread and answers once it is free; alien and hell units spawned in a jungle level; and trace_spawns refusals, those the server refuses first sent to the mod's message handler directly, the idle read, the default and every named target, a replacing start, since cursors, ring overflow, and stop, which removes its own prefixes. Plays campaign 0 level 2; spawns happen at x 600-660, at x 300 with the game frozen and, for the high-five, beside the bro moved to x 784; the bro is made invulnerable and every spawned unit is destroyed after it is listed. Needs Swap Bros Mod, BroMakerLib, Utility Mod and campaign 16. A settings save during the run writes the disableEnemySpawn it found, not the value a step set in memory: step 6 loads the utility-mod-save-guard library script, step 133 proves it with a real save and step 134 unloads it; Utility Mod's enabled flag is a static no save writes. Its first steps undo whatever an earlier run left changed; its last steps restore Utility Mod's settings, stop the trace and reload the level it started in. Its cleanup ends a high-five's slow motion and runs the restore again whatever ended the steps: pause, speed, the second player, IronBro, the lock, the Swap Bros selection, and the Utility Mod settings and HeroController values it recorded; it also stops the trace, reloads the level it started in and unloads the save guard.",
   "steps": [
     {
       "command": "simulate_input",
@@ -1515,12 +1515,12 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "public class UimBusyHold : MonoBehaviour\n{\n    public int Ms;\n\n    void Update()\n    {\n        int ms = Ms;\n        Ms = 0;\n        if (ms <= 0) return;\n        Destroy(gameObject);\n        System.Threading.Thread.Sleep(ms);\n    }\n}\nnew GameObject(\"UimBusyHold\").AddComponent<UimBusyHold>().Ms = 7000;\nreturn \"main thread held for 7000 ms from the next frame\";"
+        "code": "public class UimBusyHold : MonoBehaviour\n{\n    public int Ms;\n\n    void Update()\n    {\n        int ms = Ms;\n        Ms = 0;\n        if (ms <= 0) return;\n        Destroy(gameObject);\n        System.Threading.Thread.Sleep(ms);\n    }\n}\nnew GameObject(\"UimBusyHold\").AddComponent<UimBusyHold>().Ms = 12000;\nreturn \"main thread held for 12000 ms from the next frame\";"
       },
       "expect": {
         "success": true,
         "contains": [
-          "main thread held for 7000 ms"
+          "main thread held for 12000 ms"
         ]
       }
     },
@@ -1541,27 +1541,6 @@
     {
       "command": "list_enemies",
       "params": {},
-      "expect": {
-        "success": false,
-        "contains": [
-          "\"error\": \"Main thread action timed out after 5000ms: the main thread has not finished a frame",
-          "\"mainThreadAnswered\": false"
-        ],
-        "notContains": [
-          "\"mapLoaded\"",
-          "\"count\"",
-          "Internal error",
-          "stackTrace"
-        ]
-      }
-    },
-    {
-      "command": "list_enemies",
-      "params": {},
-      "until": {
-        "timeout": 20,
-        "interval": 0.5
-      },
       "expect": {
         "success": true,
         "contains": [

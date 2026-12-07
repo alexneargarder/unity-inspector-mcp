@@ -4,17 +4,18 @@ import os from 'os';
 import { fileURLToPath } from 'url';
 import { mkdtempSync, readFileSync, rmSync } from 'fs';
 
+import { SERVER_STOP_GRACE_MS } from '../../lib/instance.js';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WRAPPER_PATH = path.join(__dirname, '..', '..', 'wrapper.js');
 
 const wrapperSource = readFileSync(WRAPPER_PATH, 'utf8');
 const wrapperConstant = (name) => Number(wrapperSource.match(new RegExp(`const ${name} = (\\d+);`))[1]);
-export const CHILD_STOP_GRACE_MS = wrapperConstant('CHILD_STOP_GRACE_MS');
 const START_TIMEOUT_MS = wrapperConstant('START_TIMEOUT_MS');
 
 // The longest the wrapper's own budgets let a restart_server answer and a respawn take, for test timeouts
-export const RESTART_CEILING_MS = 4 * CHILD_STOP_GRACE_MS + 2 * START_TIMEOUT_MS;
-export const RESPAWN_CEILING_MS = 2 * CHILD_STOP_GRACE_MS + 2 * START_TIMEOUT_MS;
+export const RESTART_CEILING_MS = 4 * SERVER_STOP_GRACE_MS + 2 * START_TIMEOUT_MS;
+export const RESPAWN_CEILING_MS = 2 * SERVER_STOP_GRACE_MS + 2 * START_TIMEOUT_MS;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

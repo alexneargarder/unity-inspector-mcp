@@ -24,13 +24,6 @@
     "why": "The step in scripts-lifecycle.json that loads LifecycleUnloadThrows, whose Unload() throws on purpose, is followed by an unload_script step that logs the failed teardown."
   },
   {
-    "id": "levels-main-thread-held",
-    "source": "Unity Inspector Mod",
-    "severity": "error",
-    "match": "^\\[GoToLevel\\] Failed to execute on main thread: Main thread action timed out after \\d+ms: the main thread has not finished a frame for [\\d.]+s \\(a level load, or code that does not return\\)$",
-    "why": "levels.json's execute_code step that adds UimBusyHold holds the main thread so that the go_to_level step after it times out on purpose, which StateModifier's GoToLevel logs."
-  },
-  {
     "id": "bros-swap-selection-nulled",
     "source": "Swap Bros Mod",
     "severity": "exception",

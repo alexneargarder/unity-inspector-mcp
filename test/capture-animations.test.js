@@ -76,9 +76,10 @@ import { CSHARP_SCRIPTS_DIR, SCRIPTS_DIR, listCSharpScripts } from '../lib/scrip
 import { startStubServer, reply } from './support/stub-server.js';
 import { fakeProcReader, recordingProcReader } from './support/fake-proc.js';
 import { cancelAtEnd, until } from './support/until.js';
-import { CHILD_STOP_GRACE_MS } from './support/wrapper-harness.js';
-import { answerProbe, answerSpawnSeed, answerSweepHold, isLevelSeed, isLevelSeedHold, isLevelSeedSlice, isLevelUnhook, sweepCeiling } from './support/capture-probe.js';
+import { quickAdvances } from './support/advances.js';
+import { answerProbe, answerSpawnSeed, answerSweepHold, isLevelSeed, isLevelSeedHold, isLevelSeedSlice, isLevelUnhook, sweepCeiling, teardownParts } from './support/capture-probe.js';
 import { LINUX_GAME_COMM, setKillSignaler, setProcReader } from '../lib/game-process.js';
+import { SERVER_STOP_GRACE_MS } from '../lib/instance.js';
 
 const UNPLAYED_STATES_PATH = path.join(path.dirname(DEFAULT_STATES_PATH), 'unplayed-states.json');
 
@@ -1021,6 +1022,11 @@ const describeLine = (request) => {
   if (isLevelSeedHold(request)) return 'seed hold';
   if (isLevelSeedSlice(request)) return 'seed slice';
   if (isLevelUnhook(request)) return 'unhook';
+  const parts = teardownParts(request);
+  if (parts) {
+    const named = parts.map((part) => part.replace(` ${SCRIPT_NAME}`, ' capture').replace(` ${SPAWN_SEED_SCRIPT}`, ' spawn hook').replace(/^release .*/, 'release'));
+    return `teardown: ${named.join(', ')}${request.params.runToEnd === true ? '' : ' without runToEnd'}`;
+  }
   if (request.method === 'execute_code') {
     if (request.params.code.startsWith(PROBE_MARK)) return 'probe';
     if (request.params.code.includes('bool mine = held == null')) return 'lease';
@@ -1067,7 +1073,7 @@ test('a level sweep runs its setup under lockstep, seeds the level load, and let
   const result = await cancelAtEnd(t, (signal) => runCapture(options, client, { pollMs: 5, signal }));
   assert.equal(result.outcome.status, 'done');
   assert.deepEqual(sent(), [
-    'ping', 'claim', 'lockstep begin', 'seed hold', 'seed slice', 'lease', 'seed', 'go_to_level 1:0', 'game_state', 'lockstep advance 30', 'game_state',
+    'ping', 'claim', 'lockstep begin', 'seed hold', 'seed slice', 'lease', 'seed', 'go_to_level 1:0', 'game_state', ...quickAdvances(30).map((frames) => `lockstep advance ${frames}`), 'game_state',
     'execute_script spawn hook', 'swap_bro', 'list_bros', 'game_state', 'unload_script spawn hook', 'probe',
     'execute_script capture', 'lockstep run', 'unhook', 'lockstep end', 'unload_script capture',
   ], 'held from before the load, the settle run as frames, freed once the script took over, the seeding and lockstep ended after the sentinel');
@@ -1216,8 +1222,8 @@ test('a server stopped mid-sweep takes the level seeding out and ends lockstep b
       return false;
     }, {
       hold: (request, socket) => {
-        if (!refuse || !isLevelUnhook(request)) return false;
-        reply(socket, request.id, { success: false, error: 'refused' });
+        if (!refuse || !teardownParts(request)) return false;
+        reply(socket, request.id, { success: true, resultSet: true, result: 'the level seeding: refused' });
         return true;
       },
     });
@@ -1233,7 +1239,7 @@ test('a server stopped mid-sweep takes the level seeding out and ends lockstep b
     await shutdownServer('SIGTERM', { exit: () => { atExit = stub.lines.map(describeLine); } });
     quiet.mock.restore();
 
-    assert.deepEqual(atExit.slice(-4), ['lockstep run', 'unhook', 'unload_script capture', 'lockstep end'], 'the seeding out, the script unloaded, lockstep ended');
+    assert.deepEqual(atExit.slice(-3), ['lockstep run', 'teardown: unhook, unload capture, speed 1', 'lockstep end'], 'the seeding out, the script unloaded, lockstep ended');
     assert.equal(logged.some((line) => line.includes(`did not take out the level seeding`) && line.includes(LEVEL_SEED_UNHOOK_CODE)), refuse, logged.join('\n'));
     writeNow(path.join(out, 'done'), '');
     await sweep;
@@ -1257,7 +1263,7 @@ test('a cutscene under lockstep is pressed again once its frames have outlasted 
   const lines = stub.lines.map(describeLine);
   const between = lines.slice(lines.indexOf('simulate_input') + 1, lines.lastIndexOf('simulate_input'));
   const frames = between.filter((line) => line.startsWith('lockstep advance')).map((line) => Number(line.split(' ')[2]));
-  assert.deepEqual(frames, [15, 15, 15, 15, 15, 15], 'pressed again once 90 frames, 3 s of game time, had run');
+  assert.deepEqual(frames, Array(6).fill(quickAdvances(15)).flat(), 'pressed again once 90 frames, 3 s of game time, had run');
 });
 
 test('a held setup wait whose bro is ready after its timeout, within the frames its polls advance in that time, sweeps', { timeout: 20000 }, async (t) => {
@@ -1339,9 +1345,278 @@ test('a server stopped while the swapped-in bro\'s spawn is hooked takes the hoo
   assert.deepEqual(exits, [0]);
   const sent = seenAtExit.filter((entry) => entry !== 'game_state');
   assert.deepEqual(sent.slice(0, 4), ['ping', 'execute_code', `execute_script ${SPAWN_SEED_SCRIPT}`, 'swap_bro']);
-  assert.deepEqual([...new Set(sent.slice(4))], [`unload_script ${SPAWN_SEED_SCRIPT}`, 'execute_code'],
-    'the hook out, then the claim released, each maybe twice as the dropped swap fails the sweep, and no teardown of a capture script never sent');
+  assert.deepEqual(sent.slice(4), ['execute_code'], 'one teardown, and nothing from the sweep');
+  assert.deepEqual(teardownParts(seen.find(teardownParts)).map((part) => part.split(' ')[0]), ['unload', 'release'], 'the hook out, then the claim released, and no teardown of a capture script never sent');
   assert.equal(fake.slot, null);
+  await sweep;
+});
+
+// Lockstep is released by its owner's close, and a new connection's first reply waits for that close; the capture script's unload releases its claim
+// With msPerFrame an advance holds the main thread for its frames, and every command and a close's release wait for it
+function modeledGame({ answerRun = true, msPerFrame = 0 } = {}) {
+  const game = {
+    owner: null, captureFramerate: 0, saved: 0, timeScale: 1, savedTimeScale: 1,
+    script: false, spawnHook: false, seeded: false, claimed: false, events: [],
+  };
+  const connections = new Map();
+  const handle = (request, socket) => {
+    const answer = (result) => { reply(socket, request.id, result); return true; };
+    const refuse = (why, error) => { game.events.push(`refused ${request.params.action} ${why}`); return answer({ success: false, error }); };
+    if (request.method === 'lockstep') {
+      const { action } = request.params;
+      if (action === 'begin') {
+        if (game.owner !== null && game.owner !== socket) return refuse('not-owner', 'lockstep is already begun by another connection');
+        if (game.owner === null) {
+          game.saved = game.captureFramerate;
+          game.captureFramerate = 30;
+        }
+        game.owner = socket;
+        game.events.push('begin');
+        return answer({ success: true, frame: 1 });
+      }
+      if (action === 'end' && game.owner === null) {
+        game.events.push('end not begun');
+        return answer({ success: true, ended: false });
+      }
+      if (game.owner === null) return refuse('not begun', 'lockstep is not begun: send begin first');
+      if (game.owner !== socket) return refuse('not-owner', 'lockstep was begun by another connection, and only it may advance, run or end it');
+      if (action === 'end') {
+        game.owner = null;
+        game.captureFramerate = game.saved;
+        game.events.push('end ended');
+        return answer({ success: true, ended: true });
+      }
+      if (action === 'run') {
+        game.events.push('run');
+        return answerRun ? answer({ success: true, frame: 2 }) : true;
+      }
+      if (msPerFrame === 0) return answer({ success: true, frame: 2, frames: request.params.frames });
+      game.busy = new Promise((resolve) => { setTimeout(resolve, request.params.frames * msPerFrame); }).then(() => {
+        game.busy = null;
+        game.events.push(`advance ${request.params.frames}`);
+        answer({ success: true, frame: 2, frames: request.params.frames });
+      });
+      return true;
+    }
+    if (isLevelSeedHold(request) || isLevelSeedSlice(request)) return false;
+    if (isLevelSeed(request) || isLevelUnhook(request)) {
+      game.seeded = isLevelSeed(request);
+      return answer({ success: true, resultSet: true, result: game.seeded ? 1 : null });
+    }
+    const scriptOf = (name) => (name === SCRIPT_NAME ? 'script' : name === SPAWN_SEED_SCRIPT ? 'spawnHook' : null);
+    const unload = (script) => {
+      game[script] = false;
+      if (script === 'script') {
+        game.timeScale = game.savedTimeScale;
+        game.claimed = false;
+      }
+    };
+    const parts = teardownParts(request);
+    if (parts) {
+      for (const part of parts) {
+        const [what, value] = part.split(' ');
+        if (what === 'unload' && game[scriptOf(value)]) unload(scriptOf(value));
+        if (what === 'unhook') game.seeded = false;
+        if (what === 'release') game.claimed = false;
+      }
+      return answer({ success: true, resultSet: true, result: '' });
+    }
+    if (request.method === 'execute_code') {
+      const release = request.params.code.includes(', null);');
+      game.claimed = !release;
+      return answer({ success: true, resultSet: true, result: release ? true : null });
+    }
+    const script = scriptOf(request.params?.name);
+    if (script && request.method === 'execute_script') {
+      game[script] = true;
+      if (script === 'script') {
+        game.savedTimeScale = game.timeScale;
+        game.timeScale = 0;
+      }
+      return answer({ success: true });
+    }
+    if (script && request.method === 'unload_script') {
+      if (!game[script]) return answer({ success: false, error: `Script not found: ${request.params.name}` });
+      unload(script);
+      return answer({ success: true });
+    }
+    if (request.method === 'set_game_speed') {
+      game.timeScale = request.params.speed;
+      return answer({ success: true });
+    }
+    return false;
+  };
+  game.answer = (request, socket) => {
+    if (game.busy) {
+      game.busy.then(() => { if (!game.answer(request, socket)) reply(socket, request.id, { success: true }); });
+      return true;
+    }
+    if (connections.has(socket)) return handle(request, socket);
+    let closed;
+    connections.set(socket, new Promise((resolve) => { closed = resolve; }));
+    socket.on('close', async () => {
+      while (game.busy) await game.busy;
+      if (game.owner === socket) {
+        game.owner = null;
+        game.captureFramerate = game.saved;
+        game.events.push('released on close');
+      }
+      closed();
+    });
+    const owner = game.owner;
+    if (owner === null) return handle(request, socket);
+    connections.get(owner).then(() => { if (!handle(request, socket)) reply(socket, request.id, { success: true }); });
+    return true;
+  };
+  game.state = () => ({
+    lockstep: game.owner !== null, captureFramerate: game.captureFramerate, script: game.script, timeScale: game.timeScale,
+    spawnHook: game.spawnHook, seeded: game.seeded, claimed: game.claimed,
+  });
+  return game;
+}
+
+const SETTLED_GAME = { lockstep: false, captureFramerate: 0, script: false, timeScale: 1, spawnHook: false, seeded: false, claimed: false };
+
+async function stopServer(t, stub, game) {
+  const logged = [];
+  const quiet = t.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
+  const exits = [];
+  let atExit = null;
+  await shutdownServer('SIGTERM', { exit: (code) => { exits.push(code); atExit = { lines: stub.lines.slice(), game: game.state() }; } });
+  quiet.mock.restore();
+  assert.deepEqual(exits, [0]);
+  assert.ok(!logged.some((line) => /^The (capture teardown|teardown of test script)/.test(line)), logged.join('\n'));
+  return atExit;
+}
+
+for (const answerRun of [false, true]) {
+  test(`a server stopped with the sweep's lockstep run ${answerRun ? 'answered' : 'unanswered'} leaves every removal to its teardown, which ends lockstep last`, { timeout: sweepCeiling({ ...level10, settleMs: 0, timeoutMs: DEFAULT_TIMEOUT_MS }) }, async (t) => {
+    const game = modeledGame({ answerRun });
+    const { stub } = await toolStub(t, null, { hold: game.answer, spawnSeed: true });
+
+    const sweep = callCapture({ out: path.join(await tempDir(t), 'out'), level: '1:0', settle: 0 });
+    await until(() => (answerRun ? inSentinelWait(stub) : game.events.includes('run')), t, sweep);
+    const atExit = await stopServer(t, stub, game);
+    const response = await sweep;
+
+    assert.deepEqual(atExit.game, SETTLED_GAME, 'lockstep off, the capture script unloaded with the clock back, the seeding out');
+    const lines = atExit.lines.map(describeLine);
+    assert.deepEqual(lines.slice(lines.lastIndexOf('lockstep run')), ['lockstep run', 'teardown: unhook, unload capture, speed 1', 'lockstep end']);
+    assert.deepEqual(game.events, answerRun ? ['begin', 'run', 'end ended'] : ['begin', 'run', 'released on close', 'end not begun'], 'one end, the teardown\'s, and no refusal');
+    assert.equal(stub.lines.length, atExit.lines.length, 'the sweep sent nothing more once it ended');
+    assert.equal(response.isError, true);
+    assert.match(textOf(response), /shut down mid-sweep/);
+  });
+}
+
+test('a server stopped during setup takes each removal out once from its teardown, and the sweep sends nothing more', { timeout: sweepCeiling({ ...level10, bro: 'Rambro', settleMs: 0, timeoutMs: DEFAULT_TIMEOUT_MS }) }, async (t) => {
+  const game = modeledGame();
+  let confirmed = false;
+  let held = null;
+  const { stub } = await toolStub(t, (request, socket) => {
+    if (request.method === 'game_state' && confirmed && held === null) {
+      held = request;
+      return true;
+    }
+    if (request.method === 'game_state') {
+      reply(socket, request.id, liveSlots);
+      return true;
+    }
+    if (request.method === 'swap_bro') {
+      reply(socket, request.id, { success: true, objectName: RAMBRO_OBJECT });
+      return true;
+    }
+    return false;
+  }, {
+    hold: (request, socket) => {
+      if (request.method === 'list_bros') confirmed = true;
+      return game.answer(request, socket);
+    },
+    spawnSeed: true,
+  });
+
+  const sweep = callCapture({ out: path.join(await tempDir(t), 'out'), level: '1:0', bro: 'Rambro', settle: 0 });
+  await until(() => held !== null, t, sweep);
+  const atExit = await stopServer(t, stub, game);
+  const response = await sweep;
+
+  assert.deepEqual(atExit.game, SETTLED_GAME, 'lockstep off, the spawn hook and the seeding out, the claim released');
+  assert.deepEqual(stub.lines.slice(stub.lines.indexOf(held) + 1).map(describeLine), ['teardown: unload spawn hook, unhook, release', 'lockstep end'],
+    'the teardown\'s removals once each, and nothing from the sweep');
+  assert.ok(!stub.lines.some((request) => describeLine(request) === 'execute_script capture'), 'the capture script never started');
+  assert.ok(!game.events.some((event) => event.startsWith('refused')), game.events.join(', '));
+  assert.equal(response.isError, true);
+  assert.match(textOf(response), /shut down mid-sweep/);
+});
+
+test('a server stopped during an advance that outlasts a command\'s timeout takes the sweep out once it answers, over the connection greeted at the sweep\'s start', { timeout: sweepCeiling({ ...level10, bro: 'Rambro', settleMs: 1000, timeoutMs: DEFAULT_TIMEOUT_MS }) }, async (t) => {
+  const game = modeledGame({ msPerFrame: 250 });
+  const { stub } = await toolStub(t, (request, socket) => {
+    if (request.method !== 'game_state') return false;
+    reply(socket, request.id, liveSlots);
+    return true;
+  }, { hold: (request, socket) => game.answer(request, socket), spawnSeed: true });
+  unityClient.disconnect('the test counts every hello from here');
+  let hellos = 0;
+  stub.hello = () => (++hellos <= 2 ? 'accept' : 'silent');
+
+  const sweep = callCapture({ out: path.join(await tempDir(t), 'out'), level: '1:0', bro: 'Rambro', settle: 1 });
+  const settling = () => stub.lines.find((request) => describeLine(request).startsWith('lockstep advance'));
+  await until(() => Boolean(settling() && game.busy), t, sweep);
+  const atExit = await stopServer(t, stub, game);
+  const response = await sweep;
+
+  assert.deepEqual(atExit.game, SETTLED_GAME, 'lockstep off, the seeding out and the claim released before the exit');
+  assert.deepEqual(stub.lines.slice(stub.lines.indexOf(settling()) + 1).map(describeLine), ['teardown: unhook, release'],
+    'the teardown\'s removals once each after the advance in flight, and nothing from the sweep');
+  assert.equal(stub.lines.length, atExit.lines.length, 'the sweep sent nothing once it ended');
+  assert.equal(response.isError, true);
+  assert.match(textOf(response), /shut down/);
+});
+
+test('a server stopped while its own connection is down takes the sweep out over the connection greeted at the sweep\'s start', { timeout: 30000 }, async (t) => {
+  const dir = await tempDir(t);
+  const outDir = path.join(dir, 'out');
+  const statesPath = path.join(dir, 'input-states.json');
+  await fs.writeFile(statesPath, JSON.stringify({ states: fixtureStates }));
+  const { stub } = await toolStub(t);
+
+  const sweep = callCapture({ out: outDir, states: [statesPath] });
+  await until(() => inSentinelWait(stub), t);
+  stub.hello = 'silent';
+  unityClient.disconnect('the game dropped the connection');
+  const logged = [];
+  const quiet = t.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
+  await shutdownServer('SIGTERM', { exit: () => {} });
+  quiet.mock.restore();
+
+  assert.deepEqual(stub.lines.map(describeLine).slice(-2), ['lockstep run', 'teardown: unload capture, speed 1']);
+  assert.ok(!logged.some((line) => /^The capture teardown/.test(line)), logged.join('\n'));
+  writeNow(path.join(outDir, 'done'), '');
+  await sweep;
+});
+
+test('a capture teardown the game leaves unanswered says it was sent, that the game runs it once its main thread is free, and how to undo it', { timeout: 30000 }, async (t) => {
+  const dir = await tempDir(t);
+  const outDir = path.join(dir, 'out');
+  const statesPath = path.join(dir, 'input-states.json');
+  await fs.writeFile(statesPath, JSON.stringify({ states: fixtureStates }));
+  let holding = false;
+  const { stub } = await toolStub(t, (request) => holding && teardownParts(request) !== null);
+
+  const sweep = callCapture({ out: outDir, states: [statesPath] });
+  await until(() => inSentinelWait(stub), t);
+  holding = true;
+  const logged = [];
+  const quiet = t.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
+  await shutdownServer('SIGTERM', { exit: () => {} });
+  quiet.mock.restore();
+
+  const late = logged.filter((line) => line.startsWith('The capture teardown was sent but not answered in time. The game runs it once its main thread is free'));
+  assert.equal(late.length, 1, logged.join('\n'));
+  assert.ok(late[0].includes(`unload any of ${SCRIPT_NAME}`) && late[0].includes('set_game_speed 1 if the game stays frozen'), late[0]);
+  assert.ok(!logged.some((line) => /may still be frozen|did not/.test(line)), logged.join('\n'));
+  writeNow(path.join(outDir, 'done'), '');
   await sweep;
 });
 
@@ -1371,9 +1646,10 @@ test('a spawn hook whose Main() throws fails the run without the mod\'s advice t
 for (const [how, refuse] of [['never answers', false], ['is refused', true]]) {
   test(`a server stopped while the spawn is hooked names the hook to unload when its unload ${how}`, { timeout: 30000 }, async (t) => {
     const fake = fakeSlot();
+    let stopping = false;
     const { methods } = await toolStub(t, (request, socket) => {
-      if (request.method === 'unload_script' && request.params?.name === SPAWN_SEED_SCRIPT && refuse) {
-        reply(socket, request.id, { success: false, error: 'refused' });
+      if (teardownParts(request) && stopping) {
+        if (refuse) reply(socket, request.id, { success: true, resultSet: true, result: `the script ${SPAWN_SEED_SCRIPT}: refused` });
         return true;
       }
       if (request.params?.name !== SPAWN_SEED_SCRIPT && fake.answer(request, socket) === true) return true;
@@ -1388,21 +1664,17 @@ for (const [how, refuse] of [['never answers', false], ['is refused', true]]) {
     const sweep = cancelAtEnd(t, (signal) => callCapture({ out, bro: 'Rambro' }, { signal }));
     await until(() => methods().includes('swap_bro'), t, sweep);
 
-    const send = unityClient.sendCommand;
-    const unanswered = [];
-    const hung = t.mock.method(unityClient, 'sendCommand', (method, params, ...rest) => (
-      !refuse && method === 'unload_script' ? new Promise((_, reject) => unanswered.push(reject)) : send.call(unityClient, method, params, ...rest)
-    ));
+    stopping = true;
     const logged = [];
     const quiet = t.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
     const exits = [];
     await shutdownServer('SIGTERM', { exit: (code) => exits.push(code) });
-    hung.mock.restore();
     quiet.mock.restore();
-    for (const reject of unanswered) reject(new Error('never answered'));
 
     assert.deepEqual(exits, [0]);
-    assert.ok(logged.some((line) => line.includes(`Unload the ${SPAWN_SEED_SCRIPT} script with unload_script`)), logged.join('\n'));
+    assert.ok(logged.some((line) => (refuse
+      ? line.includes(`Unload the ${SPAWN_SEED_SCRIPT} script with unload_script`)
+      : line.startsWith('The capture teardown was sent but not answered in time') && line.includes(`unload any of ${SPAWN_SEED_SCRIPT}`))), logged.join('\n'));
     assert.ok(!logged.some((line) => /game may still be frozen/.test(line)), 'no capture script was loaded to unfreeze');
   });
 }
@@ -1502,7 +1774,7 @@ test('runCapture settles between the level being ready and the bro swap', { time
 
   assert.ok(!sleeps.includes(3000), 'the settle runs the game\'s frames, not a real-time sleep');
   assert.deepEqual(seen, [
-    'ping', 'execute_code', 'execute_code', 'go_to_level', 'game_state', 'advance 90', 'game_state', 'swap_bro', 'game_state',
+    'ping', 'execute_code', 'execute_code', 'go_to_level', 'game_state', ...quickAdvances(90).map((frames) => `advance ${frames}`), 'game_state', 'swap_bro', 'game_state',
     'game_state', 'execute_script', 'unload_script',
   ], 'settled once, after the level reported its player and before the swap');
 });
@@ -3978,7 +4250,7 @@ test('shutdownServer unfreezes the game before it exits', { timeout: 30000 }, as
   assert.deepEqual(exits, [0]);
   assert.deepEqual(
     seenAtExit,
-    ['ping', 'execute_code', 'game_state', 'execute_script', 'unload_script'],
+    ['ping', 'execute_code', 'game_state', 'execute_script', 'execute_code'],
     'the script is unloaded and the clock restored before the process goes',
   );
 
@@ -4122,7 +4394,7 @@ test('capture_animations loads the level, waits for its player and settles befor
   assert.deepEqual(methods(), ['ping', 'execute_code', 'execute_code', 'go_to_level', 'game_state', 'game_state', 'game_state', 'execute_script', 'unload_script'],
     'the level, the level wait, a look for a cutscene after the settle, the readiness wait');
   assert.deepEqual(seen.find((request) => request.method === 'go_to_level').params, { campaignIndex: 1, levelIndex: 0 });
-  assert.deepEqual(held.filter((request) => request.params?.action === 'advance').map((request) => request.params.frames), [9],
+  assert.deepEqual(held.filter((request) => request.params?.action === 'advance').map((request) => request.params.frames), quickAdvances(9),
     'the settle runs its frames between the level wait and the look for a cutscene');
 });
 
@@ -4522,8 +4794,8 @@ test('shutdownServer exits after its budget when the teardown never answers, and
   const logged = [];
   const quiet = t.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
 
-  // The wrapper SIGKILLs a child still running CHILD_STOP_GRACE_MS after its SIGTERM
-  assert.ok(SHUTDOWN_TEARDOWN_BUDGET_MS + 1000 <= CHILD_STOP_GRACE_MS, `a ${SHUTDOWN_TEARDOWN_BUDGET_MS}ms budget leaves no second before the wrapper's ${CHILD_STOP_GRACE_MS}ms kill`);
+  // The wrapper SIGKILLs a child still running SERVER_STOP_GRACE_MS after its SIGTERM
+  assert.ok(SHUTDOWN_TEARDOWN_BUDGET_MS + 1000 <= SERVER_STOP_GRACE_MS, `a ${SHUTDOWN_TEARDOWN_BUDGET_MS}ms budget leaves no second before the wrapper's ${SERVER_STOP_GRACE_MS}ms kill`);
 
   const budgetTimers = [];
   const realSetTimeout = globalThis.setTimeout;
@@ -4547,7 +4819,7 @@ test('shutdownServer exits after its budget when the teardown never answers, and
 
   assert.deepEqual(exits, [0], 'did not exit once its teardown budget ran out');
   await shutdown;
-  assert.ok(logged.some((line) => /teardown did not finish in time — the game may still be frozen/.test(line)), logged.join('\n'));
+  assert.ok(logged.some((line) => /did not unload the .* script, so the game may still be frozen/.test(line)), logged.join('\n'));
 
   writeNow(path.join(outDir, 'done'), '');
   await sweep;
@@ -4880,7 +5152,7 @@ test('a sweep presses start past a cutscene pause and sweeps, and still refuses 
   assert.deepEqual(seen.slice(2, seen.indexOf('execute_script') + 1), [
     'game_state', 'simulate_input', press, 'game_state', 'game_state', 'execute_script',
   ], 'one press, then a last look before the script');
-  assert.deepEqual(advances, [framesOf(DEFAULT_SETTLE_MS)], 'the settle the pause held the game through runs its frames');
+  assert.deepEqual(advances, quickAdvances(framesOf(DEFAULT_SETTLE_MS)), 'the settle the pause held the game through runs its frames');
   assert.equal(run.summary.cutscenePresses, 1);
   assert.match(run.report, /^- Cutscene dismissed before the sweep: start pressed once$/m);
 
@@ -4944,7 +5216,7 @@ test('a level sweep presses cutscenes past before the level wait and the swap, s
   const run = await runCapture(options, game.client, { pollMs: 5, sleep: game.sleep, isRunning: game.isRunning });
   assert.equal(run.outcome.status, 'done');
   assert.deepEqual(game.seen, [
-    'ping', 'execute_code', 'execute_code', 'go_to_level', 'game_state', 'advance 51', 'game_state', 'simulate_input', 'game_state', 'advance 51',
+    'ping', 'execute_code', 'execute_code', 'go_to_level', 'game_state', ...quickAdvances(51).map((frames) => `advance ${frames}`), 'game_state', 'simulate_input', 'game_state', ...quickAdvances(51).map((frames) => `advance ${frames}`),
     'game_state', 'swap_bro', 'game_state', 'game_state', 'execute_script', 'unload_script',
   ], 'the press, then the settle on the live game, then the swap');
   assert.equal(game.swappedWhilePaused, false);
@@ -4955,7 +5227,7 @@ test('a level sweep presses cutscenes past before the level wait and the swap, s
   const named = await runCapture(options, game.client, { pollMs: 5, sleep: game.sleep, isRunning: game.isRunning });
   assert.equal(named.outcome.status, 'done');
   assert.deepEqual(game.seen, [
-    'ping', 'execute_code', 'execute_code', 'go_to_level', 'game_state', 'simulate_input', 'game_state', 'game_state', 'game_state', 'advance 51',
+    'ping', 'execute_code', 'execute_code', 'go_to_level', 'game_state', 'simulate_input', 'game_state', 'game_state', 'game_state', ...quickAdvances(51).map((frames) => `advance ${frames}`),
     'game_state', 'swap_bro', 'game_state', 'game_state', 'execute_script', 'unload_script',
   ], 'a cutscene go_to_level names, its bro held off the level, is pressed past before the level wait and the settle');
   assert.equal(named.summary.cutscenePresses, 1);
@@ -4982,7 +5254,7 @@ test('without a level a cutscene is pressed past before the swap or at the readi
   game.reset('ping');
   assert.equal((await runCapture(options, game.client, { pollMs: 5, sleep: game.sleep, isRunning: game.isRunning })).outcome.status, 'done');
   assert.deepEqual(game.seen, [
-    'ping', 'execute_code', 'game_state', 'simulate_input', 'game_state', `advance ${framesOf(DEFAULT_SETTLE_MS)}`,
+    'ping', 'execute_code', 'game_state', 'simulate_input', 'game_state', ...quickAdvances(framesOf(DEFAULT_SETTLE_MS)).map((frames) => `advance ${frames}`),
     'game_state', 'swap_bro', 'game_state', 'game_state', 'execute_script', 'unload_script',
   ], 'pressed and settled before the swap; settle is a level\'s and does not apply');
   assert.equal(game.swappedWhilePaused, false);
@@ -4991,7 +5263,7 @@ test('without a level a cutscene is pressed past before the swap or at the readi
   assert.equal((await runCapture(options, game.client, { pollMs: 5, sleep: game.sleep, isRunning: game.isRunning })).outcome.status, 'done');
   assert.deepEqual(game.seen, [
     'ping', 'execute_code', 'game_state', 'swap_bro', 'game_state', 'game_state', 'simulate_input', 'game_state',
-    `advance ${framesOf(DEFAULT_SETTLE_MS)}`, 'game_state', 'execute_script', 'unload_script',
+    ...quickAdvances(framesOf(DEFAULT_SETTLE_MS)).map((frames) => `advance ${frames}`), 'game_state', 'execute_script', 'unload_script',
   ], 'pressed at the readiness wait, then the settle');
 });
 

@@ -1,5 +1,5 @@
 import './support/session.js';
-import { answerRunTestScript, answerTool, serverStarts, toolCalls } from './support/fake-game-server.js';
+import { answerRunTestScript, answerStartState, answerTool, serverStarts, toolCalls } from './support/fake-game-server.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'fs';
@@ -93,6 +93,16 @@ test('--only leaves an expect item reading a play the run left out unjudged', as
   assert.deepEqual(summary.expected, { held: 0, failed: 0 });
 });
 
+test('a server whose first game_state finds its target pending on the launcher is asked again and plays once it names its instance', async (t) => {
+  answerRunTestScript(() => passed);
+  const reason = "the configured launcher did not answer `--help` (it did not finish within 60s), so whether it can run that instance is unknown";
+  answerStartState(() => ({ success: false, message: 'This server has no target yet', instance: null, instanceReason: reason, instancePending: { retryInMs: 0 } }));
+  answerTool('game_state', ({ dir }) => ({ instance: { root: dir } }));
+  const { summary } = await runCheck(t, [{ id: 'p', steps: [{ command: 'ping' }] }]);
+
+  assert.deepEqual(rows(summary, 'p').map(({ status }) => status), ['complete', 'complete']);
+});
+
 test("a failed identity check's note reads the whole log read from a server started with uncut replies, its oldest lines included", async (t) => {
   const loadError = '[FixtureMod] [Error] Failed to load assembly FixtureMod.dll';
   const content = [loadError, ...Array.from({ length: 400 }, (_, i) => `[FixtureMod] Loaded texture ${i} of the fixture's sprite sheets`)].join('\n');
@@ -181,4 +191,42 @@ test('an instance that stopped its game for a queue bound to another host launch
   const idle = launches.find((launch) => launch.composition === 'b/head').instance.id;
   const launch = '{"launchArgs":"--seed w"}';
   assert.deepEqual(callsOf(idle), [`launch_game ${launch}`, 'b/p', 'stop_game {}', `launch_game ${launch}`, 'a/third', 'stop_game {}', 'stop_game {"remove":true}']);
+});
+
+test('a failed launch is recorded on the machine the launcher lists its instance on whatever its state, else on the machine of the launch before it', { timeout: 60000 }, async (t) => {
+  answerRunTestScript(() => passed);
+  let launches = 0;
+  answerTool('launch_game', () => {
+    launches++;
+    return { success: false, message: 'the launch failed' };
+  });
+  answerTool('game_state', () => (launches === 2 ? { success: true, instance: { host: 'elsewhere' } } : { success: true }));
+  const { out } = await runChecks(t, [
+    { check: 'c', plays: [{ id: 'p', steps: ping }] },
+    { check: 'd', sides: ['head'], plays: [{ id: 'p', steps: ping }] },
+  ]);
+
+  const recorded = (await launchesOf(out)).sort((a, b) => a.launch - b.launch).map((launch) => `${launch.composition} ${launch.host}`);
+  assert.deepEqual(recorded, [`c/head ${os.hostname()}`, 'c/base elsewhere', 'd/head elsewhere']);
+});
+
+test('a known-lines file edited mid-run leaves the run accounting against the lines it started with', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'check-lines-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const lines = path.join(dir, 'lines.json');
+  await fs.writeFile(lines, JSON.stringify([{ id: 'fixture-issue', match: '^The fixture issue$', why: 'The fixture lists it' }]));
+  const issue = { severity: 'Error', mod: 'Fixture', bro: null, message: 'The fixture issue', count: 1 };
+  answerRunTestScript(async () => {
+    await fs.writeFile(lines, '[]');
+    return passed;
+  });
+  answerTool('execute_code', ({ args }) => {
+    if (args.code.endsWith('return BroMakerIssues.Frame();')) return { success: true, result: 1 };
+    if (args.code.includes('BroMakerIssues.Read(')) return { success: true, result: JSON.stringify({ issues: [issue] }) };
+    return undefined;
+  });
+  const { out } = await runChecks(t, [{ check: 'c', sides: ['head'], knownLines: [lines], plays: [{ id: 'p', steps: ping }] }]);
+
+  const accounting = JSON.parse(await fs.readFile(path.join(out, 'launches', '1', 'accounting.json'), 'utf8'));
+  assert.deepEqual(accounting.issues.map(({ message, known }) => ({ message, known })), [{ message: 'The fixture issue', known: 'fixture-issue' }]);
 });

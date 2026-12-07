@@ -22,6 +22,7 @@ paths:
 - Spawn processes in `lib/`, never from the tool layer in `index.js`, with `stdio: "ignore"` or `runChild()`'s capture and an `error` handler; never `exec()` inheriting stdio.
 - **A launch command that `waitsOnExit` writes its stderr to a detached drain** (`lib/stderr-drain.js`), never to a pipe the server reads: what the command starts inherits the stream, so a full unread pipe would block it and the server's exit would turn its next write into a SIGPIPE that can kill the game.
 - The Steam executable (`waitsOnExit` false) runs with every stream closed, since it may become the Steam client.
+- Keep every process the server spawns inheriting the temp folder `useOwnTempDir()` set in `wrapper.js` or `game.js`; only a launch of the user's own game gets the user's temp settings back, through `env: withUserTempDirs()`. Never delete that folder, and keep nothing in it that must outlive 7 days untouched.
 - Bracket the first character and the extension of a macOS `pgrep`/`pkill` pattern (`[B]roforce.*[.]e[x]e`) so the `sh -c` line can't match itself, and verify it with the game closed: it must exit non-zero.
 
 ## Detection
@@ -39,5 +40,5 @@ paths:
 
 ## The poll
 
-- `pollUntilResponsive()` makes at least one attempt and overruns its deadline by at most the 5s connect timeout plus the 2s ping floor, which the ping and the scene-load read share.
+- `pollUntilResponsive()` makes at least one attempt and starts no ping or scene-load read later than its deadline plus the 5s connect timeout and the 2s ping floor, which the two share; a started read can run past that while the game's progress lines show it working.
 - A handshake refusal ends the poll at once as `handshake-refused`, except a token refusal on an instance whose endpoint record has an address, retried to the deadline: the launcher copies a changed token within 2s.

@@ -11,10 +11,14 @@ paths:
 ## The session-end stop
 
 - **The wrapper, not the child, stops the instance at session end**, through a reaper spawned detached with stdio ignored (`--reap` at shutdown, or under `--own-instance` `--reap-own-instance` before stdin is read).
-- The reaper waits for the child to be gone, killing it 3s after the session end, so the launcher's id lock serializes a launch the child had in flight ahead of the stop.
-- `--reap` waits until 15s after the trigger while `owner.pid` names the wrapper, so a server reconnecting on `/mcp` can take the id over.
+- Start the `--reap-own-instance` reaper in a transient scope of the user's service manager wherever one answers, never under the test marker.
+- The reaper waits for the child to be gone, killing it `SERVER_STOP_GRACE_MS` after the session end.
+- `--reap` waits until 15s after the trigger while `owner.pid` names the wrapper, and longer while `adoptionMarker()` names a live newer wrapper. A wrapper with a session instance writes that marker as it starts, and its server deletes it once its first target resolution ends, never before its claim; each reaper poll reads the marker before `owner.pid`.
 - Neither the wrapper nor a reaper removes `owner.pid`.
-- Run every launcher command with `env: withoutVanishedTempDirs()`.
+
+## The temp folder
+
+- Keep `wrapper.js` calling `useOwnTempDir()` before it starts any process, in every mode.
 
 ## The pipes
 
@@ -24,4 +28,4 @@ paths:
 
 ## Imports
 
-- The wrapper imports nothing from `lib/` but `lib/instance.js`, `lib/command-line.js`, `lib/session-stores.js` and `lib/stale-code.js`, and those import only `os`, `path`, `fs`, `crypto`, `url`, `lib/command-line.js` and each other, which keeps `WRAPPER_CODE_FILES` complete.
+- The wrapper imports nothing from `lib/` but `lib/instance.js`, `lib/session-stores.js` and `lib/stale-code.js`, and those import only `os`, `path`, `fs`, `crypto`, `url`, `lib/command-line.js` and each other, which keeps `WRAPPER_CODE_FILES` complete.

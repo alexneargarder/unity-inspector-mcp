@@ -166,7 +166,7 @@ test('simulate_input refuses a malformed plan before it reaches the game', async
 });
 
 test('simulate_input answers with the finished plan, polling the game until it ends', async () => {
-  answers.set('simulate_input', { pending: true, planId: 41, remainingMs: 10 });
+  answers.set('simulate_input', { pending: true, started: true, planId: 41, remainingMs: 10 });
   answers.set('input_plan', { success: true, action: 'jump', player: 0, framesRead: 3 });
   try {
     const before = requests.length;
@@ -229,7 +229,7 @@ test('a tracks call answers with the composed result, and a failed track makes i
       { success: true, steps: 2, totalMs: 150, player: 0, framesRead: [null, 3] },
     ],
   };
-  answers.set('simulate_input', { pending: true, planId: 43, remainingMs: 10 });
+  answers.set('simulate_input', { pending: true, started: true, planId: 43, remainingMs: 10 });
   t.after(() => { answers.delete('simulate_input'); answers.delete('input_plan'); });
 
   for (const composed of [passed, failed]) {

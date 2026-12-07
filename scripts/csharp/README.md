@@ -41,7 +41,7 @@ public static class MyScript
 
 `ScriptContext` holds `Harmony` (the script's own Harmony instance, unpatched on unload), `Logger(msg)` (logs as `[Script:name]`), `GameObjects` (a `List<GameObject>` destroyed on unload), `Args` (a `Dictionary<string, string>` of the `args` passed) and `GetArg(key, defaultValue)`. `args` values arrive as strings, a non-string as its JSON text: `5`, `true`, `{"a":1}`.
 
-- `Main()` and `Unload()` are each stopped at their next loop iteration once they have run 15 seconds.
+- `Main()` and `Unload()` are each stopped at their next loop iteration once they have used 15 seconds of the game's main-thread CPU time.
 - `ScriptContext.Harmony`, `GameObjects` and `Args` are null outside `Main()` and `Unload()`, so code that runs later (patches, coroutines, MonoBehaviours) keeps what it needs in a static field set in `Main()`.
 - Opening the pause menu offline deactivates every GameObject not tagged `Unpausable`, and returning to the world map from it can lose an untagged `DontDestroyOnLoad` object for good, so tag a GameObject that outlives a scene `Unpausable`. `Time.time` keeps counting under the pause menu.
 

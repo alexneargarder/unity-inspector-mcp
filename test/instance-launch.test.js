@@ -1,4 +1,4 @@
-import { LAUNCH_RECORDS_SCRATCH, NOT_WSL, NO_OP_LAUNCH_CMD } from './support/session.js';
+import { LAUNCH_RECORDS_SCRATCH, NOT_WSL, NO_OP_LAUNCH_CMD, TEST_RESULTS_SCRATCH } from './support/session.js';
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs/promises';
@@ -39,9 +39,9 @@ const {
 } = await import('../index.js');
 const INSTANCE_BUDGET_CEILING_MS = configureLaunchTiming().instanceBudgetMs;
 const LAUNCH_POLL_CEILING_MS = configureLaunchTiming().launchPollMs;
-const { LINUX_GAME_COMM, forgetGameDataLocations, gameDataLocations, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, lastSpawnOptions, parseStatStartTicks, resetInstanceModeProbe, setCommandSpawner, setKillSignaler, setProcReader, setStderrDrainProgram } = await import('../lib/game-process.js');
-const { launchOutputFile, launchRecordFile } = await import('../lib/session-stores.js');
-const { INSTANCE_PROBE_TIMEOUT_MS, claudeSession, ownInstanceSessionProblem, sessionFolder, sessionInstanceId } = await import('../lib/instance.js');
+const { LINUX_GAME_COMM, forgetGameDataLocations, gameDataLocations, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, lastSpawnOptions, parseStatStartTicks, probeLauncherHelp, resetInstanceModeProbe, setCommandSpawner, setKillSignaler, setKillTiming, setProcReader, setStderrDrainProgram } = await import('../lib/game-process.js');
+const { launchOutputFile, launchRecordFile, launchRecordsRoot } = await import('../lib/session-stores.js');
+const { claudeSession, ownInstanceSessionProblem, sessionFolder, sessionInstanceId } = await import('../lib/instance.js');
 const { forgetLaunchRecords, launchRecordsWritten } = await import('../lib/launch-record.js');
 
 const inspector = await fakeInspector();
@@ -79,7 +79,7 @@ beforeEach(async () => {
   process.env.CLAUDE_SESSION_ID = SESSION;
   await fs.rm(instanceDir, { recursive: true, force: true });
   await fs.rm(callsLog, { force: true });
-  for (const name of ['cap-refusals', 'launch-fails', 'skip-port', 'slow-launch', 'slow-fail', 'stderr-only', 'decoy-port', 'bad-port', 'list-fails-after', 'list.json', 'stop-leaves-survivor', 'user-game-stopped', 'owner-at-launch', 'slow-help', 'creates-nothing', 'stop-fails', 'help-fails', 'no-instance-mode', 'hang-help', 'create-late', 'launch-terminated', 'stop-refused', 'held-launch', 'cap-refusal-times', 'held-until-stop', 'held-stopped', 'stop-held', 'stop-holding', 'stop-released', 'cap-refusal-pids', 'empties-log', 'port-then-fail', 'port-then-fail-released', 'help-fails-count', 'needs-tmp']) await clearControl(name);
+  for (const name of ['cap-refusals', 'launch-fails', 'skip-port', 'slow-launch', 'slow-fail', 'stderr-only', 'decoy-port', 'bad-port', 'list-fails-after', 'list.json', 'stop-leaves-survivor', 'user-game-stopped', 'owner-at-launch', 'slow-help', 'creates-nothing', 'stop-fails', 'help-fails', 'no-instance-mode', 'hang-help', 'create-late', 'launch-terminated', 'stop-refused', 'held-launch', 'cap-refusal-times', 'held-until-stop', 'held-stopped', 'stop-held', 'stop-holding', 'stop-released', 'cap-refusal-pids', 'empties-log', 'port-then-fail', 'port-then-fail-released', 'help-fails-count']) await clearControl(name);
   await control('allocated-port', String(inspector.port));
 });
 
@@ -868,7 +868,9 @@ const foreignInstanceRunning = (signaled) => gameRunning(800, path.join(root, 'o
 const clearProcessStubs = () => {
   setProcReader(null);
   setKillSignaler();
+  setKillTiming();
 };
+const SURVIVOR_KILL_TIMING = { graceMs: 300, confirmMs: 300 };
 
 test('a stop after the root is discovered acts on the config that knows it', { timeout: 40000, skip: !isLinux }, async (t) => {
   withoutSessionId();
@@ -1104,10 +1106,53 @@ test('a --help that could not answer is asked again once the cooldown is up', { 
 test('a --help that never answers is given up on inside the probe\'s budget', { timeout: 30000, skip: !isLinux }, async () => {
   await control('hang-help', '1');
 
-  assert.equal(await instanceModeAvailable(), false);
+  assert.equal(await probeLauncherHelp(launcher, [], { timeoutMs: 1000 }), false);
 
-  assert.equal(instanceProbeFailure(), `it did not finish within ${INSTANCE_PROBE_TIMEOUT_MS / 1000}s`);
+  assert.equal(instanceProbeFailure(), 'it did not finish within 1s');
   assert.equal(instanceModeChecked(), null, 'a launcher that never answered left a verdict behind');
+});
+
+test('a session-end stop leaves the instance to a newer wrapper still claiming it past the takeover window', { timeout: 30000, skip: !isLinux }, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'reap-adopt-'));
+  const identity = (proc) => {
+    const stat = readFileSync(`/proc/${proc.pid}/stat`, 'utf8');
+    return { pid: String(proc.pid), startTime: stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] };
+  };
+  const [owner, adopter] = [spawn('sleep', ['60']), spawn('sleep', ['60'])].map((proc) => ({ proc, ...identity(proc) }));
+  const marker = path.join(launchRecordsRoot(), `${sessionFolder()}.adopting`);
+  const claimFile = path.join(dir, 'wrapper.claim');
+  const log = path.join(dir, 'wrapper.log');
+  await fs.mkdir(instanceDir, { recursive: true });
+  await fs.writeFile(ownerFile, `${owner.pid} ${owner.startTime}\n`);
+  await fs.mkdir(path.dirname(marker), { recursive: true });
+  await fs.writeFile(marker, `${adopter.pid} ${adopter.startTime}\n`);
+  await fs.writeFile(claimFile, ownerFile);
+
+  const job = { owner: { pid: owner.pid, startTime: owner.startTime }, child: null, trigger: 'test', startedAt: Date.now() - 20000 };
+  const reaper = spawn(process.execPath, [fileURLToPath(new URL('../wrapper.js', import.meta.url)), '--reap', JSON.stringify(job)], {
+    env: { ...process.env, UNITY_INSPECTOR_MCP_CLAIM_FILE: claimFile, UNITY_INSPECTOR_MCP_WRAPPER_LOG: log },
+    stdio: 'ignore',
+  });
+  let exited = false;
+  const exit = new Promise((resolve) => reaper.once('exit', () => { exited = true; resolve(); }));
+  t.after(async () => {
+    if (exited) return;
+    reaper.kill('SIGKILL');
+    await exit;
+  });
+  t.after(async () => {
+    owner.proc.kill();
+    adopter.proc.kill();
+    await fs.rm(marker, { force: true });
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const logged = () => fs.readFile(log, 'utf8').catch(() => '');
+  await until(async () => exited || /is claiming instance/.test(await logged()), t);
+  await fs.writeFile(ownerFile, `${adopter.pid} ${adopter.startTime}\n`);
+  await exit;
+
+  assert.deepEqual((await launcherCalls()).filter((call) => call.includes('stop')), [], await logged());
+  assert.match(await logged(), /was taken over/);
 });
 
 test('a launch of the user\'s game is held back while --help goes unanswered', { timeout: 40000, skip: !isLinux }, async (t) => {
@@ -1328,9 +1373,11 @@ for (const [label, survives] of [['falls back to the signal', false], ['and a si
       if (signal !== 0 && !survives) alive.delete(pid);
       return true;
     });
+    setKillTiming(SURVIVOR_KILL_TIMING);
     t.after(() => {
       setProcReader(null);
       setKillSignaler();
+      setKillTiming();
     });
     await fs.mkdir(instanceDir, { recursive: true });
 
@@ -1356,26 +1403,35 @@ test('stop_game with remove deletes the instance through the launcher', { timeou
   await assert.rejects(fs.access(instanceDir), 'the instance directory outlived remove');
 });
 
-test('stop_game with remove reaches the launcher once the temp dir TMPDIR names is deleted, as nix-shell deletes its own', { timeout: 30000, skip: !isLinux }, async (t) => {
-  await fs.mkdir(instanceDir, { recursive: true });
-  await fs.writeFile(path.join(instanceDir, 'port'), String(inspector.port));
-  await control('needs-tmp', '');
-  const gone = await fs.mkdtemp(path.join(os.tmpdir(), 'deleted-tmp-'));
-  await fs.rm(gone, { recursive: true });
-  const kept = process.env.TMPDIR;
-  process.env.TMPDIR = gone;
-  t.after(() => {
-    if (kept === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = kept;
+for (const { input, pidfile } of [
+  { input: 'its game.pid names the game', pidfile: true },
+  { input: 'a launch still in progress has written no game.pid', pidfile: false },
+]) {
+  test(`stop_game asks the launcher to stop the game before any scan of the process table when ${input}`, { timeout: 30000, skip: !isLinux }, async (t) => {
+    await seedInstanceDir(instanceDir);
+    await fs.writeFile(path.join(instanceDir, 'port'), String(inspector.port));
+    if (pidfile) await fs.writeFile(path.join(instanceDir, 'game.pid'), '901\n');
+    const game = { 901: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } };
+    setProcReader(fakeProcReader(game));
+    await rootedInstance();
+    let release;
+    const released = new Promise((resolve) => { release = resolve; });
+    let scans = 0;
+    setProcReader({ ...fakeProcReader(game), pids: async () => { scans++; await released; return []; } });
+    setKillSignaler(() => { throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' }); });
+    t.after(() => {
+      release();
+      setProcReader(null);
+      setKillSignaler();
+    });
+
+    const stopping = calledInTest(t, 'stop_game');
+    await until(async () => scans > 0 || (await launcherCalls()).includes(`instance ${SESSION} stop`), t, null, 'a scan or the launcher stop');
+    assert.ok((await launcherCalls()).includes(`instance ${SESSION} stop`), `stop_game scanned the process table ${scans} times before it asked the launcher to stop`);
+    release();
+    await stopping;
   });
-
-  const result = payload(await stop(t, { remove: true }));
-
-  assert.equal(result.removed, true, result.message);
-  const calls = await launcherCalls();
-  assert.ok(calls.includes(`instance ${SESSION} stop`) && calls.includes(`instance ${SESSION} remove`), calls.join(' | '));
-  await assert.rejects(fs.access(instanceDir), 'the instance directory outlived remove');
-});
+}
 
 test('a launcher that has not finished is not a launcher that wrote no port', { timeout: 30000, skip: !isLinux }, async (t) => {
   await control('slow-launch', '1');
@@ -1411,9 +1467,11 @@ test('a stop that left a process behind removes nothing', { timeout: 40000, skip
     902: { comm: LINUX_GAME_COMM, cwd: workDir, startTicks: 200 },
   }));
   setKillSignaler(kill);
+  setKillTiming(SURVIVOR_KILL_TIMING);
   t.after(() => {
     setProcReader(null);
     setKillSignaler();
+    setKillTiming();
   });
   await fs.mkdir(instanceDir, { recursive: true });
 
@@ -1484,9 +1542,11 @@ test('a restart that could not stop the game launches nothing', { timeout: 40000
 
   setProcReader(fakeProcReader({ 911: { comm: LINUX_GAME_COMM, cwd: workDir, startTicks: 100 } }));
   setKillSignaler(kill);
+  setKillTiming(SURVIVOR_KILL_TIMING);
   t.after(() => {
     setProcReader(null);
     setKillSignaler();
+    setKillTiming();
   });
 
   const result = payload(await launch(t, { restart: true }));
@@ -1739,10 +1799,12 @@ test('a stop command that leaves the user\'s game running falls back to the sign
     if (signal !== 0) signaled.push(signal);
     return true;
   });
+  setKillTiming(SURVIVOR_KILL_TIMING);
   t.after(() => {
     delete process.env.BROFORCE_STOP_CMD;
     setProcReader(null);
     setKillSignaler();
+    setKillTiming();
   });
 
   await setTarget('steam');
@@ -1901,6 +1963,7 @@ test('a stop that left a process behind keeps the instance claimed', { timeout: 
   const workDir = path.join(instanceDir, 'work');
   setProcReader(fakeProcReader({ 912: { comm: LINUX_GAME_COMM, cwd: workDir, startTicks: 100 } }));
   setKillSignaler(() => true);
+  setKillTiming(SURVIVOR_KILL_TIMING);
   t.after(clearProcessStubs);
   await fs.mkdir(instanceDir, { recursive: true });
   await fs.writeFile(ownerFile, `${process.ppid} 1\n`);
@@ -2826,11 +2889,13 @@ test('a malformed CLAUDE_SESSION_ID beside a usable CLAUDE_CODE_SESSION_ID still
   assert.match(ownInstanceSessionProblem({ CLAUDE_SESSION_ID: 'a'.repeat(56) }), /CLAUDE_SESSION_ID "a{56}" is unusable: .*1 to 55 letters/);
 });
 
+const cliState = await fs.mkdtemp(path.join(os.tmpdir(), 'game-cli-state-'));
+test.after(() => fs.rm(cliState, { recursive: true, force: true }));
 const gameCli = (args, session) => {
-  const env = { ...process.env };
+  const env = { ...process.env, XDG_STATE_HOME: cliState };
   delete env.CLAUDE_SESSION_ID;
   delete env.CLAUDE_CODE_SESSION_ID;
-  Object.assign(env, session);
+  Object.assign(env, session, { XDG_STATE_HOME: path.join(TEST_RESULTS_SCRATCH, 'state') });
   return spawnSync(process.execPath, args, { cwd: path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), env, encoding: 'utf8', timeout: 20000 });
 };
 const LONG_SOCKET = path.join(os.tmpdir(), 's'.repeat(200));

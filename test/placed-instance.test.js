@@ -13,7 +13,7 @@ import { fileURLToPath } from 'url';
 import { instanceListJsonl, removeEndpointRecord, seedInstanceDir, useStubLauncher, writeEndpointRecord } from './support/stub-launcher.js';
 import { fakeProcReader, recordingKill, recordingProcReader } from './support/fake-proc.js';
 import { RESPAWN_CEILING_MS, RESTART_CEILING_MS, alive, startWrapper } from './support/wrapper-harness.js';
-import { INSTANCE_PROBE_TIMEOUT_MS } from '../lib/instance.js';
+import { LAUNCHER_QUERY_TIMEOUT_MS } from '../lib/instance.js';
 import { refusedPort, reply, startStubBesideLoopback, startStubServer } from './support/stub-server.js';
 import { cancelAtEnd, until } from './support/until.js';
 import { fakeRemoteFs, remoteFsHandler } from './support/remote-fs.js';
@@ -501,8 +501,8 @@ const ownerLineOf = (pid) => {
   return `${pid} ${stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]}\n`;
 };
 
-// A --help (5s budget) or `instance list --json` (4s budget) that outlasts its budget leaves a server with no target until its retry 15s later answers
-const ADOPT_CEILING_MS = 2 * INSTANCE_PROBE_TIMEOUT_MS + 2 * 4000 + 2 * 15000;
+// A --help or `instance list --json` that outlasts its budget leaves a server with no target until its retry 15s later answers
+const ADOPT_CEILING_MS = 4 * LAUNCHER_QUERY_TIMEOUT_MS + 2 * 15000;
 
 test('restart_server and a crash respawn adopt the instance from its directory and record, and claim it', { timeout: RESTART_CEILING_MS + RESPAWN_CEILING_MS + 3 * ADOPT_CEILING_MS + 60000, skip: !isLinux }, async (t) => {
   const { stub, tokenFile } = await placedGame(t, (request, socket) => reply(socket, request.id, { scene: 'Test Evan2' }));

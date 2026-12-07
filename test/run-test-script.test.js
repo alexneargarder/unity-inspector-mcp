@@ -13,7 +13,7 @@ let answer = (request, socket) => reply(socket, request.id, { success: true });
 const requests = [];
 const stub = await startStubServer((request, socket) => {
   requests.push(request);
-  if (request.method === 'execute_code' && request.params?.code === LEVEL_SEED_SLICE_CODE) {
+  if (request.method === 'execute_code' && request.params?.code === LEVEL_SEED_SLICE_CODE && !answer.ownsSlices) {
     reply(socket, request.id, { success: true, resultSet: true, result: JSON.stringify({ done: true, stage: 'done', progress: 1 }) });
     return;
   }
@@ -22,7 +22,7 @@ const stub = await startStubServer((request, socket) => {
 
 process.env.UNITY_INSPECTOR_PORT = String(stub.port);
 
-const { handleToolCall, shutdownServer, targetLogPaths, unityClient } = await import('../index.js');
+const { SHUTDOWN_TEARDOWN_BUDGET_MS, handleToolCall, shutdownServer, targetLogPaths, unityClient } = await import('../index.js');
 const { UnityInspectorClient } = await import('../lib/unity-client.js');
 const {
   runTestScript, compactTestScriptReply, CSHARP_SCRIPTS_DIR, UMM_FLUSH_WAIT_MS, STEP_PREVIEW_MAX_CHARS, REPORT_FIELD_MAX_CHARS,
@@ -518,36 +518,153 @@ test('a hold that fails runs no step, then runs the cleanup and removes the hook
   assert.deepEqual(requests.map(seedLine), ['hold', 'list_campaigns', 'unhook']);
 });
 
-test('a server stopped mid-run takes out the level seeding of a run naming LevelSeed, and names the seeding when it stays', { timeout: 20000 }, async (t) => {
-  for (const refuse of [false, true]) {
-    startRecording();
-    let hung = null;
-    answer = (request, socket) => {
-      if (request.method === 'game_state') {
-        hung = () => reply(socket, request.id, { success: true });
-        return;
-      }
-      if (refuse && request.method === 'execute_code' && request.params.code === LEVEL_SEED_UNHOOK_CODE) return reply(socket, request.id, { success: false, error: 'refused' });
-      reply(socket, request.id, { success: true });
-    };
-    t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
-    const scriptPath = await writeScript(t, { steps: [...SEED_STEPS, { command: 'game_state' }] });
-    const running = cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'run_test_script', arguments: { script: scriptPath } } }, { signal }));
-    await until(() => hung, t, running);
+// The mod runs one command at a time on its main thread, whichever connection sent it; a closed connection's execute_code runs only with runToEnd
+// Lockstep ends once its owner's connection closes, and a busy command holds the main thread for its ms
+function modeledMod({ busy = () => 0 } = {}) {
+  const mod = { scripts: new Set(), held: false, seeded: false, gate: false, owner: null, unloadedBy: [], ran: [] };
+  let mainThread = Promise.resolve();
+  const watched = new Set();
+  const closed = new Set();
+  const names = (code) => [...code.matchAll(/ScriptManager\.UnloadScript\(("(?:[^"\\]|\\.)*")\)/g)].map((match) => JSON.parse(match[1]));
+  const run = (request, socket) => {
+    const { method, params = {} } = request;
+    mod.ran.push(request);
+    if (method === 'execute_script') mod.scripts.add(params.name);
+    if (method === 'unload_script') {
+      if (!mod.scripts.delete(params.name)) return { success: false, error: `Script not found: ${params.name}` };
+      mod.unloadedBy.push(`step ${params.name}`);
+    }
+    if (method === 'lockstep') {
+      if (params.action === 'begin') mod.owner = socket;
+      if (params.action === 'end' || params.action === 'run') mod.owner = null;
+      return { success: true, frame: 1 };
+    }
+    if (method !== 'execute_code') return { success: true };
+    const { code } = params;
+    if (code === LEVEL_SEED_SLICE_CODE) return { success: true, resultSet: true, result: JSON.stringify({ done: true, stage: 'done', progress: 1 }) };
+    if (code === HOLD_CODE) mod.held = true;
+    if (code.includes('LevelSeed.Set(')) mod.seeded = true;
+    if (code === opaqueOrderHoldCode()) mod.gate = true;
+    for (const name of names(code)) {
+      if (mod.scripts.delete(name)) mod.unloadedBy.push(`teardown ${name}`);
+    }
+    if (code.includes(OPAQUE_ORDER_LET_CODE)) mod.gate = false;
+    if (code.includes(LEVEL_SEED_UNHOOK_CODE)) {
+      mod.held = false;
+      mod.seeded = false;
+    }
+    return { success: true, resultSet: true, result: names(code).length > 0 || code.includes('left.ToArray()') ? '' : null };
+  };
+  mod.answer = (request, socket) => {
+    if (!watched.has(socket)) {
+      watched.add(socket);
+      socket.on('close', () => {
+        closed.add(socket);
+        mainThread = mainThread.then(() => { if (mod.owner === socket) mod.owner = null; });
+      });
+    }
+    mainThread = mainThread.then(async () => {
+      const ms = busy(request);
+      if (ms > 0) await new Promise((resolve) => { setTimeout(resolve, ms); });
+      if (request.method === 'execute_code' && closed.has(socket) && request.params?.runToEnd !== true) return;
+      const result = run(request, socket);
+      if (!socket.destroyed) reply(socket, request.id, result);
+    });
+  };
+  mod.answer.ownsSlices = true;
+  mod.state = () => ({ scripts: [...mod.scripts], held: mod.held, seeded: mod.seeded, gate: mod.gate });
+  return mod;
+}
 
-    const logged = [];
-    const quiet = t.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
-    let atExit = null;
-    await shutdownServer('SIGTERM', { exit: () => { atExit = requests.map(seedLine); } });
-    quiet.mock.restore();
+const CLEAN = { scripts: [], held: false, seeded: false, gate: false };
 
-    assert.deepEqual(atExit.slice(0, 6), ['hold', 'slice', 'execute_code', 'execute_code', 'game_state', 'unhook'], 'the step in flight dropped, then the seeding out before the exit');
-    const warned = logged.some((line) => line.includes(`teardown of test script ${scriptPath} did not take out the level seeding`)
-      && line.includes('holds progress with saves skipped') && line.includes(LEVEL_SEED_UNHOOK_CODE));
-    assert.equal(warned, refuse, logged.join('\n'));
-    hung();
-    await running;
-  }
+async function stopMidRun(t, mod, script, { at, warns = false }) {
+  startRecording();
+  answer = mod.answer;
+  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+  const scriptPath = await writeScript(t, script);
+  const running = cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'run_test_script', arguments: { script: scriptPath } } }, { signal }));
+  await until(() => requests.some(at), t, running);
+  const logged = [];
+  const quiet = t.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
+  let atExit = null;
+  await shutdownServer('SIGTERM', { exit: () => { atExit = { state: mod.state(), sent: requests.length }; } });
+  quiet.mock.restore();
+  const response = await running;
+  assert.equal(requests.length, atExit.sent, 'the run sent nothing once the teardown began');
+  assert.equal(logged.some((line) => /^The (capture teardown|teardown of test script)/.test(line)), warns, logged.join('\n'));
+  return { atExit, response, scriptPath, logged };
+}
+
+const SCRIPT_A = { command: 'execute_script', params: { path: 'watch-field', args: { field: 'health' } } };
+
+test('a server stopped during a step takes the run\'s loaded scripts and its level seeding out of the game, and the run stands down', { timeout: 20000 }, async (t) => {
+  const mod = modeledMod({ busy: (request) => (request.method === 'game_state' ? 400 : 0) });
+  const { atExit, response } = await stopMidRun(t, mod, {
+    steps: [SCRIPT_A, ...SEED_STEPS, { command: 'game_state' }, { command: 'ping' }],
+    cleanup: [{ command: 'unload_script', params: { path: 'watch-field' } }],
+  }, { at: (request) => request.method === 'game_state' });
+  assert.deepEqual(atExit.state, CLEAN, 'the script unloaded and the seeding out before the exit');
+  assert.deepEqual(mod.unloadedBy, ['teardown watch-field']);
+  assert.equal(mod.ran.filter((request) => request.method === 'ping').length, 0);
+  assert.match(response.content.map((c) => c.text).join('\n'), /shut down mid-run/);
+});
+
+test('a server stopped during a held run\'s step lets the order gate go and unloads its scripts, and lockstep ends with its connection', { timeout: 20000 }, async (t) => {
+  const mod = modeledMod({ busy: (request) => (request.method === 'game_state' ? 400 : 0) });
+  const { atExit } = await stopMidRun(t, mod, {
+    hold: true,
+    steps: [SCRIPT_A, { command: 'take_screenshot' }, { command: 'game_state' }, { command: 'take_screenshot' }],
+  }, { at: (request) => request.method === 'game_state' });
+  assert.deepEqual(atExit.state, CLEAN);
+  await until(() => mod.owner === null, t);
+});
+
+test('a server stopped during cleanup unloads what the cleanup had not', { timeout: 20000 }, async (t) => {
+  const mod = modeledMod({ busy: (request) => (request.method === 'game_state' ? 400 : 0) });
+  const { atExit } = await stopMidRun(t, mod, {
+    steps: [SCRIPT_A, { command: 'execute_script', params: { path: 'watch-field.cs', args: { field: 'x' } } }, { command: 'execute_script', params: { name: 'second', source: 'public static class Second {}' } }],
+    cleanup: [{ command: 'unload_script', params: { path: 'watch-field' } }, { command: 'game_state' }, { command: 'unload_script', params: { path: 'second' } }],
+  }, { at: (request) => request.method === 'game_state' });
+  assert.deepEqual(atExit.state, CLEAN);
+  assert.deepEqual(mod.unloadedBy, ['step watch-field', 'teardown second']);
+});
+
+for (const [point, busyOn] of [['hold', (request) => request.params?.code === HOLD_CODE], ['install', (request) => request.params?.code === LEVEL_SEED_SLICE_CODE]]) {
+  test(`a server stopped during the level seed's ${point} takes the seeding out after it, and the run sends nothing more`, { timeout: 20000 }, async (t) => {
+    const mod = modeledMod({ busy: (request) => (busyOn(request) ? 1200 : 0) });
+    const { atExit } = await stopMidRun(t, mod, { steps: [...SEED_STEPS, { command: 'ping' }] }, { at: busyOn });
+    assert.deepEqual(atExit.state, CLEAN);
+    assert.equal(mod.ran.filter((request) => request.method === 'ping').length, 0);
+  });
+}
+
+test('a server stopped during a step when new connections get no hello still sends the teardown, over the connection the run greeted at its start', { timeout: 20000 }, async (t) => {
+  unityClient.disconnect('the test counts every hello from here');
+  let hellos = 0;
+  stub.hello = () => (++hellos <= 2 ? 'accept' : 'silent');
+  t.after(() => { stub.hello = 'accept'; });
+  const mod = modeledMod({ busy: (request) => (request.method === 'game_state' ? 400 : 0) });
+  const { atExit } = await stopMidRun(t, mod, {
+    steps: [SCRIPT_A, ...SEED_STEPS, { command: 'game_state' }],
+  }, { at: (request) => request.method === 'game_state' && hellos === 2 });
+  assert.deepEqual(atExit.state, CLEAN, 'the teardown went out on the greeted connection and ran before the exit');
+});
+
+test('a run teardown the game has not answered within the budget says it was sent and how to undo it, and the game still runs it', { timeout: 20000 }, async (t) => {
+  const busyMs = 16000;
+  assert.ok(busyMs > SHUTDOWN_TEARDOWN_BUDGET_MS);
+  const mod = modeledMod({ busy: (request) => (request.method === 'game_state' ? busyMs : 0) });
+  const { scriptPath, logged } = await stopMidRun(t, mod, {
+    hold: true,
+    steps: [SCRIPT_A, ...SEED_STEPS, { command: 'take_screenshot' }, { command: 'game_state' }],
+  }, { at: (request) => request.method === 'game_state', warns: true });
+  assert.deepEqual(logged.filter((line) => /teardown of test script/.test(line)), [
+    `The teardown of test script ${scriptPath} was sent but not answered in time. The game runs it once its main thread is free, unless the main thread stays stuck for 60s before then or the code runs past the CPU time the mod allows it; `
+    + `then unload_script on a made-up name lists the scripts still loaded: unload any of watch-field; run execute_code with: ${LEVEL_SEED_UNHOOK_CODE}; `
+    + `run execute_code with: ${OPAQUE_ORDER_LET_CODE}.`,
+  ]);
+  await until(() => JSON.stringify(mod.state()) === JSON.stringify(CLEAN), t);
 });
 
 test('a LevelSeed call alone, in a cleanup step or a path script, also removes the hook; a run never naming it sends nothing more', async (t) => {
@@ -655,7 +772,9 @@ test('a held until step keeps trying to its timeout\'s frames however long the g
   }), client, { isRunning: async () => true, now: () => (clock += 30000) });
   assert.equal(run.passed, true, JSON.stringify(run));
   assert.equal(run.results[0].attempts, 4);
-  assert.deepEqual(requests.map(orderLine), ['begin', 'game_state', 'advance', 'game_state', 'advance', 'game_state', 'advance', 'game_state', 'end']);
+  const lines = requests.map(orderLine);
+  assert.deepEqual(lines.filter((line, i) => line !== 'advance' || lines[i - 1] !== 'advance'), ['begin', 'game_state', 'advance', 'game_state', 'advance', 'game_state', 'advance', 'game_state', 'end']);
+  assert.equal(requests.filter((r) => r.params?.action === 'advance').reduce((sum, r) => sum + r.params.frames, 0), 45, 'each interval advanced its 15 frames');
 });
 
 test('a held run whose steps take no image sends no order gate commands, a screenshot in its cleanup, which runs after the hold, included', async (t) => {
@@ -731,30 +850,6 @@ test('a held run sends nothing to a game that died under it, and says when the o
     assert.match(run.heldOrder, /^not let go: (CS0103: resident not found|Main thread timeout)$/);
     assert.equal(run.passed, true, 'the steps\' verdict stands');
   }
-});
-
-test('a server stopped mid-way through a held run closes the order gate', { timeout: 20000 }, async (t) => {
-  startRecording();
-  let hung = null;
-  answer = (request, socket) => {
-    if (request.method === 'game_state') {
-      hung = () => reply(socket, request.id, { success: true });
-      return;
-    }
-    reply(socket, request.id, { success: true });
-  };
-  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
-  const scriptPath = await writeScript(t, { hold: true, steps: [{ command: 'game_state' }, { command: 'take_screenshot' }] });
-  const running = cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'run_test_script', arguments: { script: scriptPath } } }, { signal }));
-  await until(() => hung, t, running);
-
-  const quiet = t.mock.method(console, 'error', () => {});
-  let atExit = null;
-  await shutdownServer('SIGTERM', { exit: () => { atExit = requests.map(orderLine); } });
-  quiet.mock.restore();
-  assert.deepEqual(atExit.slice(0, 4), ['begin', 'order on', 'game_state', 'order off'], 'the step in flight dropped, then the gate closed before the exit');
-  hung();
-  await running;
 });
 
 test('placeholders are filled from args and declared defaults, nested params included, keeping types', async (t) => {
@@ -1600,7 +1695,7 @@ test('a run canceled inside a simulate_input step cancels the plan in the game, 
   let accepted = false;
   answer = (request, socket) => {
     if (request.method === 'simulate_input') {
-      reply(socket, request.id, { pending: true, planId: 21, remainingMs: 5000 });
+      reply(socket, request.id, { pending: true, started: true, planId: 21, remainingMs: 5000 });
       accepted = true;
       return;
     }
@@ -1637,7 +1732,7 @@ test('a canceled run\'s cleanup input is polled to its end, not recorded as canc
   startRecording();
   const controller = new AbortController();
   answer = (request, socket) => {
-    if (request.method === 'simulate_input') return reply(socket, request.id, { pending: true, planId: 'p1', remainingMs: 50 });
+    if (request.method === 'simulate_input') return reply(socket, request.id, { pending: true, started: true, planId: 'p1', remainingMs: 50 });
     if (request.method === 'input_plan') return reply(socket, request.id, { success: true, framesRead: 3 });
     reply(socket, request.id, { success: true });
   };

@@ -1,6 +1,6 @@
 {
   "name": "Script compile, execute and unload",
-  "description": "Covers execute_script, with and without compileOnly, and unload_script: clean, repeated and failing compiles with the line numbers they report, a script's own enum, unqualified Object, an internal type, iterator methods and auto-properties, types declared by execute_code (named, missing a member, declared twice, and still there after an unload), first runs, reruns of the same and an edited source with their static state, unload by other case, a Harmony patch removed by an unload by other case, of a name never loaded and after unloading, args of every JSON type, a MonoBehaviour with Update, a coroutine, a Harmony patch through ScriptContext.Harmony, a class-only script and a script naming its types, two files with one name, the second refused, Main() and Unload() throwing, a generic method with a lambda, mod types, a Main() looping past its 15s budget, stopped and left loaded, a Main() asleep past the budget and its 2s grace, reported still running, an execute_code queued behind it told what holds the main thread, an unload, an execute_code and a script that cannot start within their start budgets while a frame is held, an Unload() asleep past the budget whose teardown finishes once it returns, and a looping Unload() stopped with the teardown finished, ISO date strings in args, foreach over Dictionary Keys, Values and SortedDictionary, an edited script replaced while it uses a type execute_code declared, and a script declaring enum-typed constants, public and private, whose method and public constant execute_code names. It also covers an enum of an unloaded script no longer refused, an enum's name read as a member of another script's type, two scripts declaring one type, the second refused, Main(string[]) and overloaded Main and Unload, a script patching its own method, refused without taking the game down, every other route to a script-compiled method's body refused the same way (PatchAll, execute_code patching its own and a script's method, a script patching execute_code's, a reverse patch, GetOriginalInstructions, GetCurrentInstructions, HasMethodBody, GetMethodBody on a method, a constructor and a generic instance) while the same calls on a game or library method still answer, input naming Harmony or GetMethodBody refused when the guard is recorded as not installed, then a script patching its own method and a GetMethodBody call refused again once that record is cleared, a component added to an object the script does not track, destroyed by the unload, and nameof. Several steps hold the game's main thread for 12 to 28 seconds; the holds that must outlast an unload or a Main() start wait until that action is queued, and the steps after them wait until the hold is in force. Its first step unloads every lifecycle script, patch and object an earlier failed run left behind; the next ones declare the execute_code types a finished run leaves, so each later declaration lands over one already there, as in a second run in the same game; its last step checks nothing is left. Its cleanup runs the first step again whatever ended the steps, so no lifecycle script, patch or object outlives a failed run.",
+  "description": "Covers execute_script, with and without compileOnly, and unload_script: clean, repeated and failing compiles with the line numbers they report, a script's own enum, unqualified Object, an internal type, iterator methods and auto-properties, types declared by execute_code (named, missing a member, declared twice, and still there after an unload), first runs, reruns of the same and an edited source with their static state, unload by other case, a Harmony patch removed by an unload by other case, of a name never loaded and after unloading, args of every JSON type, a MonoBehaviour with Update, a coroutine, a Harmony patch through ScriptContext.Harmony, a class-only script and a script naming its types, two files with one name, the second refused, Main() and Unload() throwing, a generic method with a lambda, mod types, a Main() looping past its 15s budget, stopped and left loaded, a Main() inside library code past the budget and its 2s grace, reported still running, an execute_code queued behind it that runs once Main() returns, an execute_code and a script sent while a frame holds the main thread, each waiting about 12 seconds for it and then running, an Unload() inside library code past the budget whose teardown finishes once it returns, and a looping Unload() stopped with the teardown finished, ISO date strings in args, foreach over Dictionary Keys, Values and SortedDictionary, an edited script replaced while it uses a type execute_code declared, and a script declaring enum-typed constants, public and private, whose method and public constant execute_code names. It also covers an enum of an unloaded script no longer refused, an enum's name read as a member of another script's type, two scripts declaring one type, the second refused, Main(string[]) and overloaded Main and Unload, a script patching its own method, refused without taking the game down, every other route to a script-compiled method's body refused the same way (PatchAll, execute_code patching its own and a script's method, a script patching execute_code's, a reverse patch, GetOriginalInstructions, GetCurrentInstructions, HasMethodBody, GetMethodBody on a method, a constructor and a generic instance) while the same calls on a game or library method still answer, input naming Harmony or GetMethodBody refused when the guard is recorded as not installed, then a script patching its own method and a GetMethodBody call refused again once that record is cleared, a component added to an object the script does not track, destroyed by the unload, and nameof. Several steps hold the game's main thread for 13 to 24 seconds; the holds that must outlast an execute_code or a Main() start count from the first command queued behind them, and the steps after them wait until the hold is in force. Its first step unloads every lifecycle script, patch and object an earlier failed run left behind; the next ones declare the execute_code types a finished run leaves, so each later declaration lands over one already there, as in a second run in the same game; its last step checks nothing is left. Its cleanup runs the first step again whatever ended the steps, so no lifecycle script, patch or object outlives a failed run.",
   "steps": [
     {
       "command": "execute_code",
@@ -1165,7 +1165,7 @@
       "expect": {
         "success": false,
         "contains": [
-          "Main() was stopped: it was still running after 15s",
+          "Main() was stopped: it was still running after 15s of CPU time",
           "\"loaded\": true"
         ],
         "notContains": [
@@ -1202,7 +1202,7 @@
       "command": "execute_script",
       "params": {
         "name": "lifecycle-longmain",
-        "source": "public static class LifecycleLongMain\n{\n    public static void Main()\n    {\n        System.Threading.Thread.Sleep(28000);\n        ScriptContext.Logger(\"long main done\");\n    }\n}\n"
+        "source": "public static class LifecycleLongMain\n{\n    public static bool Done;\n\n    public static void Main()\n    {\n        var clock = typeof(Unity_Inspector_Mod.MainThreadDispatcher).GetMethod(\"RunClockMs\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\n        long start = (long)clock.Invoke(null, null);\n        System.Linq.Enumerable.Sum(System.Linq.Enumerable.Concat(System.Linq.Enumerable.Repeat(1L, 100000000), System.Linq.Enumerable.Repeat(1L, 100000000)));\n        long used = System.Math.Max(10L, (long)clock.Invoke(null, null) - start);\n        System.Collections.Generic.IEnumerable<long> work = System.Linq.Enumerable.Empty<long>();\n        for (long n = (24000 - used) * 200000000L / used; n > 0; n -= int.MaxValue) work = System.Linq.Enumerable.Concat(System.Linq.Enumerable.Repeat(1L, (int)System.Math.Min(n, int.MaxValue)), work);\n        System.Linq.Enumerable.Sum(work);\n        Done = true;\n        ScriptContext.Logger(\"long main done\");\n    }\n}\n"
       },
       "expect": {
         "success": false,
@@ -1217,15 +1217,16 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "1 + 1"
+        "code": "return LifecycleLongMain.Done ? \"ran once Main() had returned\" : \"ran while Main() was running\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 1
       },
       "expect": {
-        "success": false,
+        "success": true,
         "contains": [
-          "did not pick the code up within 9s",
-          "the main thread has been running execute_script lifecycle-longmain for",
-          "The code did not run",
-          "\"mainThreadAnswered\": false"
+          "\"result\": \"ran once Main() had returned\""
         ]
       }
     },
@@ -1292,55 +1293,14 @@
       }
     },
     {
-      "command": "unload_script",
-      "params": {
-        "path": "lifecycle-busy"
-      },
-      "expect": {
-        "success": false,
-        "contains": [
-          "unload_script lifecycle-busy did not start",
-          "the main thread has not finished a frame",
-          "nothing was compiled, run or unloaded",
-          "\"mainThreadAnswered\": false"
-        ]
-      }
-    },
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "LifecycleBusyBehavior.HoldMs = 12000;\nLifecycleBusyBehavior.SleepNext = true;"
-      },
-      "expect": {
-        "success": true
-      }
-    },
-    {
-      "command": "ping",
-      "params": {},
-      "until": {
-        "timeout": 10,
-        "interval": 0.2
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "\"mainThreadAnswered\": false"
-        ]
-      }
-    },
-    {
       "command": "execute_code",
       "params": {
         "code": "1 + 1"
       },
       "expect": {
-        "success": false,
+        "success": true,
         "contains": [
-          "did not pick the code up within 9s",
-          "the main thread has not finished a frame",
-          "The code did not run",
-          "\"mainThreadAnswered\": false"
+          "\"result\": 2,"
         ]
       }
     },
@@ -1370,30 +1330,26 @@
     {
       "command": "execute_script",
       "params": {
-        "name": "lifecycle-nostart",
-        "source": "public static class LifecycleNoStart\n{\n    public static void Main() { ScriptContext.Logger(\"nostart ran\"); }\n}\n"
+        "name": "lifecycle-held",
+        "source": "public static class LifecycleHeld\n{\n    public static void Main() { ScriptContext.Logger(\"held ran\"); }\n}\n"
       },
       "expect": {
-        "success": false,
+        "success": true,
         "contains": [
-          "execute_script lifecycle-nostart did not start",
-          "timed out after 10000ms",
-          "\"mainThreadAnswered\": false"
-        ],
-        "notContains": [
-          "nostart ran"
+          "\"executed\": true",
+          "\"held ran\""
         ]
       }
     },
     {
       "command": "unload_script",
       "params": {
-        "path": "lifecycle-nostart"
+        "path": "lifecycle-held"
       },
       "expect": {
-        "success": false,
-        "contains": [
-          "Script not found: lifecycle-nostart"
+        "success": true,
+        "notContains": [
+          "\"warnings\""
         ]
       }
     },
@@ -1429,7 +1385,7 @@
       "command": "execute_script",
       "params": {
         "name": "lifecycle-stalled",
-        "source": "public static class LifecycleStalled\n{\n    public static void Main() { ScriptContext.Logger(\"stalled ready\"); }\n\n    public static void Unload() { System.Threading.Thread.Sleep(19000); }\n}\n"
+        "source": "public static class LifecycleStalled\n{\n    public static void Main() { ScriptContext.Logger(\"stalled ready\"); }\n\n    public static void Unload()\n    {\n        var clock = typeof(Unity_Inspector_Mod.MainThreadDispatcher).GetMethod(\"RunClockMs\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\n        long start = (long)clock.Invoke(null, null);\n        System.Linq.Enumerable.Sum(System.Linq.Enumerable.Concat(System.Linq.Enumerable.Repeat(1L, 100000000), System.Linq.Enumerable.Repeat(1L, 100000000)));\n        long used = System.Math.Max(10L, (long)clock.Invoke(null, null) - start);\n        System.Collections.Generic.IEnumerable<long> work = System.Linq.Enumerable.Empty<long>();\n        for (long n = (24000 - used) * 200000000L / used; n > 0; n -= int.MaxValue) work = System.Linq.Enumerable.Concat(System.Linq.Enumerable.Repeat(1L, (int)System.Math.Min(n, int.MaxValue)), work);\n        System.Linq.Enumerable.Sum(work);\n    }\n}\n"
       },
       "expect": {
         "success": true,
@@ -1457,6 +1413,10 @@
       "command": "execute_code",
       "params": {
         "code": "((System.Collections.IDictionary)typeof(Unity_Inspector_Mod.ScriptManager).GetField(\"activeScripts\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null)).Contains(\"lifecycle-stalled\")"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 1
       },
       "expect": {
         "success": true,
@@ -1500,7 +1460,7 @@
       "expect": {
         "success": true,
         "contains": [
-          "Unload() was stopped: it was still running after 15s"
+          "Unload() was stopped: it was still running after 15s of CPU time"
         ],
         "notContains": [
           "stalled unload boom"

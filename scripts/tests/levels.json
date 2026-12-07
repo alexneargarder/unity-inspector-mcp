@@ -1,6 +1,6 @@
 {
   "name": "Level loading, restart and screenshot highlights",
-  "description": "Covers list_campaigns, go_to_level over the stock and challenge campaigns, out-of-range campaign and level indices, every challenge and Muscle Temple campaign once, a fractional campaign index sent to the mod's message handler directly, a load from the main menu with no save slot it could use, a load from the pause menu and a restart from a cutscene (a persistent object the pause deactivated is active again after each), the slot tools refused on a finished level, during the switch to the next scene and during a fade, a level index past the campaign's end (the Victory map), an intro cutscene re-armed for Indiana Brones on Mission1's first level, whose bros arrive by transport, which go_to_level and restart_level each answer once it holds the level, naming it, and start skips, and a load while a MonoBehaviour's Update holds the main thread past its 3 s budget, which leaves the level as it was; restart_level in a level and at the main menu, where it is refused; inspect_player in a level; and take_screenshot plain and with every highlight form: an object path, an off-screen object, an object with nothing to outline, an inactive or missing object, an empty path, rectangles on, partly on and off the screen or with a negative size, a rectangle missing a field, null, and a number, array and bool sent to the mod's message handler directly from a thread of its own, since the server refuses them before they are sent; and take_screenshot plain on Mission1's first level while a coroutine requests an engine screenshot of a file in the game's temporary folder every frame, which neither displaces the capture nor stops: the capture is taken and the coroutine still writes its own captures afterwards. The highlights use campaign 0 level 2: the on-screen rectangles are computed from the camera's view, whatever the window size, and sent to the mod's message handler from a thread of their own; the off-screen ones sit a million units away; and probe objects the script creates above the bro. Needs Swap Bros Mod and BroMakerLib, and Utility Mod's disableEnemySpawn on, under which a load carries no suppression warning. It changes no Utility Mod setting itself: its restore only puts back what a failed spawning.json run recorded, so a settings save during the run writes the user's values. Its first steps undo whatever an earlier run left changed and wait for any load in progress to settle; its last steps stop the screenshot coroutine and delete its file, destroy the probes and reload the level it started in. Its cleanup runs the restore again whatever ended the steps: the screenshot coroutine and its file, pause, speed, the second player, IronBro, the lock, the Swap Bros selection, Indiana Brones's unlock and the bros yet to be played, and the Utility Mod settings and HeroController values that a failed spawning or inspection run recorded. It then reloads the level it started in.",
+  "description": "Covers list_campaigns, go_to_level over the stock and challenge campaigns, out-of-range campaign and level indices, every challenge and Muscle Temple campaign once, a fractional campaign index sent to the mod's message handler directly, a load from the main menu with no save slot it could use, a load from the pause menu and a restart from a cutscene (a persistent object the pause deactivated is active again after each), the slot tools refused on a finished level, during the switch to the next scene and during a fade, a level index past the campaign's end (the Victory map), an intro cutscene re-armed for Indiana Brones on Mission1's first level, whose bros arrive by transport, which go_to_level and restart_level each answer once it holds the level, naming it, and start skips, and a load sent while a MonoBehaviour's Update holds the main thread for 12 s, which waits for the thread and then reloads the level; restart_level in a level and at the main menu, where it is refused; inspect_player in a level; and take_screenshot plain and with every highlight form: an object path, an off-screen object, an object with nothing to outline, an inactive or missing object, an empty path, rectangles on, partly on and off the screen or with a negative size, a rectangle missing a field, null, and a number, array and bool sent to the mod's message handler directly from a thread of its own, since the server refuses them before they are sent; and take_screenshot plain on Mission1's first level while a coroutine requests an engine screenshot of a file in the game's temporary folder every frame, which neither displaces the capture nor stops: the capture is taken and the coroutine still writes its own captures afterwards. The highlights use campaign 0 level 2: the on-screen rectangles are computed from the camera's view, whatever the window size, and sent to the mod's message handler from a thread of their own; the off-screen ones sit a million units away; and probe objects the script creates above the bro. Needs Swap Bros Mod and BroMakerLib, and Utility Mod's disableEnemySpawn on, under which a load carries no suppression warning. It changes no Utility Mod setting itself: its restore only puts back what a failed spawning.json run recorded, so a settings save during the run writes the user's values. Its first steps undo whatever an earlier run left changed and wait for any load in progress to settle; its last steps stop the screenshot coroutine and delete its file, destroy the probes and reload the level it started in. Its cleanup runs the restore again whatever ended the steps: the screenshot coroutine and its file, pause, speed, the second player, IronBro, the lock, the Swap Bros selection, Indiana Brones's unlock and the bros yet to be played, and the Utility Mod settings and HeroController values that a failed spawning or inspection run recorded. It then reloads the level it started in.",
   "steps": [
     {
       "command": "simulate_input",
@@ -609,12 +609,12 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "public class UimBusyHold : MonoBehaviour\n{\n    public int Ms;\n\n    void Update()\n    {\n        int ms = Ms;\n        Ms = 0;\n        if (ms <= 0) return;\n        Destroy(gameObject);\n        System.Threading.Thread.Sleep(ms);\n    }\n}\nnew GameObject(\"UimBusyHold\").AddComponent<UimBusyHold>().Ms = 6000;\nreturn \"main thread held for 6000 ms from the next frame\";"
+        "code": "public class UimBusyHold : MonoBehaviour\n{\n    public int Ms;\n\n    void Update()\n    {\n        int ms = Ms;\n        Ms = 0;\n        if (ms <= 0) return;\n        Destroy(gameObject);\n        System.Threading.Thread.Sleep(ms);\n    }\n}\nnew GameObject(\"UimBusyHold\").AddComponent<UimBusyHold>().Ms = 12000;\nreturn \"main thread held for 12000 ms from the next frame\";"
       },
       "expect": {
         "success": true,
         "contains": [
-          "main thread held for 6000 ms"
+          "main thread held for 12000 ms"
         ]
       }
     },
@@ -636,13 +636,13 @@
       "command": "go_to_level",
       "params": {
         "campaignIndex": 0,
-        "levelIndex": 0
+        "levelIndex": 1
       },
       "expect": {
-        "success": false,
+        "success": true,
         "contains": [
-          "Main thread action timed out after 3000ms",
-          "\"mainThreadAnswered\": false"
+          "Loaded WM_Intro(mouse) - Level 2",
+          "\"loaded\": true"
         ],
         "notContains": [
           "Internal error",
@@ -677,7 +677,7 @@
       "expect": {
         "success": true,
         "contains": [
-          "level index 1, marker kept"
+          "level index 1, marker gone"
         ]
       }
     },

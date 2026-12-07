@@ -7,9 +7,8 @@ import os from 'os';
 import { fileURLToPath } from 'url';
 import path from 'path';
 
-import { withoutVanishedTempDirs } from './lib/command-line.js';
-import { INSTANCE_HELP_RE, INSTANCE_ID_ENV, INSTANCE_PROBE_TIMEOUT_MS, INSTANCE_STOP_TIMEOUT_MS, claudeSession, instanceConfig, ownInstanceSessionProblem } from './lib/instance.js';
-import { goneInstanceMarker, removeSessionStores } from './lib/session-stores.js';
+import { IGNORE_SIGNALS_FLAG, INSTANCE_HELP_RE, INSTANCE_ID_ENV, INSTANCE_STOP_TIMEOUT_MS, LAUNCHER_QUERY_TIMEOUT_MS, SERVER_STOP_GRACE_MS, claudeSession, instanceConfig, ownInstanceSessionProblem, useOwnTempDir } from './lib/instance.js';
+import { adoptionMarker, goneInstanceMarker, removeSessionStores } from './lib/session-stores.js';
 import { WRAPPER_CODE_FILES, changedSince } from './lib/stale-code.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -39,16 +38,17 @@ const CLAIM_FILE = OWN_INSTANCE ? OWN_CLAIM_FILE : (process.env.UNITY_INSPECTOR_
 
 const MAX_RAPID_DEATHS = 3;
 const DEATH_WINDOW_MS = 30000;
-const START_TIMEOUT_MS = 10000;
-const CHILD_STOP_GRACE_MS = 3000;
-// On Windows kill() is abrupt, so the child's own stdin-end shutdown is the only graceful one it has
-const WINDOWS_STDIN_GRACE_MS = 2500;
+const START_TIMEOUT_MS = 60000;
 
 const STOP_WAIT_MS = 15000;
+const ADOPT_WAIT_MS = START_TIMEOUT_MS + 2 * LAUNCHER_QUERY_TIMEOUT_MS + STOP_WAIT_MS;
 const STOP_POLL_MS = 500;
 const REAP_FLAG = '--reap';
 const REAP_OWN_INSTANCE_FLAG = '--reap-own-instance';
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const WRAPPER_POLL_MS = 250;
+const OWN_UNIT_ARGS = ['--user', '--scope', '--collect', '--quiet'];
+const OWN_UNIT_PROBE_MS = 5000;
 
 const SERVER_INFO = { name: 'unity-inspector-mcp', version: '1.0.0' };
 
@@ -170,7 +170,7 @@ function recordChild(proc) {
 function spawnChild() {
   if (shuttingDown) throw new Error('The wrapper is shutting down');
   const stderrFd = openChildStderr();
-  const proc = spawn(NODE_PATH, [SERVER_PATH], {
+  const proc = spawn(NODE_PATH, ownInstanceId === null ? [SERVER_PATH] : [SERVER_PATH, IGNORE_SIGNALS_FLAG], {
     stdio: ['pipe', 'pipe', stderrFd ?? 'ignore'],
     cwd: __dirname,
     env: childEnv(),
@@ -226,14 +226,15 @@ async function stopChild(proc = child) {
   proc.stopping = true;
 
   try { proc.stdin.end(); } catch {}
-  let closed = process.platform === 'win32' && await closedWithin(proc, WINDOWS_STDIN_GRACE_MS);
+  // On Windows kill() is abrupt, so the child's own stdin-end shutdown is the only graceful one it has
+  let closed = process.platform === 'win32' && await closedWithin(proc, SERVER_STOP_GRACE_MS);
   if (!closed) {
     try { proc.kill('SIGTERM'); } catch {}
-    closed = await closedWithin(proc, CHILD_STOP_GRACE_MS);
+    closed = await closedWithin(proc, SERVER_STOP_GRACE_MS);
   }
   if (!closed) {
     try { proc.kill('SIGKILL'); } catch {}
-    await closedWithin(proc, CHILD_STOP_GRACE_MS);
+    await closedWithin(proc, SERVER_STOP_GRACE_MS);
   }
 
   if (child === proc) child = null;
@@ -649,14 +650,13 @@ async function waitForServerGone(identity, from, graceMs, ending) {
 
   try { process.kill(Number(identity.pid), 'SIGKILL'); } catch {}
   log(`Killed server ${identity.pid}, still running ${Date.now() - from}ms after ${ending}`);
-  const killEnds = Date.now() + CHILD_STOP_GRACE_MS;
+  const killEnds = Date.now() + SERVER_STOP_GRACE_MS;
   while (stillRunning(identity) && Date.now() < killEnds) await delay(100);
 }
 
 function runInstanceCommand(config, args, [verb, doing, done], since) {
   const result = spawnSync(config.launchCommand, args, {
     stdio: 'ignore',
-    env: withoutVanishedTempDirs(),
     timeout: INSTANCE_STOP_TIMEOUT_MS,
   });
   if (result.error?.code === 'ETIMEDOUT') {
@@ -680,7 +680,7 @@ async function reap({ owner, child: server, trigger, startedAt }) {
   const config = instanceConfig();
   const since = () => `${Date.now() - startedAt}ms after ${trigger}`;
 
-  await waitForServerGone(server, startedAt, CHILD_STOP_GRACE_MS, 'the session ended');
+  await waitForServerGone(server, startedAt, SERVER_STOP_GRACE_MS, 'the session ended');
 
   const claim = claimedOwnerFile();
   if (claim.error) {
@@ -697,14 +697,27 @@ async function reap({ owner, child: server, trigger, startedAt }) {
     return;
   }
 
-  log(`Instance ${config.id} is owned by this wrapper — waiting for a takeover until ${STOP_WAIT_MS}ms after ${trigger}, ${since()}`);
+  log(`Instance ${config.id} is owned by this wrapper — waiting for a takeover until ${STOP_WAIT_MS}ms after ${trigger}, or while a newer wrapper is claiming it, ${since()}`);
   const deadline = startedAt + STOP_WAIT_MS;
-  while (Date.now() < deadline) {
-    await delay(Math.min(STOP_POLL_MS, Math.max(0, deadline - Date.now())));
+  const marker = adoptionMarker();
+  let adopterSeen = null;
+  for (;;) {
+    let adopter = null;
+    try {
+      const [pid, startTime = null] = readFileSync(marker, 'utf8').trim().split(/\s+/);
+      if (/^\d+$/.test(pid) && pid !== owner.pid && stillRunning({ pid, startTime })) adopter = { pid, since: statSync(marker).mtimeMs };
+    } catch {}
     if (!readOwnership(ownerFile, owner).owned) {
       log(`Instance ${config.id} was taken over ${since()} — leaving it running`);
       return;
     }
+    if (adopter !== null && adopter.pid !== adopterSeen) {
+      adopterSeen = adopter.pid;
+      log(`Wrapper ${adopter.pid} is claiming instance ${config.id} — waiting while it does, ${since()}`);
+    }
+    const until = adopter === null ? deadline : adopter.since + ADOPT_WAIT_MS;
+    if (Date.now() >= until) break;
+    await delay(Math.min(STOP_POLL_MS, Math.max(0, until - Date.now())));
   }
 
   runInstanceCommand(config, config.stopArgs, STOP_WORDS, since);
@@ -726,9 +739,8 @@ function claimedChild(claimFile) {
 function instanceModeProblem(config) {
   const help = spawnSync(config.launchCommand, [...config.leadingArgs, '--help'], {
     encoding: 'utf8',
-    env: withoutVanishedTempDirs(),
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: INSTANCE_PROBE_TIMEOUT_MS,
+    timeout: LAUNCHER_QUERY_TIMEOUT_MS,
   });
   if (help.error) return { problem: `the configured launcher's --help could not be run (${help.error.message})`, answered: false };
   if (help.status !== 0) return { problem: `the configured launcher's --help exited with ${help.status === null ? `signal ${help.signal}` : `status ${help.status}`}`, answered: false };
@@ -762,7 +774,7 @@ async function reapOwnInstance({ id, owner }, claimFile) {
 
   const claim = claimedChild(claimFile);
   if (claim.problem) log(`No server of instance ${id} to wait for: ${claim.problem}`);
-  await waitForServerGone(claim.child, endedAt, CHILD_STOP_GRACE_MS, `wrapper ${owner.pid} ended`);
+  await waitForServerGone(claim.child, endedAt, SERVER_STOP_GRACE_MS, `wrapper ${owner.pid} ended`);
 
   if (!config.isAgentInstance) {
     log(`Instance ${id} has nothing to stop: ${config.reason}, ${since()}`);
@@ -817,15 +829,19 @@ function handOverInstanceId() {
 
 function startOwnReaper() {
   const job = { id: ownInstanceId, owner: ownIdentity() };
+  // A cancel can kill every process in the caller's cgroup; a transient scope from the user's service manager is outside it
+  const ownUnit = process.platform === 'linux' && !process.env.UNITY_INSPECTOR_TEST
+    && spawnSync('systemd-run', [...OWN_UNIT_ARGS, '--', 'true'], { stdio: 'ignore', timeout: OWN_UNIT_PROBE_MS }).status === 0;
+  const [command, ...args] = [...(ownUnit ? ['systemd-run', ...OWN_UNIT_ARGS, '--'] : []), NODE_PATH, __filename, REAP_OWN_INSTANCE_FLAG, JSON.stringify(job), CLAIM_FILE];
   try {
-    const reaper = spawn(NODE_PATH, [__filename, REAP_OWN_INSTANCE_FLAG, JSON.stringify(job), CLAIM_FILE], {
+    const reaper = spawn(command, args, {
       detached: true,
       stdio: 'ignore',
       env: { ...process.env, UNITY_INSPECTOR_MCP_WRAPPER_LOG: LOG_FILE },
     });
     reaper.on('error', (err) => log(`Could not start the reaper of instance ${ownInstanceId}: ${err.message}`));
     reaper.unref();
-    log(`Instance ${ownInstanceId} goes to reaper ${reaper.pid} at this wrapper's end`);
+    log(`Instance ${ownInstanceId} goes to reaper ${reaper.pid}${ownUnit ? ', in a scope of its own,' : ''} at this wrapper's end`);
   } catch (err) {
     log(`Could not start the reaper of instance ${ownInstanceId}: ${err.message}`);
   }
@@ -878,6 +894,17 @@ function reportFatal(what) {
 function runWrapper() {
   setUpLogFile();
   if (ownInstanceId !== null) startOwnReaper();
+  else if (instanceConfig().isAgentInstance) {
+    const marker = adoptionMarker();
+    const { pid, startTime } = ownIdentity();
+    try {
+      mkdirSync(path.dirname(marker), { recursive: true });
+      writeFileSync(`${marker}.${process.pid}.tmp`, `${pid}${startTime === null ? '' : ` ${startTime}`}\n`, { mode: LOG_MODE });
+      renameSync(`${marker}.${process.pid}.tmp`, marker);
+    } catch (err) {
+      log(`Could not mark instance ${instanceConfig().id} as being claimed by this wrapper: ${err.code ?? err.message}`);
+    }
+  }
   let parentBuffer = '';
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (data) => {
@@ -892,7 +919,8 @@ function runWrapper() {
   });
 
   process.stdin.on('end', () => shutdown('stdin end'));
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => shutdown(signal));
+  // A signal sent to every process of a game.js run at once must leave its server up until game.js has stopped its game
+  for (const signal of SIGNALS) process.on(signal, OWN_INSTANCE ? () => log(`${signal} arrived: ending only when game.js closes stdin`) : () => shutdown(signal));
 
   process.on('unhandledRejection', (reason) => {
     reportFatal(`Unhandled rejection: ${reason}`);
@@ -907,6 +935,7 @@ function runWrapper() {
   log('Wrapper started');
 }
 
+useOwnTempDir();
 if (process.argv[2] === REAP_FLAG) {
   reap(JSON.parse(process.argv[3]))
     .catch((err) => log(`The instance stop failed: ${err.message}`))
@@ -916,7 +945,9 @@ if (process.argv[2] === REAP_FLAG) {
     });
 } else if (process.argv[2] === REAP_OWN_INSTANCE_FLAG) {
   const claimFile = process.argv[4];
-  reapOwnInstance(JSON.parse(process.argv[3]), claimFile)
+  const job = JSON.parse(process.argv[3]);
+  for (const signal of SIGNALS) process.on(signal, () => log(`${signal} arrived: the reaper of instance ${job.id} carries on`));
+  reapOwnInstance(job, claimFile)
     .catch((err) => log(`The instance stop failed: ${err.message}`))
     .finally(() => {
       try { unlinkSync(claimFile); } catch {}

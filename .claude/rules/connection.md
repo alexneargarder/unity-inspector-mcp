@@ -5,6 +5,10 @@ paths:
   - "test/support/stub-server.js"
   - "test/placed-instance.test.js"
   - "test/simulate-input.test.js"
+  - "lib/lockstep.js"
+  - "lib/script-library.js"
+  - "lib/clip-recording.js"
+  - "lib/animation-capture.js"
 ---
 
 # Connection
@@ -20,8 +24,13 @@ paths:
 
 ## Timeouts
 
-- `commandTimeout()` in `lib/unity-client.js`, keyed by mod command, is the mod's worst-case reply for the command plus 2s; a new mod command or a changed mod budget updates it.
-- Under a clip run's or a sweep's lockstep the mod runs a `simulate_input` plan's frames inside the request, for up to 120s, before it answers.
+- Keep each `commandTimeout()` value (`lib/unity-client.js`) above the main-thread CPU time the mod can spend on its command: its CPU-time limits plus every frame it waits for, at no less than 1/30s a frame. A new mod command or a changed mod limit updates it.
+- Keep `NO_PROGRESS_MS` (`lib/unity-client.js`) at least the mod's `NoFrameLimitMs` plus one progress period.
+- Pass `wallDeadline: true` only for a deadline the server process's own end sets.
+- Under a clip run's or a sweep's lockstep the mod runs a `simulate_input` plan's frames inside the request, for up to 120s of frames at the greater of 30 a second and the plan's capture rate, before it answers.
+- Send every lockstep `advance` through `advancePace()` (`lib/lockstep.js`).
+- Call `holdStandby()` and `dropStandby()` (`index.js`) around every activity `shutdownServer()` tears down. Send its teardowns over the standby while the standby is connected and either a command is in flight or `unityClient` is not connected.
+- Keep the run's teardown and the sweep's teardown in `shutdownServer()` one `execute_code` each, sent with `runToEnd: true`; send lockstep's `end` apart, over the client that began lockstep.
 - The mod answers a request it could not parse with a null `id`.
 
 ## Cancellation

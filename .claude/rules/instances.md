@@ -17,7 +17,7 @@ paths:
 - Read the instance id only through `sessionInstanceId()` and `sessionFolder()` in `lib/instance.js`, and the session id (`CLAUDE_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID` when that is unset or blank) only through `claudeSession()`.
 - A per-id store takes its path from `lib/session-stores.js`, keyed by `sessionFolder()`, and is listed in `sessionStorePaths()`, whose paths the own-instance reaper deletes.
 - **Own-instance mode** (`UNITY_INSPECTOR_INSTANCE_ID` set at all, even empty): the target is the instance or nothing, never the user's game. Both session variables stay in the launcher's environment.
-- `game.js` reads the instance-absent refusal's `_meta.instanceAbsent`, `game_state { detail: true }`'s `instance.stage` and `stop_game`'s `target: "remote"`, and `lib/check` reads `launch_game`'s `state` and `instance.seq` and `game_state { detail: true }`'s `instance.root` and `runningInstances`: keep each.
+- `game.js` reads the instance-absent refusal's `_meta.instanceAbsent`, `game_state { detail: true }`'s `instance.stage` and `stop_game`'s `target: "remote"`, and `lib/check` reads `launch_game`'s `state` and `instance.seq`, `game_state`'s `instancePending.retryInMs` and `game_state { detail: true }`'s `instance.root`, `instance.host` and `runningInstances`: keep each.
 
 ## Target
 

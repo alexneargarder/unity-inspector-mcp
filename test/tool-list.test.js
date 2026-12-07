@@ -40,13 +40,13 @@ test('every tool has a name, description and input schema', async () => {
   }
 });
 
-test('execute_code advertises statements, return, and the 9s stop', async () => {
+test('execute_code advertises statements, return, and the 9s CPU-time stop', async () => {
   const { description } = await toolNamed('execute_code');
   assert.match(description, /statements/i);
   assert.match(description, /return expr;/);
   assert.match(description, /trailing expression/);
   assert.match(description, /Locals do not persist between calls/);
-  assert.match(description, /past 9s is stopped at its next loop or call/);
+  assert.match(description, /past 9s of CPU time is stopped at its next loop or call/);
 });
 
 test('simulate_input advertises the sequence form and what the actions do', async () => {

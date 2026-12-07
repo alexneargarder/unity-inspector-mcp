@@ -191,9 +191,9 @@ test('a tracks call is one plan, timed by its longest track: its planId is polle
   const stub = await startStubServer((request, socket) => {
     seen.push(request);
     if (request.method === 'simulate_input') {
-      setTimeout(() => reply(socket, request.id, { pending: true, planId: 21, remainingMs: 300 }), DEFAULT_COMMAND_TIMEOUT_MS + 500);
+      setTimeout(() => reply(socket, request.id, { pending: true, started: true, planId: 21, remainingMs: 300 }), DEFAULT_COMMAND_TIMEOUT_MS + 500);
     } else {
-      reply(socket, request.id, ++polls < 3 ? { pending: true, planId: 21, remainingMs: 100 } : composed);
+      reply(socket, request.id, ++polls < 3 ? { pending: true, started: true, planId: 21, remainingMs: 100 } : composed);
     }
   });
   const client = connectedClient(stub.port);
@@ -217,11 +217,11 @@ test('an input plan is polled until it ends, and other commands are answered mea
   const stub = await startStubServer((request, socket) => {
     seen.push(request.method);
     if (request.method === 'simulate_input') {
-      reply(socket, request.id, { pending: true, planId: 9, remainingMs: 400 });
+      reply(socket, request.id, { pending: true, started: true, planId: 9, remainingMs: 400 });
     } else if (request.method === 'input_plan') {
       polls++;
       reply(socket, request.id, polls < 3
-        ? { pending: true, planId: 9, remainingMs: 100 }
+        ? { pending: true, started: true, planId: 9, remainingMs: 100 }
         : { success: true, steps: 2, totalMs: 300, player: 0, framesRead: [5, 4] });
     } else {
       reply(socket, request.id, { from: request.method });
@@ -260,7 +260,7 @@ test('a refused plan is answered without polling', { timeout: 10000 }, async (t)
 
 test('a plan the game never finishes times out on its own budget', { timeout: 10000 }, async (t) => {
   const stub = await startStubServer((request, socket) => {
-    reply(socket, request.id, { pending: true, planId: 3, remainingMs: 0 });
+    reply(socket, request.id, { pending: true, started: true, planId: 3, remainingMs: 0 });
   });
   const client = connectedClient(stub.port);
   t.after(async () => { client.disconnect(); await stub.close(); });
@@ -275,7 +275,7 @@ test('a plan the game never finishes times out on its own budget', { timeout: 10
 test('a poll answered after the default command timeout still counts, inside the plan\'s budget', { timeout: 20000 }, async (t) => {
   const stub = await startStubServer((request, socket) => {
     if (request.method === 'simulate_input') {
-      reply(socket, request.id, { pending: true, planId: 5, remainingMs: 0 });
+      reply(socket, request.id, { pending: true, started: true, planId: 5, remainingMs: 0 });
     } else {
       setTimeout(() => reply(socket, request.id, { success: true, action: 'right', player: 0, framesRead: 400 }),
         DEFAULT_COMMAND_TIMEOUT_MS + 500);
@@ -291,7 +291,7 @@ test('a poll answered after the default command timeout still counts, inside the
 test('the initial request is timed to the plan\'s budget, not the 6s default', { timeout: 20000 }, async (t) => {
   const stub = await startStubServer((request, socket) => {
     if (request.method === 'simulate_input') {
-      setTimeout(() => reply(socket, request.id, { pending: true, planId: 6, remainingMs: 0 }), DEFAULT_COMMAND_TIMEOUT_MS + 500);
+      setTimeout(() => reply(socket, request.id, { pending: true, started: true, planId: 6, remainingMs: 0 }), DEFAULT_COMMAND_TIMEOUT_MS + 500);
     } else {
       reply(socket, request.id, { success: true, action: 'right', player: 0, framesRead: 12 });
     }
@@ -307,7 +307,7 @@ function pendingPlanServer(planId, seen, answerCancel = (request, socket) => rep
   return startStubServer((request, socket) => {
     seen.push(request);
     if (request.method === 'cancel_input_plan') answerCancel(request, socket);
-    else reply(socket, request.id, { pending: true, planId, remainingMs: 5000 });
+    else reply(socket, request.id, { pending: true, started: true, planId, remainingMs: 5000 });
   });
 }
 
@@ -392,7 +392,7 @@ test('a call canceled with its poll running sends no cancel: the socket it drops
   const seen = [];
   const stub = await startStubServer((request, socket) => {
     seen.push(request.method);
-    if (request.method === 'simulate_input') reply(socket, request.id, { pending: true, planId: 10, remainingMs: 0 });
+    if (request.method === 'simulate_input') reply(socket, request.id, { pending: true, started: true, planId: 10, remainingMs: 0 });
   });
   const client = connectedClient(stub.port);
   t.after(async () => { client.disconnect(); await stub.close(); });
@@ -414,7 +414,7 @@ test('a call canceled with its poll queued behind another command still cancels 
   const seen = [];
   const stub = await startStubServer((request, socket) => {
     seen.push(request.method);
-    if (request.method === 'simulate_input') reply(socket, request.id, { pending: true, planId: 11, remainingMs: 0 });
+    if (request.method === 'simulate_input') reply(socket, request.id, { pending: true, started: true, planId: 11, remainingMs: 0 });
     else if (request.method === 'execute_code') setTimeout(() => reply(socket, request.id, { resultSet: false }), 400);
     else reply(socket, request.id, { canceled: true });
   });
@@ -451,7 +451,7 @@ test('a plan that ends by itself sends no cancel', { timeout: 10000 }, async (t)
   const stub = await startStubServer((request, socket) => {
     seen.push(request.method);
     reply(socket, request.id, request.method === 'simulate_input'
-      ? { pending: true, planId: 13, remainingMs: 0 }
+      ? { pending: true, started: true, planId: 13, remainingMs: 0 }
       : { success: true, action: 'fire', player: 0, framesRead: 2 });
   });
   const client = connectedClient(stub.port);
@@ -462,12 +462,28 @@ test('a plan that ends by itself sends no cancel', { timeout: 10000 }, async (t)
   assert.deepEqual(seen, ['simulate_input', 'input_plan']);
 });
 
+test('a plan the game starts late, as behind a scene load, keeps its whole budget from its start', { timeout: 10000 }, async (t) => {
+  let sentAt = null;
+  const stub = await startStubServer((request, socket) => {
+    sentAt ??= Date.now();
+    const since = Date.now() - sentAt;
+    reply(socket, request.id, since >= 800
+      ? { success: true, action: 'fire', player: 0, framesRead: 2 }
+      : { pending: true, started: since >= 600, planId: 14, remainingMs: 100 });
+  });
+  const client = connectedClient(stub.port);
+  t.after(async () => { client.disconnect(); await stub.close(); });
+
+  const result = await client.sendCommand('simulate_input', { action: 'fire' }, 500);
+  assert.equal(result.framesRead, 2, 'the budget counts from the plan starting, not from its request');
+});
+
 test('a plan queued behind a slower command keeps its whole budget', { timeout: 10000 }, async (t) => {
   const stub = await startStubServer((request, socket) => {
     if (request.method === 'execute_code') {
       setTimeout(() => reply(socket, request.id, { resultSet: false }), 4000);
     } else if (request.method === 'simulate_input') {
-      reply(socket, request.id, { pending: true, planId: 8, remainingMs: 100 });
+      reply(socket, request.id, { pending: true, started: true, planId: 8, remainingMs: 100 });
     } else {
       reply(socket, request.id, { success: true, action: 'fire', player: 0, framesRead: 2 });
     }

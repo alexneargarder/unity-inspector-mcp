@@ -17,6 +17,11 @@ export async function writeStubLauncher(binDir, instancesRoot) {
 root="\${STUB_INSTANCES_ROOT:-${instancesRoot}}"
 stamp() { printf '[2026-01-02 03:04:05] %s\\n' "$1" >> "$dir/launch.log"; }
 printf '%s\\n' "$*" >> "$root/calls.log"
+# The shell that started the server deletes its temp dir while this call runs: tmp-vanishes-on holds the verb and that dir
+if [ -s "$root/tmp-vanishes-on" ]; then
+  read -r verb gone < "$root/tmp-vanishes-on"
+  [ "$3" = "$verb" ] && { rm -f "$root/tmp-vanishes-on"; rm -rf "$gone"; }
+fi
 # A launcher that writes a temp file, as one calling mktemp does, fails once the temp dir it was handed is gone
 if [ -f "$root/needs-tmp" ]; then t=$(mktemp) || exit 1; rm -f "$t"; fi
 vanilla=0
@@ -72,8 +77,8 @@ while [ "\${1#-}" != "\${1:-}" ] && [ "$1" != --help ] && [ "$1" != --args-help 
 case "$1" in
   --help)
     [ -f "$root/slow-help" ] && sleep 2
-    # A launcher that never answers at all: the probe's own budget is what ends this
-    [ -f "$root/hang-help" ] && sleep 30
+    # Outlasts the probe budget the test sets
+    [ -f "$root/hang-help" ] && exec sleep 5
     # A --help that could not answer settles nothing, and is asked again
     [ -f "$root/help-fails" ] && exit 3
     # The next <help-fails-count> asks fail as that one does, and the one after answers

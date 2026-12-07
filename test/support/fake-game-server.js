@@ -4,7 +4,9 @@ import fs from 'fs/promises';
 import { register } from 'node:module';
 import os from 'os';
 import path from 'path';
+import { fileURLToPath } from 'url';
 
+import { STALE_CODE_NOTICE_START, changedSince, serverCodeFiles } from '../../lib/stale-code.js';
 import { TEST_RESULTS_SCRATCH } from './session.js';
 
 // Import this before anything that imports lib/game-server.js: the swap below reaches only later imports
@@ -12,14 +14,12 @@ const HOOK = `let swap;
 export function initialize(data) { swap = data; }
 export async function resolve(specifier, context, next) {
   const resolved = await next(specifier, context);
-  return resolved.url === swap.from ? { ...resolved, url: swap.to } : resolved;
+  if (!resolved.url.startsWith('file:') || !resolved.url.endsWith('/lib/game-server.js')) return resolved;
+  return { ...resolved, url: swap.to + '?root=' + encodeURIComponent(new URL('..', resolved.url).href) };
 }`;
 register(`data:text/javascript,${encodeURIComponent(HOOK)}`, {
-  data: { from: new URL('../../lib/game-server.js', import.meta.url).href, to: import.meta.url },
+  data: { to: new URL('./fake-game-server-root.js', import.meta.url).href },
 });
-
-// game.js imports these beside startGameServer; the query keeps the swap from reaching this import
-export { readLines, send } from '../../lib/game-server.js?real';
 
 const ANSWERS = {
   launch_game: (id) => ({ success: true, runningInstances: [{ id, host: os.hostname() }] }),
@@ -29,12 +29,14 @@ const ANSWERS = {
 };
 
 let runScript = () => ({ success: false, error: 'no run_test_script answer was set' });
+let startState = null;
 const answers = new Map();
 export const toolCalls = [];
 export const serverStarts = [];
 
 export function answerRunTestScript(answer) {
   runScript = answer;
+  startState = null;
   answers.clear();
   toolCalls.length = 0;
   serverStarts.length = 0;
@@ -42,6 +44,10 @@ export function answerRunTestScript(answer) {
 
 export function answerTool(name, answer) {
   answers.set(name, answer);
+}
+
+export function answerStartState(answer) {
+  startState = answer;
 }
 
 const controlDir = () => process.env.FAKE_GAME_SERVER_DIR || null;
@@ -66,23 +72,30 @@ function held(point, canceled = null) {
 
 let starts = 0;
 
-export async function startGameServer(options = {}) {
+export async function startGameServer(options = {}, codeRoot) {
   const n = ++starts;
   serverStarts.push(options);
   if (holds(`start-${n}`)) await held(`start-${n}`);
+  const startedAt = Date.now();
+  const code = fileURLToPath(codeRoot);
   const id = randomBytes(16).toString('hex');
   const root = await fs.mkdtemp(path.join(controlDir() ?? TEST_RESULTS_SCRATCH, 'fake-instances-'));
-  record({ start: id });
+  record({ start: id, code });
   let next = 1;
+  const dir = path.join(root, id);
   const server = {
     id,
-    state: { instance: { root: path.join(root, id) } },
+    state: startState?.({ id, dir }) ?? { instance: { root: dir } },
     request(method, { name, arguments: args }) {
       toolCalls.push({ id, name, args });
       record({ id, name, args });
-      const given = answers.get(name)?.({ args, id, dir: server.state.instance.root });
+      const given = answers.get(name)?.({ args, id, dir });
       const reply = name === 'run_test_script' ? runScript(args) : given ?? (ANSWERS[name] ?? (() => ({})))(id);
-      const answer = Promise.resolve(reply).then((value) => ({ result: { content: [{ type: 'text', text: JSON.stringify(value) }] } }));
+      const answer = Promise.resolve(reply).then((value) => {
+        const changed = controlDir() === null || !existsSync(path.join(controlDir(), 'guard-code')) ? [] : changedSince(serverCodeFiles(code), startedAt, code);
+        const notices = changed.length === 0 ? [] : [{ type: 'text', text: `${STALE_CODE_NOTICE_START} (${changed.join(', ')})` }];
+        return { result: { content: [{ type: 'text', text: JSON.stringify(value) }, ...notices] } };
+      });
       const point = name === 'run_test_script' ? 'take' : name === 'stop_game' && args?.remove === true ? 'remove' : null;
       if (point === null || !holds(point)) return { id: next++, answered: answer, cancel() {} };
       let cancel;

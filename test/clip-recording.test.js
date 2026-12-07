@@ -10,8 +10,10 @@ import { fakeProcReader } from './support/fake-proc.js';
 import { fakeRemoteFs, remoteFsHandler } from './support/remote-fs.js';
 import { fakeSlot } from './support/claim-slot.js';
 import { reply, startStubServer } from './support/stub-server.js';
+import { quickAdvances } from './support/advances.js';
+import { cancelAtEnd, until } from './support/until.js';
 
-const { handleToolCall, buildToolList } = await import('../index.js');
+const { handleToolCall, buildToolList, shutdownServer } = await import('../index.js');
 const { runTestScript } = await import('../lib/script-library.js');
 const {
   DONE_LAG_FRAMES, FFMPEG_ENV, MAX_RAW_BYTES, RECORDER_FILES, RECORDER_LEAD_FRAMES, RECORD_CLIP_DIR, RECORDER_PATH, clipTiming, encodeArgs, ffmpegProgram, planFrames, prepareClip, recordSettings, recorderSource, sidecarStats,
@@ -20,6 +22,9 @@ const { LEFTOVER_AGE_MS } = await import('../lib/animation-capture.js');
 const { UnityInspectorClient, commandTimeout } = await import('../lib/unity-client.js');
 const { setProcReader } = await import('../lib/game-process.js');
 const { OPAQUE_ORDER_LET_CODE, opaqueOrderHoldCode } = await import('../lib/script-include.js');
+
+const advances = (frames) => quickAdvances(frames).map((each) => `advance ${each}`);
+const RECORD_ADVANCES = advances(30 + RECORDER_LEAD_FRAMES);
 
 setProcReader(fakeProcReader({}));
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'clip-recording-test-'));
@@ -114,7 +119,7 @@ function finishRecording(game, args, { plan = PLAN_RESULT, frames = Number(args.
 
 const RECORDER_OBJECT_ID = -4242;
 
-async function clipGame(t, { onRecorder = finishRecording, scriptReply = null, progress = { frames: 7, of: 30, realFps: 4.5 }, located = { instanceId: RECORDER_OBJECT_ID, type: 'ClipRecorder_0123456789abcdef' }, loaded = [], lockstep = null, others = {}, delay = null } = {}) {
+async function clipGame(t, { onRecorder = finishRecording, scriptReply = null, progress = { frames: 7, of: 30, realFps: 4.5 }, located = { instanceId: RECORDER_OBJECT_ID, type: 'ClipRecorder_0123456789abcdef' }, loaded = [], lockstep = null, others = {}, serial = false, delay = null } = {}) {
   const remote = fakeRemoteFs({ temporaryCachePath: path.join(scratch, 'game-cache') });
   const slot = fakeSlot();
   const game = { remote, slot, seen: [], times: [], recorder: null, scripts: new Set(loaded), unloads: [], frame: 100, held: false, replied: [], statusReads: [] };
@@ -128,6 +133,21 @@ async function clipGame(t, { onRecorder = finishRecording, scriptReply = null, p
       return reply(socket, request.id, { success: true, frame: game.frame, ...(action === 'advance' ? { frames } : {}) });
     },
     execute_code: (request, socket) => {
+      const { code } = request.params;
+      if (code === opaqueOrderHoldCode()) game.gate = true;
+      if (code.includes(OPAQUE_ORDER_LET_CODE)) game.gate = false;
+      if (code.includes('ScriptManager.UnloadScript(')) {
+        for (const [, name] of code.matchAll(/ScriptManager\.UnloadScript\(("(?:[^"\\]|\\.)*")\)/g)) {
+          if (!game.scripts.delete(JSON.parse(name))) continue;
+          game.unloads.push(JSON.parse(name));
+          game.finished = true;
+          if (slot.entry?.kind === 'sweep') slot.entry = null;
+        }
+        for (const [, token] of code.matchAll(/\(live\[0\] as string\) == ("(?:[^"\\]|\\.)*")/g)) {
+          if (slot.entry?.kind === 'claim' && slot.entry.token === JSON.parse(token)) slot.entry = null;
+        }
+        return reply(socket, request.id, { success: true, resultSet: true, result: '' });
+      }
       if (/^return ClipRecorder_[0-9a-f]+\.Progress\(\);$/.test(request.params.code)) {
         return reply(socket, request.id, { success: true, resultSet: true, result: JSON.stringify({ ...progress, ...located }) });
       }
@@ -166,12 +186,16 @@ async function clipGame(t, { onRecorder = finishRecording, scriptReply = null, p
     },
     ...others,
   });
+  // Serial, the game runs one command at a time on its main thread, whichever connection sent it
+  let mainThread = Promise.resolve();
   const stub = await startStubServer(async (request, socket) => {
     game.seen.push(request);
     game.times.push(Date.now());
     if (delay) await delay(request);
-    return handler(request, socket);
+    if (!serial) return handler(request, socket);
+    mainThread = mainThread.then(() => handler(request, socket)).catch(() => {});
   });
+  game.port = stub.port;
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => {
     client.disconnect();
@@ -367,8 +391,8 @@ test('a recording claims the game, clears what earlier runs left, runs the recor
   const script = sent.indexOf('execute_script');
   assert.equal(sent[script + 1], 'execute_code', 'the recorder is found once it is loaded');
   assert.ok(/^return ClipRecorder_[0-9a-f]{16}\.Progress\(\);$/.test(game.seen.filter((request) => request.method === 'execute_code').find((request) => /Progress/.test(request.params.code)).params.code));
-  assert.equal(sent[script + 2], `advance ${30 + RECORDER_LEAD_FRAMES}`, 'the recorder\'s frames are advanced once it is found');
-  assert.equal(sent[script + 3], 'inspect_component', 'its status is read once they have run');
+  assert.deepEqual(sent.slice(script + 2, script + 2 + RECORD_ADVANCES.length), RECORD_ADVANCES, 'the recorder\'s frames are advanced once it is found, a few at first and twice as many each time an advance answers fast');
+  assert.equal(sent[script + 2 + RECORD_ADVANCES.length], 'inspect_component', 'its status is read once they have run');
   assert.deepEqual(game.seen.find((request) => request.method === 'inspect_component').params,
     { instanceId: RECORDER_OBJECT_ID, componentType: 'ClipRecorder_0123456789abcdef', memberPath: 'Status' }, 'by the instance id and type its Progress() gave');
   assert.equal(sent[sent.lastIndexOf('unload_script') + 3], 'run', 'frames run freely once the recorder is unloaded, its folder removed and its claim released');
@@ -441,7 +465,7 @@ const sinceScript = (game, test) => {
 const isSentinelRead = (request) => request.method === 'execute_code' && /remote-files sentinel/.test(request.params.code);
 
 // A lockstep whose advances take msPerFrame a frame, or never answer with hang; the recorder finishes once doneAt frames have run since it loaded
-function frameGame({ msPerFrame = 0, doneAt = null, hang = false } = {}) {
+function frameGame({ msPerFrame = 0, doneAt = null, hang = false, clock = null } = {}) {
   return {
     onRecorder: (game, args) => {
       game.recorderArgs = args;
@@ -451,7 +475,8 @@ function frameGame({ msPerFrame = 0, doneAt = null, hang = false } = {}) {
       const { action, frames } = request.params;
       if (action === 'advance') {
         if (hang) return;
-        await new Promise((resolve) => { setTimeout(resolve, frames * msPerFrame); });
+        if (clock) clock.ms += frames * msPerFrame;
+        else await new Promise((resolve) => { setTimeout(resolve, frames * msPerFrame); });
         game.frame += frames;
         game.replied.push(Date.now());
         if (doneAt !== null && game.recorderArgs && !game.finished && game.frame - game.recorderFrame >= doneAt) {
@@ -474,7 +499,7 @@ const oneFramePhase = (game) => {
   return first < 0 ? [] : game.seen.slice(first, last + 1);
 };
 
-test('the record\'s frames plus the lead go in one advance, then a longer plan a frame at a time, its status read after each, stopping on the frame done reads true', async (t) => {
+test('the record\'s frames plus the lead go in growing advances, then a longer plan a frame at a time, its status read after each, stopping on the frame done reads true', async (t) => {
   clipTiming.livenessMs = 10000;
   const game = await clipGame(t, frameGame({ msPerFrame: 4, doneAt: 1 + LONG_BOUND }));
   const fired = [];
@@ -488,9 +513,10 @@ test('the record\'s frames plus the lead go in one advance, then a longer plan a
   assert.equal(planFrames(LONG_PLAN), 45);
   const { start, after } = sinceScript(game, (request) => request.method !== 'execute_script');
   assert.ok(isProgressRead(game.seen[after]), 'one Progress() read finds the recorder once it is loaded');
-  assert.deepEqual(game.seen[after + 1].params, { action: 'advance', frames: 30 + RECORDER_LEAD_FRAMES });
-  assert.ok(isStatusRead(game.seen[after + 2]), 'the status read follows the advance');
-  assert.deepEqual(fired.filter((timer) => timer.seen === after + 2 && timer.replied > 0), [], 'the status read waited on a timer after the advance answered');
+  const statusAt = after + 1 + RECORD_ADVANCES.length;
+  assert.deepEqual(game.seen.slice(after + 1, statusAt).map((request) => request.params), quickAdvances(30 + RECORDER_LEAD_FRAMES).map((frames) => ({ action: 'advance', frames })));
+  assert.ok(isStatusRead(game.seen[statusAt]), 'the status read follows the advances');
+  assert.deepEqual(fired.filter((timer) => timer.seen === statusAt && timer.replied === RECORD_ADVANCES.length), [], 'the status read waited on no timer after the last advance answered');
   const ones = game.steps().filter((step) => step === 'advance 1').length;
   assert.equal(ones, 1 + LONG_BOUND - (30 + RECORDER_LEAD_FRAMES), 'one frame at a time up to the frame the plan ends');
   assert.equal(game.frame - game.recorderFrame, 1 + LONG_BOUND, 'the game stands on the frame done read true');
@@ -501,14 +527,26 @@ test('the record\'s frames plus the lead go in one advance, then a longer plan a
   assert.deepEqual(fired.filter((timer) => timer.seen > start && timer.seen <= after + 1), [], 'the advance waited on a timer after the recorder loaded');
 });
 
+test('a record\'s advance that answers past the target halves the next one, and one that answers within it doubles the next', { timeout: 30000 }, async (t) => {
+  const clock = { ms: 0 };
+  const game = await clipGame(t, frameGame({ msPerFrame: 133, doneAt: 1 + 30 + RECORDER_LEAD_FRAMES, clock }));
+  const { run } = await recordRun(t, game, { options: { now: () => clock.ms } });
+  assert.equal(run.passed, true, JSON.stringify(run.results));
+  const sent = game.steps();
+  const from = sent.indexOf('execute_script');
+  const sizes = sent.slice(from, sent.indexOf('inspect_component', from)).filter((step) => step.startsWith('advance ')).map((step) => Number(step.split(' ')[1]));
+  assert.deepEqual(sizes.slice(0, 4), [4, 2, 4, 2], 'four frames take 532ms and two take 266ms');
+});
+
 test('a done that lags the record is read after each extra frame, up to the bound less the record\'s frames plus the lag', async (t) => {
   const lagging = await clipGame(t, frameGame({ doneAt: 30 + RECORDER_LEAD_FRAMES + 3 }));
   const { run } = await recordRun(t, lagging);
   assert.equal(run.passed, true, JSON.stringify(run.results));
   const sent = lagging.steps();
   const from = sent.indexOf('execute_script') + 1;
-  assert.deepEqual(sent.slice(from, from + 9), ['execute_code', `advance ${30 + RECORDER_LEAD_FRAMES}`, 'inspect_component', 'advance 1', 'inspect_component', 'advance 1', 'inspect_component', 'advance 1', 'inspect_component']);
-  assert.equal(sent.slice(from + 9).filter((step) => step.startsWith('advance')).length, 0, 'no frame runs past done');
+  const lagged = ['execute_code', ...RECORD_ADVANCES, 'inspect_component', 'advance 1', 'inspect_component', 'advance 1', 'inspect_component', 'advance 1', 'inspect_component'];
+  assert.deepEqual(sent.slice(from, from + lagged.length), lagged);
+  assert.equal(sent.slice(from + lagged.length).filter((step) => step.startsWith('advance')).length, 0, 'no frame runs past done');
 
   const never = await clipGame(t, frameGame());
   const { run: stuck } = await recordRun(t, never);
@@ -526,8 +564,8 @@ test('a done that lags the record is read after each extra frame, up to the boun
   assert.equal(long.seen.filter(isProgressRead).length, 2, 'Progress() is read to find the recorder and once more for the message');
 });
 
-test('an advance still running at the deadline, the length\'s frames times the per-frame allowance plus the slack, ends the wait naming the recorder\'s progress', async (t) => {
-  Object.assign(clipTiming, { deadlineMsPerFrame: 20, deadlineSlackMs: 200 });
+test('an advance silent past the deadline, the length\'s frames times the per-frame allowance plus the slack, ends the wait naming the recorder\'s progress', async (t) => {
+  Object.assign(clipTiming, { deadlineMsPerFrame: 20, deadlineSlackMs: 200, silenceMs: 100 });
   const game = await clipGame(t, frameGame({ hang: true }));
   const outcome = await recordRun(t, game, { steps: [{ command: 'simulate_input', params: LONG_PLAN, record: { seconds: 1, box: 2 } }] });
   const late = outcome.run.results[0].error.match(/the recording had not finished (\d+)s after it started: the recorder had written 7 of 30 frames at 4\.5 real frames a second/);
@@ -540,6 +578,15 @@ test('an advance still running at the deadline, the length\'s frames times the p
   assert.ok((Number(late[1]) + 0.5) * 1000 < advanceMs, `the wait ended ${late[1]}s after the recorder's start, at the advance's own ${advanceMs}ms timeout`);
   assert.equal(game.seen.filter(isStatusRead).length, 0, 'nothing read the status while the frames ran');
   await assertLeftNothing(game, outcome);
+});
+
+test('a held recording whose frames run past the deadline finishes while its advances keep answering', async (t) => {
+  Object.assign(clipTiming, { deadlineMsPerFrame: 0, deadlineSlackMs: 100 });
+  const game = await clipGame(t, frameGame({ msPerFrame: 10, doneAt: 1 + LONG_BOUND }));
+  const { run } = await recordRun(t, game, { steps: [{ command: 'simulate_input', params: LONG_PLAN, record: { seconds: 1, box: 2 } }] });
+  assert.equal(run.passed, true, JSON.stringify(run.results));
+  const start = game.times[game.seen.findIndex((request) => request.method === 'execute_script')];
+  assert.ok(game.replied.at(-1) - start > 100, `the last advance answered ${game.replied.at(-1) - start}ms after the recorder's start, inside the 100ms deadline`);
 });
 
 test('a frames file over one transfer comes in segments, appended to disk', async (t) => {
@@ -632,11 +679,11 @@ test('a game that goes during the recording\'s advance fails the step saying so 
   const game = await clipGame(t, frameGame({ hang: true }));
   let looksDuringAdvance = 0;
   // The watch declares a game gone only after it saw it alive, so the game goes on its second look once the advance is out
-  const isRunning = async () => !game.steps().includes(`advance ${30 + RECORDER_LEAD_FRAMES}`) || looksDuringAdvance++ === 0;
+  const isRunning = async () => !game.steps().includes(RECORD_ADVANCES[0]) || looksDuringAdvance++ === 0;
   const outcome = await recordRun(t, game, { options: { isRunning } });
   assert.ok(outcome.run.results[0].duration < clipTiming.deadlineSlackMs, 'the wait woke on the game\'s end, not the advance\'s timeout');
   assert.match(outcome.run.results[0].error, /the game stopped during the recording/);
-  assert.ok(game.steps().includes(`advance ${30 + RECORDER_LEAD_FRAMES}`));
+  assert.ok(game.steps().includes(RECORD_ADVANCES[0]));
   assert.ok(!game.methods().includes('unload_script'), 'nothing is sent to a game that is gone');
   assert.ok(!game.steps().includes('run') && !game.steps().includes('end'), 'lockstep is neither run nor ended in a game that is gone');
 });
@@ -668,7 +715,7 @@ test('a clip run canceled while lockstep holds the game ends lockstep before its
     steps: [{ command: 'ping', wait: 1000 }, markedStep()], cleanup: [{ command: 'game_state' }], options: { signal: controller.signal },
   }));
   assert.match(run.canceled, /after 1 of 2 steps/);
-  assert.deepEqual(game.steps(), ['begin', 'list_active_scripts', 'order on', 'ping', 'advance 30', 'order off', 'end', 'game_state']);
+  assert.deepEqual(game.steps(), ['begin', 'list_active_scripts', 'order on', 'ping', advances(30)[0], 'order off', 'end', 'game_state']);
 });
 
 test('a clip run against a mod without lockstep fails before any step, saying the mod lacks it', async (t) => {
@@ -731,20 +778,21 @@ test('a clip run refuses a loaded script it does not load, once lockstep holds t
   assert.match(kept.run.lockstep, /^not ended: .*the end broke/, 'a refusal whose end fails says lockstep is left');
 });
 
-test('under lockstep a wait advances its frames, split at the mod\'s cap, and a wait after the recording sleeps', async (t) => {
+test('under lockstep a wait advances its frames in growing advances up to the mod\'s cap, and a wait after the recording sleeps', async (t) => {
   const game = await clipGame(t);
   const steps = [
     { command: 'ping', wait: 1000 },
     { command: 'ping', wait: 10 },
-    { command: 'ping', wait: 200000 },
+    { command: 'ping', wait: 300000 },
     { command: 'ping', wait: 20 },
     markedStep(undefined, { wait: 20 }),
     { command: 'ping', wait: 20 },
   ];
-  const { run } = await recordRun(t, game, { steps });
+  const { run } = await recordRun(t, game, { steps, options: { now: () => 0 } });
   assert.equal(run.passed, true, JSON.stringify(run));
   const sent = game.steps().filter((method) => !['execute_code', 'list_active_scripts', 'execute_script', 'unload_script', 'inspect_component'].includes(method));
-  assert.deepEqual(sent, ['begin', 'order on', 'ping', 'advance 30', 'ping', 'ping', 'advance 3600', 'advance 2400', 'ping', 'advance 1', `advance ${30 + RECORDER_LEAD_FRAMES}`, 'run', 'ping', 'order off', 'end'],
+  assert.ok(advances(9000).includes('advance 3600'));
+  assert.deepEqual(sent, ['begin', 'order on', 'ping', ...advances(30), 'ping', 'ping', ...advances(9000), 'ping', 'advance 1', ...RECORD_ADVANCES, 'run', 'ping', 'order off', 'end'],
     'a wait under half a frame sends nothing, a half-frame wait rounds up to one frame, and none after the recording advances');
 });
 
@@ -779,15 +827,16 @@ test('under lockstep an until step advances its interval\'s frames between attem
   const run = await runTestScript(script, spying, { clip: path.join(dir, 'u'), isRunning: async () => null });
   const [never, third] = run.results;
   assert.equal(never.success, false);
-  assert.equal(never.attempts, 5, 'one attempt, then one after each of four 15-frame advances');
+  assert.equal(never.attempts, 5, 'one attempt, then one after each of four 15-frame waits');
   assert.equal(never.frames, 60);
   assert.equal(third.success, true);
   assert.equal(third.attempts, 3);
   assert.equal(third.frames, 60);
-  assert.deepEqual(game.steps().slice(0, 18), [
-    'begin', 'list_active_scripts', 'order on', 'ping', 'advance 15', 'ping', 'advance 15', 'ping', 'advance 15', 'ping', 'advance 15', 'ping',
-    'game_state', 'advance 30', 'game_state', 'advance 30', 'game_state', 'simulate_input',
-  ]);
+  const until = [
+    'begin', 'list_active_scripts', 'order on', 'ping', ...advances(15), 'ping', ...advances(15), 'ping', ...advances(15), 'ping', ...advances(15), 'ping',
+    'game_state', ...advances(30), 'game_state', ...advances(30), 'game_state', 'simulate_input',
+  ];
+  assert.deepEqual(game.steps().slice(0, until.length), until);
   const input = calls.find((call) => call.method === 'simulate_input');
   assert.equal(input.timeoutMs, commandTimeout('simulate_input', input.params, { lockstep: true }), 'a plan under lockstep waits out the mod\'s frame-counted run');
   assert.ok(input.timeoutMs > commandTimeout('simulate_input', input.params));
@@ -815,12 +864,45 @@ test('a run canceled during the recording\'s advance stops waiting at once, unlo
   assert.equal(outcome.run.results[0].canceled, true);
   assert.ok(outcome.run.results[0].duration < clipTiming.deadlineSlackMs, 'the wait woke on the cancel, not the advance\'s timeout');
   assert.match(outcome.run.results[0].error, /the run was canceled during the recording/);
-  assert.ok(game.steps().includes(`advance ${30 + RECORDER_LEAD_FRAMES}`));
+  assert.ok(game.steps().includes(RECORD_ADVANCES[0]));
   assert.equal(game.seen.filter(isSentinelRead).length, 0, 'no sentinel is read after the cancel');
   await assertLeftNothing(game, outcome);
   const sent = game.steps();
   assert.equal(sent.at(-1), 'end');
   assert.ok(sent.lastIndexOf('unload_script') < sent.indexOf('end'), 'the recorder is unloaded before lockstep ends');
+});
+
+test('a server stopped mid-record unloads the recorder, frees its claim and lets the order gate go before it exits, and a clip run right after records', { timeout: 30000 }, async (t) => {
+  const slow = frameGame({ msPerFrame: 100, doneAt: 1 + 30 + RECORDER_LEAD_FRAMES });
+  const game = await clipGame(t, {
+    ...slow,
+    onRecorder: (g, args) => {
+      g.finished = false;
+      slow.onRecorder(g, args);
+    },
+    serial: true,
+  });
+  const port = process.env.UNITY_INSPECTOR_PORT;
+  process.env.UNITY_INSPECTOR_PORT = String(game.port);
+  t.after(() => { process.env.UNITY_INSPECTOR_PORT = port; });
+  const dir = await tempDir(t);
+  const script = await writeScript(dir, { steps: [markedStep()] });
+  const running = cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'run_test_script', arguments: { script, clip: path.join(dir, 'clips') } } }, { signal }));
+  await until(() => game.steps().includes(RECORD_ADVANCES[0]), t, running);
+
+  const logged = [];
+  const quiet = t.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
+  let atExit = null;
+  await shutdownServer('SIGTERM', { exit: () => { atExit = { scripts: [...game.scripts], claim: game.slot.entry, gate: game.gate, sent: game.seen.length }; } });
+  quiet.mock.restore();
+  const response = await running;
+  assert.deepEqual(atExit, { scripts: [], claim: null, gate: false, sent: atExit.sent }, 'the recorder unloaded, the claim free and the gate let go before the exit');
+  assert.ok(!logged.some((line) => /^The (capture teardown|teardown of test script)/.test(line)), logged.join('\n'));
+  assert.equal(game.seen.length, atExit.sent, 'the run sent nothing once the teardown began');
+  assert.match(response.content.map((c) => c.text).join('\n'), /shut down mid-run/);
+
+  const { run } = await recordRun(t, game);
+  assert.equal(run.passed, true, JSON.stringify(run));
 });
 
 test('the plan\'s length in frames follows the mod\'s estimate under a held capture rate', () => {
