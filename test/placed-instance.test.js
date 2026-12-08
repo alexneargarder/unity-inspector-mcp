@@ -29,6 +29,7 @@ const { instanceDir } = await useStubLauncher({ session: SESSION, root, binDir }
 const {
   configureLaunchTiming,
   handleToolCall,
+  instanceLaunchRefusal,
   instanceOwnsGame,
   pointClientAtTarget,
   resetTargetResolution,
@@ -91,7 +92,7 @@ beforeEach(async () => {
   configureLaunchTiming({ portWaitMs: 10000, instanceBudgetMs: 180000, startConfirmMs: 15000, startStableMs: 150, startPollMs: 50, launchOutputMs: 15000 });
 });
 
-const CONTROLS = ['allocated-port', 'endpoint-watch', 'endpoint-host', 'endpoint-port', 'endpoint-token', 'endpoint-state', 'endpoint-reason', 'endpoint-malformed', 'endpoint-stale', 'endpoint-unreachable', 'endpoint-stop-leaves', 'endpoint-token-late', 'endpoint-token-copy', 'endpoint-token-copied', 'held-launch', 'cap-refusals', 'cap-refusal-times', 'cap-refusal-pids', 'outlive-launch', 'outlive-server-gone', 'outlive-wrote', 'outlive-release', 'outlive-finished', 'stop-leaves-lost', 'launch-lost-on-term', 'launch-pid'];
+const CONTROLS = ['stop-refused', 'allocated-port', 'endpoint-watch', 'endpoint-host', 'endpoint-port', 'endpoint-token', 'endpoint-state', 'endpoint-reason', 'endpoint-malformed', 'endpoint-stale', 'endpoint-unreachable', 'endpoint-stop-leaves', 'endpoint-token-late', 'endpoint-token-copy', 'endpoint-token-copied', 'held-launch', 'cap-refusals', 'cap-refusal-times', 'cap-refusal-pids', 'outlive-launch', 'outlive-server-gone', 'outlive-wrote', 'outlive-release', 'outlive-finished', 'stop-leaves-lost', 'launch-lost-on-term', 'launch-pid'];
 const control = (name, contents) => fs.writeFile(path.join(root, name), contents);
 const call = (name, args = {}) => handleToolCall({ params: { name, arguments: args } });
 const calledInTest = (t, name, args = {}) => cancelAtEnd(t, (signal) => handleToolCall({ params: { name, arguments: args } }, { signal }));
@@ -782,6 +783,57 @@ test('a stop of an instance with no record that exits 0 but leaves a lost one is
   assert.match(await ownerClaim(), /^\d+ \d+\n$/);
 });
 
+const STAND_IN_PID = 4343;
+const GUEST_STOP_FAILED = 'the forced stop in the guest exited 137';
+const standInGame = async () => {
+  const config = sessionInstance();
+  await fs.writeFile(config.pidfile, `${STAND_IN_PID}\n`);
+  setProcReader(fakeProcReader({
+    [WATCH_PID]: { comm: 'node', startTicks: Number(WATCH.split(' ')[1]) },
+    [STAND_IN_PID]: { comm: 'launcher', cwd: config.workDir },
+  }));
+  return config;
+};
+const standInStopUnconfirmed = () => new RegExp(`^Could not confirm that instance ${SESSION}'s game, which the configured launcher holds on another machine, ` +
+  `stopped: \`.* instance ${SESSION} stop\` exited 1 \\(Error: ${GUEST_STOP_FAILED}\\)\\. Nothing on this machine was signaled\\.`);
+
+test('a failed stop of an instance with no record whose game.pid names the launcher\'s stand-in is unknown, signals nothing, keeps the claim and launches nothing', { timeout: 30000, skip: !isLinux }, async (t) => {
+  await seedInstanceDir(instanceDir);
+  await resolveTarget();
+  const config = await standInGame();
+  await control('stop-refused', GUEST_STOP_FAILED);
+  const kill = recordingKill();
+  setKillSignaler(kill);
+
+  const result = payload(await call('stop_game', { remove: true }));
+  assert.equal(result.success, false);
+  assert.equal(result.unknown, true, result.message);
+  assert.equal(result.removed, false);
+  assert.match(result.message, standInStopUnconfirmed());
+  assert.deepEqual(kill.calls, []);
+  assert.match(await ownerClaim(), /^\d+ \d+\n$/, 'a stop that did not stop gave the instance up');
+  assert.equal((await fs.readFile(config.pidfile, 'utf8')).trim(), String(STAND_IN_PID));
+
+  const refused = payload(await calledInTest(t, 'launch_game', { restart: true }));
+  assert.equal(refused.state, 'stop-failed', refused.message);
+  assert.deepEqual(await verbs(), [`${SESSION} stop`, `${SESSION} stop`]);
+  assert.deepEqual(kill.calls, []);
+});
+
+test('a launch\'s check for a game already running leaves a game.pid naming the launcher\'s stand-in, so a failed stop after it is unknown', { timeout: 30000, skip: !isLinux }, async () => {
+  await seedInstanceDir(instanceDir);
+  await resolveTarget();
+  const config = await standInGame();
+  await control('stop-refused', GUEST_STOP_FAILED);
+  setKillSignaler(recordingKill());
+
+  assert.equal(await instanceLaunchRefusal(config), null);
+  assert.equal((await fs.readFile(config.pidfile, 'utf8').catch(() => 'deleted')).trim(), String(STAND_IN_PID));
+  const result = payload(await call('stop_game'));
+  assert.equal(result.unknown, true, result.message);
+  assert.match(result.message, standInStopUnconfirmed());
+});
+
 test('a stop_game during a launch_game, whose cut-off launch leaves a lost record, is unknown and keeps the claim', { timeout: 30000, skip: !isLinux }, async (t) => {
   setKillSignaler(recordingKill());
   await control('launch-lost-on-term', LOST);
@@ -1186,7 +1238,7 @@ test('a connect failing after the record went, between two steps of one run, is 
   const { run } = await recordChangedBetweenSteps(t, () => removeEndpointRecord(instanceDir));
   assert.equal(run.results[0].preview, 'Game is not running. Use launch_game to start it.');
   assert.doesNotMatch(JSON.stringify(run), /endpoint record reads/);
-  assert.equal(run.cleanupSkipped, 'the game is gone (Game is not running. Use launch_game to start it.), so no cleanup step ran');
+  assert.equal(run.cleanupSkipped, 'The game is gone (Game is not running. Use launch_game to start it.), so no cleanup step ran');
 });
 
 test('a reconnect after the record went, between two steps of one run, stays on the host the record last named', { timeout: 30000, skip: !isLinux }, async (t) => {
@@ -1780,9 +1832,9 @@ test('a run_test_script whose record goes mid-run says its lines were not fetche
   const config = sessionInstance();
 
   assert.equal(run.passed, false);
-  assert.match(run.cleanupSkipped, /^the game is gone \(Connection closed — game likely crashed\)/);
+  assert.match(run.cleanupSkipped, /^The game is gone \(Connection closed — game likely crashed\)/);
   // No sync after the steps reached the game, so a delta from the mirror would read as a run that logged nothing
-  assert.equal(run.logs.error, `the game of instance ${SESSION} ended before its logs were synced after the run, so the run's lines ` +
+  assert.equal(run.logs.error, `The game of instance ${SESSION} ended before its logs were synced after the run, so the run's lines ` +
     `were not fetched: the logs its game wrote arrive here within about a minute after it ends, at ${config.playerLog} and ${config.ummLog}`);
   assert.equal(run.logs.summary, undefined, JSON.stringify(run.logs));
   assert.deepEqual(run.logs.crashLog, { path: launchLog, lines: ['Caught fatal signal - signo:11'] });

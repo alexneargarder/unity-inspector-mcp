@@ -25,6 +25,8 @@ Turn on "Allow remote connections (LAN)" in the mod's settings on the game's mac
 The mod writes a new token every time its server starts, which is every game start, to `unity-inspector-<mod port>.token` in the game's Unity data folder on its machine. The name uses the mod's port, never your local tunnel port. The folder is:
 
 - Linux `~/.config/unity3d/Free Lives/Broforce/`
+- Linux with Flatpak Steam `~/.var/app/com.valvesoftware.Steam/.config/unity3d/Free Lives/Broforce/`
+- Linux with Snap Steam `~/snap/steam/common/.config/unity3d/Free Lives/Broforce/`
 - Windows `%USERPROFILE%\AppData\LocalLow\Free Lives\Broforce\`
 - Proton, the same Windows folder inside the game's Proton prefix
 - macOS `~/Library/Application Support/Free Lives/Broforce/`

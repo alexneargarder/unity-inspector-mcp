@@ -1160,7 +1160,7 @@
       "command": "execute_script",
       "params": {
         "name": "lifecycle-slow",
-        "source": "public static class LifecycleSlow\n{\n    public static void Main()\n    {\n        var clock = System.Diagnostics.Stopwatch.StartNew();\n        while (clock.ElapsedMilliseconds < 25000) { }\n        ScriptContext.Logger(\"slow done\");\n    }\n}\n"
+        "source": "public static class LifecycleSlow\n{\n    public static void Main()\n    {\n        var clock = (System.Func<long>)System.Delegate.CreateDelegate(typeof(System.Func<long>), typeof(Unity_Inspector_Mod.MainThreadDispatcher).GetMethod(\"RunClockMs\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static));\n        long end = clock() + 30000;\n        while (clock() < end) { }\n        ScriptContext.Logger(\"slow done\");\n    }\n}\n"
       },
       "expect": {
         "success": false,
@@ -1202,7 +1202,7 @@
       "command": "execute_script",
       "params": {
         "name": "lifecycle-longmain",
-        "source": "public static class LifecycleLongMain\n{\n    public static bool Done;\n\n    public static void Main()\n    {\n        var clock = typeof(Unity_Inspector_Mod.MainThreadDispatcher).GetMethod(\"RunClockMs\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\n        long start = (long)clock.Invoke(null, null);\n        System.Linq.Enumerable.Sum(System.Linq.Enumerable.Concat(System.Linq.Enumerable.Repeat(1L, 100000000), System.Linq.Enumerable.Repeat(1L, 100000000)));\n        long used = System.Math.Max(10L, (long)clock.Invoke(null, null) - start);\n        System.Collections.Generic.IEnumerable<long> work = System.Linq.Enumerable.Empty<long>();\n        for (long n = (24000 - used) * 200000000L / used; n > 0; n -= int.MaxValue) work = System.Linq.Enumerable.Concat(System.Linq.Enumerable.Repeat(1L, (int)System.Math.Min(n, int.MaxValue)), work);\n        System.Linq.Enumerable.Sum(work);\n        Done = true;\n        ScriptContext.Logger(\"long main done\");\n    }\n}\n"
+        "source": "public static class LifecycleLongMain\n{\n    public static bool Done;\n\n    public static void Main()\n    {\n        var clock = (System.Func<long>)System.Delegate.CreateDelegate(typeof(System.Func<long>), typeof(Unity_Inspector_Mod.MainThreadDispatcher).GetMethod(\"RunClockMs\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static));\n        long end = clock() + 24000;\n        var item = System.Linq.Expressions.Expression.Parameter(typeof(int), \"item\");\n        var live = System.Linq.Expressions.Expression.Lambda<System.Func<int, bool>>(System.Linq.Expressions.Expression.LessThan(System.Linq.Expressions.Expression.Invoke(System.Linq.Expressions.Expression.Constant(clock)), System.Linq.Expressions.Expression.Constant(end)), item).Compile();\n        System.Linq.Enumerable.Count(System.Linq.Enumerable.TakeWhile(System.Linq.Enumerable.Repeat(0, int.MaxValue), live));\n        Done = true;\n        ScriptContext.Logger(\"long main done\");\n    }\n}\n"
       },
       "expect": {
         "success": false,
@@ -1385,7 +1385,7 @@
       "command": "execute_script",
       "params": {
         "name": "lifecycle-stalled",
-        "source": "public static class LifecycleStalled\n{\n    public static void Main() { ScriptContext.Logger(\"stalled ready\"); }\n\n    public static void Unload()\n    {\n        var clock = typeof(Unity_Inspector_Mod.MainThreadDispatcher).GetMethod(\"RunClockMs\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\n        long start = (long)clock.Invoke(null, null);\n        System.Linq.Enumerable.Sum(System.Linq.Enumerable.Concat(System.Linq.Enumerable.Repeat(1L, 100000000), System.Linq.Enumerable.Repeat(1L, 100000000)));\n        long used = System.Math.Max(10L, (long)clock.Invoke(null, null) - start);\n        System.Collections.Generic.IEnumerable<long> work = System.Linq.Enumerable.Empty<long>();\n        for (long n = (24000 - used) * 200000000L / used; n > 0; n -= int.MaxValue) work = System.Linq.Enumerable.Concat(System.Linq.Enumerable.Repeat(1L, (int)System.Math.Min(n, int.MaxValue)), work);\n        System.Linq.Enumerable.Sum(work);\n    }\n}\n"
+        "source": "public static class LifecycleStalled\n{\n    public static void Main() { ScriptContext.Logger(\"stalled ready\"); }\n\n    public static void Unload()\n    {\n        var clock = (System.Func<long>)System.Delegate.CreateDelegate(typeof(System.Func<long>), typeof(Unity_Inspector_Mod.MainThreadDispatcher).GetMethod(\"RunClockMs\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static));\n        long end = clock() + 24000;\n        var item = System.Linq.Expressions.Expression.Parameter(typeof(int), \"item\");\n        var live = System.Linq.Expressions.Expression.Lambda<System.Func<int, bool>>(System.Linq.Expressions.Expression.LessThan(System.Linq.Expressions.Expression.Invoke(System.Linq.Expressions.Expression.Constant(clock)), System.Linq.Expressions.Expression.Constant(end)), item).Compile();\n        System.Linq.Enumerable.Count(System.Linq.Enumerable.TakeWhile(System.Linq.Enumerable.Repeat(0, int.MaxValue), live));\n    }\n}\n"
       },
       "expect": {
         "success": true,
@@ -1442,7 +1442,7 @@
       "command": "execute_script",
       "params": {
         "name": "lifecycle-stallthrows",
-        "source": "public static class LifecycleStallThrows\n{\n    public static void Main() { ScriptContext.Logger(\"stallthrows ready\"); }\n\n    public static void Unload()\n    {\n        var clock = System.Diagnostics.Stopwatch.StartNew();\n        while (clock.ElapsedMilliseconds < 25000) { }\n        throw new System.InvalidOperationException(\"stalled unload boom\");\n    }\n}\n"
+        "source": "public static class LifecycleStallThrows\n{\n    public static void Main() { ScriptContext.Logger(\"stallthrows ready\"); }\n\n    public static void Unload()\n    {\n        var clock = (System.Func<long>)System.Delegate.CreateDelegate(typeof(System.Func<long>), typeof(Unity_Inspector_Mod.MainThreadDispatcher).GetMethod(\"RunClockMs\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static));\n        long end = clock() + 30000;\n        while (clock() < end) { }\n        throw new System.InvalidOperationException(\"stalled unload boom\");\n    }\n}\n"
       },
       "expect": {
         "success": true,

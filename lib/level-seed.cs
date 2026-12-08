@@ -91,7 +91,7 @@
         "StatisticsController:pauseTime:1", "TFBGames.Logging.RateMeter:sampleStartTime:2", "TakeLargeScreenshot:lastLargeScreenShotTime:2",
         "TakeScreenshot:lastScreenShotTime:2", "Tank:lastDamageTime:3", "TankBro:smashingTime:3", "TankWeapon:lastDamageTime:3", "TestVanDammeAnim:downTapTime:1",
         "TestVanDammeAnim:lastAlertTime:3", "TestVanDammeAnim:projectileTime:6", "TheBrofessional:_lastTeleportTime:2", "VictoryScreen:startTime:1",
-        "Villager:spawnTime:1", "WorldMapBird:lastEffortSoundTime:4", "WorldMapBird:lastSquawkSoundTime:4",
+        "Villager:spawnTime:1", "WorldMapBird:lastEffortSoundTime:4", "WorldMapBird:lastSquawkSoundTime:4", "WorkshopCustomCampaignBrowser:lastListTime:0|3",
     };
     private const string StoredTimeSlot = "unity-inspector-mcp.stored-times";
     private const double LevelClockOrigin = 256.0;
@@ -364,8 +364,8 @@
         foreach (string entry in IntervalReaders)
         {
             string[] part = entry.Split(':');
-            Type type = typeof(Map).Assembly.GetType(part[0]);
-            System.Reflection.FieldInfo field = type == null ? null : AccessTools.DeclaredField(type, part[1]);
+            System.Reflection.FieldInfo field = IntervalField(part);
+            if (field == null && part[2].Split('|').Contains("0")) continue;
             if (field == null) throw new Exception("IntervalReaders names " + part[0] + "." + part[1] + ", which the game no longer has");
             if (field.IsStatic != (part.Length > 3)) throw new Exception("IntervalReaders' " + entry + " must name a launch value exactly when the field is static");
             if (field.IsStatic) statics.Add(part[0] + ":" + part[1] + ":" + part[3]);
@@ -415,7 +415,8 @@
             Dictionary<string, object[]> found = (Dictionary<string, object[]>)settled[0];
             string game = typeof(Map).Assembly.GetName().Name;
             Dictionary<string, object[]> times = (Dictionary<string, object[]>)settled[1];
-            HashSet<string> listed = new HashSet<string>(IntervalReaders.Select(entry => entry.Split(':')[0].Replace('+', '/') + "::" + entry.Split(':')[1]));
+            string[][] known = IntervalReaders.Select(entry => entry.Split(':')).Where(part => IntervalField(part) != null).ToArray();
+            HashSet<string> listed = new HashSet<string>(known.Select(part => part[0].Replace('+', '/') + "::" + part[1]));
             Func<string, string> named = key => key.Replace('/', '+').Replace("::", ".");
             string[] unlisted = times.Where(time => (bool)time.Value[2] && (string)time.Value[0] == game && !listed.Contains(time.Key)).Select(time => named(time.Key)).ToArray();
             string[] lost = listed.Where(key => !times.ContainsKey(key) || !(bool)times[key][2]).Select(named).ToArray();
@@ -480,12 +481,14 @@
                 if (!inGame && real && !held.Contains(name)) held.Add(name);
             }
             if (unheld.Count > 0) throw new Exception("RealClockReaders lacks the game's " + string.Join(", ", unheld.ToArray()) + ", which compare real time with a stored real time");
-            foreach (string entry in IntervalReaders)
+            foreach (string[] part in known)
             {
-                string[] part = entry.Split(':');
                 int count;
                 reads.TryGetValue(part[0].Replace('+', '/') + "::" + part[1], out count);
-                if (count != int.Parse(part[2])) throw new Exception("the game's methods touching " + part[0] + "." + part[1] + " read Time.time " + count + " times, IntervalReaders expects " + part[2]);
+                if (!part[2].Split('|').Contains(count.ToString()))
+                {
+                    throw new Exception("the game's methods touching " + part[0] + "." + part[1] + " read Time.time " + count + " times, IntervalReaders expects " + part[2].Replace("|", " or "));
+                }
             }
             List<string> unreset = new List<string>();
             foreach (KeyValuePair<string, object[]> time in times.Concat((Dictionary<string, object[]>)settled[2]))
@@ -1775,6 +1778,12 @@
             if (type != null && !type.ContainsGenericParameters) loaded.Add(type);
         }
         return loaded;
+    }
+
+    private static System.Reflection.FieldInfo IntervalField(string[] part)
+    {
+        Type type = typeof(Map).Assembly.GetType(part[0]);
+        return type == null ? null : AccessTools.DeclaredField(type, part[1]);
     }
 
     private static Type LoadedType(string name)

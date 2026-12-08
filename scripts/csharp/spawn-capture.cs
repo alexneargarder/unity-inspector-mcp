@@ -176,21 +176,38 @@ public static class SpawnCapture
     private static Type FindType(string typeName, out string refusal)
     {
         refusal = null;
-        Type dynamicMatch = null;
+        var matches = new List<Type>();
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
-            Type[] types;
-            try { types = assembly.GetTypes(); }
-            catch { continue; }
-            var match = types.FirstOrDefault(t => t.Name == typeName || t.FullName == typeName);
-            if (match == null) continue;
-            if (!(assembly is System.Reflection.Emit.AssemblyBuilder)) return match;
-            if (dynamicMatch == null) dynamicMatch = match;
+            if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
+            Type exact = null;
+            try { exact = assembly.GetType(typeName, false); }
+            catch { }
+            if (exact != null && !matches.Contains(exact)) matches.Add(exact);
         }
 
-        refusal = dynamicMatch != null
-            ? typeName + " is compiled by the script system; Harmony cannot patch it"
-            : "Type not found: " + typeName;
+        var compiled = false;
+        if (matches.Count == 0)
+        {
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type[] types;
+                try { types = assembly.GetTypes(); }
+                catch { continue; }
+                var named = types.Where(t => t.Name == typeName || t.FullName == typeName).ToList();
+                if (assembly is System.Reflection.Emit.AssemblyBuilder) compiled |= named.Count > 0;
+                else matches.AddRange(named);
+            }
+        }
+
+        if (matches.Count == 1) return matches[0];
+        if (matches.Count > 1)
+            refusal = typeName + " names more than one type: " +
+                string.Join(", ", matches.Select(t => t.FullName + " in " + t.Assembly.GetName().Name).ToArray());
+        else
+            refusal = compiled
+                ? typeName + " is compiled by the script system; Harmony cannot patch it"
+                : "Type not found: " + typeName;
         return null;
     }
 

@@ -30,13 +30,34 @@ public static class DumpHarmonyPatches
             return;
         }
 
-        var type = AppDomain.CurrentDomain.GetAssemblies()
-            .SelectMany(a =>
+        var matches = new List<Type>();
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
+            try
             {
-                try { return a.GetTypes(); }
-                catch { return new Type[0]; }
-            })
-            .FirstOrDefault(t => t.Name == typeName || t.FullName == typeName);
+                var exact = assembly.GetType(typeName, false);
+                if (exact != null && !matches.Contains(exact))
+                    matches.Add(exact);
+            }
+            catch { }
+        }
+        if (matches.Count == 0)
+        {
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
+                try { matches.AddRange(assembly.GetTypes().Where(t => t.Name == typeName)); }
+                catch { }
+            }
+        }
+        if (matches.Count > 1)
+        {
+            ScriptContext.Logger(typeName + " names more than one type: " +
+                string.Join(", ", matches.Select(t => t.FullName + " in " + t.Assembly.GetName().Name).ToArray()));
+            return;
+        }
+        var type = matches.Count == 1 ? matches[0] : null;
 
         if (type == null)
         {

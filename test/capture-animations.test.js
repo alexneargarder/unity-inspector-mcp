@@ -302,7 +302,7 @@ test('dismissCutscene presses past a cutscene, settles once it clears, and names
   sent.length = 0;
   await assert.rejects(
     dismissCutscene({ ...waits, cutscene: {} }),
-    /nothing was swept: after 10s the game is paused \(CutscenePause\); start was pressed 4 times to dismiss a cutscene; last game_state:/,
+    /Nothing was swept: after 10s the game is paused \(CutscenePause\); start was pressed 4 times to dismiss a cutscene; last game_state:/,
   );
   assert.ok(!sent.includes('sleep 1700'));
 });
@@ -602,7 +602,7 @@ test('waitForSentinel times out when neither sentinel appears', async (t) => {
   });
 
   assert.equal(result.status, 'timeout');
-  assert.match(result.message, /no done or error/);
+  assert.match(result.message, /No done or error/);
   assert.equal(slept, 3, 'polls until the deadline rather than spinning');
 });
 
@@ -3148,7 +3148,7 @@ test('runCapture tails the game log when the sweep never finishes, from where th
     }));
 
   assert.equal(result.outcome.status, 'timeout');
-  assert.match(result.outcome.message, /no done or error/);
+  assert.match(result.outcome.message, /No done or error/);
   assert.match(result.outcome.message, /player 0 has no character/, 'the log tail explains the silence');
   assert.equal(result.outcome.logTail.lines.length, 1, 'an earlier sweep\'s lines are not this one\'s');
 });
@@ -3380,7 +3380,7 @@ test('capture_animations passes on the refusal of a sweep whose recalled bro out
   const outDir = path.join(dir, 'out');
   const statesPath = path.join(dir, 'input-states.json');
   await fs.writeFile(statesPath, JSON.stringify({ states: contributionStates }));
-  const refusal = "the recalled bro 'Rambo(Clone) [local]' is still drawn in the capture crop 10 frames after the sweep set "
+  const refusal = "The recalled bro 'Rambo(Clone) [local]' is still drawn in the capture crop 10 frames after the sweep set "
     + 'its recall to end: its Update never ends the recall, so nothing was swept';
 
   await toolStub(t, (request) => {
@@ -3433,7 +3433,7 @@ test('the capture script ends recalls before its probe', async () => {
   assert.ok(guard.index < at(update, 'stateIndex++'), 'before the first state');
   const awaitRecalls = between('private void AwaitRecalls()', 'private void FailStart(');
   assert.match(awaitRecalls, /if \(\+\+recallFramesWaited < RecallFrames\) return;/, 'the wait is bounded in frames');
-  assert.match(awaitRecalls, /FailStart\("the recalled bro '"/, 'and fails naming the bro once the bound runs out');
+  assert.match(awaitRecalls, /FailStart\("The recalled bro '"/, 'and fails naming the bro once the bound runs out');
   assert.match(script, /private const int RecallFrames = 10;/);
   assert.match(between('private void Finish()', 'private bool WriteCapture('), /WriteCapture\(sweepStarted\)/, 'a sweep that never started leaves capture.json incomplete');
   assert.doesNotMatch(script, /swapSettle/, 'and advises nothing that cannot end it');
@@ -4192,7 +4192,7 @@ test('a game that stops mid-sweep ends the sweep instead of sitting out the time
   ));
 
   assert.equal(result.outcome.status, 'game-gone');
-  assert.match(result.outcome.message, /the game stopped while the sweep was running/);
+  assert.match(result.outcome.message, /The game stopped while the sweep was running/);
   assert.deepEqual(seen, ['ping', 'execute_code', 'game_state', 'execute_script'], 'the teardown is not sent to a game that is gone');
   assert.equal(typeof result.broClass, 'string');
   assert.ok(result.report.startsWith(`# Animation capture — ${result.broClass}\n`), 'and the report is still written, naming the probed class');
@@ -4681,7 +4681,7 @@ test('stop_game during a sweep is let through, and the sweep ends game-gone with
   assert.ok(Date.now() - runAt < timeoutMs, 'the sweep ran to its timeout after the game stopped');
   assert.equal(payload.success, false);
   assert.equal(payload.status, 'game-gone');
-  assert.match(payload.message, /the game stopped while the sweep was running/);
+  assert.match(payload.message, /The game stopped while the sweep was running/);
   assert.ok(!methods().includes('unload_script'), 'the teardown is not sent to a game that is gone');
 });
 
@@ -4710,7 +4710,7 @@ test('a sweep that times out answers with the log tail through the handler', { t
   const payload = await sweepPayload({ out: outDir, states: [statesPath], timeout: 1 });
   assert.equal(payload.success, false);
   assert.equal(payload.status, 'timeout');
-  assert.match(payload.message, /no done or error/);
+  assert.match(payload.message, /No done or error/);
   assert.match(payload.logTail, /player 0 has no character/);
   assert.doesNotMatch(payload.logTail, /unrelated/);
   assert.doesNotMatch(payload.logTail, /a sweep from before this one/);
@@ -5117,7 +5117,7 @@ test('runCapture waits out a pause before it sweeps, and refuses a bro that neve
   paused = Infinity;
   await assert.rejects(
     runCapture({ ...options, timeoutMs: 50 }, client, { pollMs: 5 }),
-    /nothing was swept: after 0s the game is paused \(MenuPause\)/,
+    /Nothing was swept: after 0s the game is paused \(MenuPause\)/,
   );
   assert.ok(!seen.includes('execute_script'));
 });
@@ -5160,7 +5160,7 @@ test('a sweep presses start past a cutscene pause and sweeps, and still refuses 
   pause = 'MenuPause';
   await assert.rejects(
     runCapture({ ...options, timeoutMs: 50 }, client, { pollMs: 5 }),
-    (err) => /nothing was swept: after 0s the game is paused \(MenuPause\);/.test(err.message) && !/pressed/.test(err.message),
+    (err) => /Nothing was swept: after 0s the game is paused \(MenuPause\);/.test(err.message) && !/pressed/.test(err.message),
   );
   assert.ok(!seen.includes('simulate_input'), 'a menu pause is the caller\'s: nothing pressed');
   assert.ok(!seen.includes('execute_script'));
@@ -5235,7 +5235,7 @@ test('a level sweep presses cutscenes past before the level wait and the swap, s
   game.reset('swap_bro');
   await assert.rejects(
     runCapture({ ...options, timeoutMs: 300 }, game.client, { pollMs: 5, sleep: game.sleep, isRunning: game.isRunning }),
-    (err) => /nothing was swept: after 0s the game is paused \(CutscenePause\); last game_state:/.test(err.message),
+    (err) => /Nothing was swept: after 0s the game is paused \(CutscenePause\); last game_state:/.test(err.message),
   );
   assert.ok(!game.seen.includes('simulate_input'), 'a cutscene the level path missed is not pressed after the swap');
 });
@@ -5304,7 +5304,7 @@ test('the readiness wait presses again only once a cutscene has outlasted a pres
   answer = { success: false, error: 'no frame read the press' };
   await assert.rejects(
     waitForSweepable({ ...waits, cutscene: {} }),
-    /nothing was swept: after 10s the game is paused \(CutscenePause\); start was pressed 4 times to dismiss a cutscene, the last press answering: no frame read the press; last game_state:/,
+    /Nothing was swept: after 10s the game is paused \(CutscenePause\); start was pressed 4 times to dismiss a cutscene, the last press answering: no frame read the press; last game_state:/,
   );
   assert.deepEqual(presses, [0, 3000, 6000, 9000]);
 

@@ -627,7 +627,7 @@ test('a fetch that outlasts its claim\'s lease while every read answers renews t
 });
 
 const failures = [
-  ['an error sentinel', { onRecorder: (game, args) => game.remote.write(path.posix.join(args.outDir, 'error'), 'the plan was refused: Unknown input action: rihgt') }, /the clip was not recorded: the plan was refused: Unknown input action: rihgt/],
+  ['an error sentinel', { onRecorder: (game, args) => game.remote.write(path.posix.join(args.outDir, 'error'), 'the plan was refused: Unknown input action: rihgt') }, /The clip was not recorded: the plan was refused: Unknown input action: rihgt/],
   ['an unloaded recorder', { onRecorder: (game, args) => game.remote.write(path.posix.join(args.outDir, 'unloaded'), 'the recorder was unloaded after 3 of 30 frames') }, /the recorder was unloaded before it finished/],
   ['a recorder that never finishes', { onRecorder: null }, /the recording had not finished 30 frames past its length, \d+s after it started: the recorder had written 7 of 30 frames at 4\.5 real frames a second/],
   ['a missing sidecar', { onRecorder: (game, args) => finishRecording(game, args, { sidecar: false }) }, /frames\.tsv did not arrive from the game: missing on the game's machine/],
@@ -849,7 +849,7 @@ test('an until step whose advance is refused fails naming it', async (t) => {
   });
   const { run } = await recordRun(t, game, { steps: [{ command: 'ping', expect: { contains: ['never there'] }, until: { timeout: 2 } }, markedStep()] });
   assert.equal(run.passed, false);
-  assert.match(run.results[0].error, /^the game was not advanced 30 frames to the next attempt: lockstep advance was refused: lockstep is not begun/);
+  assert.match(run.results[0].error, /^The game was not advanced 30 frames to the next attempt: lockstep advance was refused: lockstep is not begun/);
   assert.equal(run.results[0].attempts, 1);
 });
 

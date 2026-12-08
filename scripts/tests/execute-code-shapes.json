@@ -859,7 +859,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var clock = typeof(MainThreadDispatcher).GetMethod(\"RunClockMs\", BindingFlags.NonPublic | BindingFlags.Static);\nlong start = (long)clock.Invoke(null, null);\nEnumerable.Sum(Enumerable.Concat(Enumerable.Repeat(1L, 100000000), Enumerable.Repeat(1L, 100000000)));\nlong used = System.Math.Max(10L, (long)clock.Invoke(null, null) - start);\nIEnumerable<long> work = Enumerable.Empty<long>();\nfor (long n = (16000 - used) * 200000000L / used; n > 0; n -= int.MaxValue) work = Enumerable.Concat(Enumerable.Repeat(1L, (int)System.Math.Min(n, int.MaxValue)), work);\nreturn Enumerable.Sum(work);"
+        "code": "var clock = (System.Func<long>)System.Delegate.CreateDelegate(typeof(System.Func<long>), typeof(Unity_Inspector_Mod.MainThreadDispatcher).GetMethod(\"RunClockMs\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static));\nlong end = clock() + 16000;\nvar item = System.Linq.Expressions.Expression.Parameter(typeof(int), \"item\");\nvar live = System.Linq.Expressions.Expression.Lambda<System.Func<int, bool>>(System.Linq.Expressions.Expression.LessThan(System.Linq.Expressions.Expression.Invoke(System.Linq.Expressions.Expression.Constant(clock)), System.Linq.Expressions.Expression.Constant(end)), item).Compile();\nreturn System.Linq.Enumerable.Count(System.Linq.Enumerable.TakeWhile(System.Linq.Enumerable.Repeat(0, int.MaxValue), live));"
       },
       "expect": {
         "success": false,

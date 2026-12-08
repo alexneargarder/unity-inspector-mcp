@@ -29,9 +29,9 @@
                     : AccessTools.GetDeclaredMethods(type).FirstOrDefault(m => m.Name == name
                         && "(" + string.Join(",", m.GetParameters().Select(parameter => parameter.ParameterType.Name).ToArray()) + ")" == part[1].Substring(open));
                 int count = method == null ? 0 : PatchProcessor.GetOriginalInstructions(method).Count(ReadsTime);
-                if (count != int.Parse(part[2]))
+                if (!part[2].Split('|').Contains(count.ToString()))
                 {
-                    log("Left " + part[0] + "." + part[1] + " as the game has it: it reads Time.time " + count + " times, expected " + part[2]);
+                    log("Left " + part[0] + "." + part[1] + " as the game has it: it reads Time.time " + count + " times, expected " + part[2].Replace("|", " or "));
                     continue;
                 }
                 harmony.Patch(method, transpiler: transpiler);

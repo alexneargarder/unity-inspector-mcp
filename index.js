@@ -15,7 +15,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-import { COMMAND_CANCELED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, canceledError, defaultPort, digestToken, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, readTokenFile, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
+import { COMMAND_CANCELED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, canceledError, capitalized, defaultPort, digestToken, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, readTokenFile, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
 import { captureCommandHelp, configuredGameHost, defaultProcReader, isLoopbackHost, parseStatStartTicks, remoteEndpoint, activeUmmLog, composeExtraLaunchArgs, forgetCommandHelp, gameBuild, gameDataLocations, setUnplaceableInstancesCheck, gameStartTime, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, isGameRunning, isWsl, killGame, listInstances, ownedGameProcesses, parseRemoteAddress, probeInstanceMode, processIdentityLive, readEndpointRecord, readValidatedPidfile, removeInstance, resolveLaunchCommand, runCommandCapture, spawnDetached, userGameOutOfReach } from './lib/game-process.js';
 import { IGNORE_SIGNALS_FLAG, INSTANCE_ID_ENV, NO_INSTANCE_REASONS, instanceConfig, launcherConfig, ownInstanceMode, steamConfig, withRoot, withUserTempDirs } from './lib/instance.js';
 import { LAUNCH_REFUSED, PROFILE_ENV, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, withdrawWrapperArgs } from './lib/steam-launch.js';
@@ -262,8 +262,6 @@ async function launchedWithoutMods(config) {
   return true;
 }
 
-const capitalized = (text) => text.charAt(0).toUpperCase() + text.slice(1);
-
 function relaunchAdvice(last, { call = false, steamLead = false } = {}) {
   const fields = [...(call && steamLead ? ['steam: true'] : []), 'restart: true'];
   let flagInArgs = false;
@@ -319,7 +317,7 @@ const UMM_LOG_IN_PROFILE = 'UMM/Core/Log.txt';
 const GAME_DATA_FOLDERS = ['Broforce_Data', 'Broforce_beta_Data'];
 // UMM writes its log beside its own assembly
 const DIRECT_INSTALL_LOGS = GAME_DATA_FOLDERS.map(folder => `${folder}/Managed/UnityModManager/Log.txt`);
-// Unity only settled on Player.log in 2018.3; this game is 2017.4 and writes output_log.txt on Windows
+// Unity only settled on Player.log in 2018.3, so a 2017.4 game may write output_log.txt; the Windows build run natively writes neither
 const WINDOWS_PLAYER_LOGS = ['Player.log', 'output_log.txt'];
 const STALE_TOLERANCE_MS = START_TIME_TOLERANCE_MS;
 const SAME_RUN_WINDOW_MS = 60000;
@@ -2928,7 +2926,7 @@ async function switchedAwayNote(previousTarget, nextTarget) {
     return `${capitalized(targetDescription('remote'))} was left as it was: switching targets touches nothing on its machine.`;
   }
   if ((await isGameRunning(configOf(previousTarget))) !== true) return null;
-  return `${targetDescription(previousTarget)} is still running — switching targets left it alone. ` +
+  return `${capitalized(targetDescription(previousTarget))} is still running — switching targets left it alone. ` +
     `Switch back and use stop_game to stop it.`;
 }
 
@@ -3075,8 +3073,8 @@ async function withdrawnArgsNote(launch) {
 }
 
 function likelyCauses(launch, state) {
-  const { confirmation, launchOptions } = launch.startCauses ?? {};
-  const named = (state === 'no-process' ? [confirmation, launchOptions] : state === 'connection-refused' ? [launchOptions] : []).filter(Boolean);
+  const { missingGame, confirmation, launchOptions } = launch.startCauses ?? {};
+  const named = (state === 'no-process' ? [missingGame, confirmation, launchOptions] : state === 'connection-refused' ? [launchOptions] : []).filter(Boolean);
   return named.length > 0 ? ` Likely causes: ${named.join('; ')}.` : '';
 }
 
@@ -3137,10 +3135,10 @@ async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasI
       success: refusal === null,
       alreadyRunning: true,
       ...(refusal === null
-        ? { message: `${targetDescription(nextTarget)} is already running. Use ${relaunchAdvice(await lastLaunch(nextTarget))} to stop and relaunch.` }
+        ? { message: `${capitalized(targetDescription(nextTarget))} is already running. Use ${relaunchAdvice(await lastLaunch(nextTarget))} to stop and relaunch.` }
         : {
             state: "handshake-refused",
-            message: `${targetDescription(nextTarget)} is already running, but its inspector refused this server's connection: ${refusal}`,
+            message: `${capitalized(targetDescription(nextTarget))} is already running, but its inspector refused this server's connection: ${refusal}`,
           }),
       // The game this launch would have started is the one already running, so it names it
       // exactly as a launch of its own would
@@ -3216,7 +3214,7 @@ async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasI
         success: false,
         state: "stop-failed",
         message: asSentence(
-          `${targetDescription(nextTarget)} could not be stopped, so nothing was launched: ${killResult.detail}`
+          `${capitalized(targetDescription(nextTarget))} could not be stopped, so nothing was launched: ${killResult.detail}`
         ) + (survivors.length > 0 ? ` Stop pid ${survivors.join(', ')} by hand and try again.` : ''),
         ...(survivors.length > 0 ? { survivors } : {}),
       });
@@ -4352,7 +4350,7 @@ async function callTool(request, signal) {
               refreshLogs: endpoint ? () => withLogMirrors(unityClient, endpoint) : null,
               ...(endpoint && config.placed
                 ? {
-                    unfetchedLogs: `${targetDescription()} ended before its logs were synced after the run, so the run's lines ` +
+                    unfetchedLogs: `${capitalized(targetDescription())} ended before its logs were synced after the run, so the run's lines ` +
                       `were not fetched: the logs its game wrote arrive here within about a minute after it ends, at ${config.playerLog} and ${config.ummLog}`,
                   }
                 : {}),

@@ -977,7 +977,7 @@ test('a canceled run stops between steps, runs its cleanup and says it was cance
   });
   assert.deepEqual(client.sent.map((s) => s.command), ['ping', 'list_campaigns']);
   assert.equal(run.passed, false);
-  assert.equal(run.canceled, 'the run was canceled after 1 of 3 steps');
+  assert.equal(run.canceled, 'The run was canceled after 1 of 3 steps');
   assert.equal(run.cleanup.length, 1);
 
   const uncanceled = await runTestScript(path.join(dir, 'cancel.json'), stubClient([{}, {}, {}, {}]), {
@@ -1055,7 +1055,7 @@ test('a step whose command the cancel cut short never passes, an expected failur
   assert.match(run.results[0].error, /canceled before the step's command answered/);
   assert.equal(run.successfulSteps, 0);
   assert.equal(run.passed, false);
-  assert.equal(run.canceled, 'the run was canceled during step 1 of 2, before its command answered');
+  assert.equal(run.canceled, 'The run was canceled during step 1 of 2, before its command answered');
   assert.deepEqual(sent, ['ping', 'list_campaigns'], 'no later step; the cleanup still ran');
   assert.equal(run.cleanup[0].success, true);
 });
@@ -1095,7 +1095,7 @@ test('a continueOnFailure script stops at a cancel, neither waiting its wait nor
   assert.deepEqual(sent, ['ping', 'list_campaigns'], 'no later step; the cleanup still ran');
   assert.deepEqual(sleeps, [], 'the step\'s wait was not slept after the cancel');
   assert.equal(run.passed, false);
-  assert.equal(run.canceled, 'the run was canceled after 1 of 2 steps');
+  assert.equal(run.canceled, 'The run was canceled after 1 of 2 steps');
   assert.deepEqual(run.failures.map((f) => f.step), [1]);
   assert.equal(run.cleanup[0].success, true);
 });

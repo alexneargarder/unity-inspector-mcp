@@ -213,7 +213,7 @@ const entries = (source, name) => {
 test('no method the walk moves to the level clock is on ClockReaders, whose phase clock rewrites the same Time.time reads', () => {
   const seed = classSource('LevelSeed');
   for (const entry of entries(seed, 'IntervalReaders')) {
-    assert.match(entry, /^[\w.+<>]+:[\w<>]+:\d+(:[^:]+)?$/, `${entry} is the game's Type:field:reads, a static adding its launch value`);
+    assert.match(entry, /^[\w.+<>]+:[\w<>]+:\d+(\|\d+)*(:[^:]+)?$/, `${entry} is the game's Type:field:reads, each known build's reads joined by |, a static adding its launch value`);
   }
   assert.doesNotMatch(seed, /IntervalReflectors/, 'no mod method is listed by name');
   const clock = readFileSync(new URL('../lib/phase-clock.cs', import.meta.url), 'utf-8');
@@ -231,7 +231,7 @@ test('LevelSeed moves every method the walk finds touching a stored time onto th
   assert.match(move, /bool level = \(int\)method\[2\] > 0 && \(\(string\[\]\)method\[3\]\)\.Length > 0;\n\s*bool real = \(int\)method\[4\] > 0 && \(\(string\[\]\)method\[5\]\)\.Length > 0;/,
     'a method moves to a clock only when it reads that clock and touches a stored time of it');
   assert.match(move, /if \(real && heldByAudio\.Contains\(name\)\) real = false;/, 'a method on RealClockReaders keeps the held-audio resident\'s patch alone');
-  assert.match(move, /if \(count != int\.Parse\(part\[2\]\)\) throw new Exception\("the game's methods touching "/, 'a changed game method fails the install');
+  assert.match(move, /if \(!part\[2\]\.Split\('\|'\)\.Contains\(count\.ToString\(\)\)\)\n\s*\{\n\s*throw new Exception\("the game's methods touching "/, 'a changed game method fails the install');
   assert.doesNotMatch(seed.slice(seed.indexOf('private static bool InstallHooks('), seed.indexOf('private static bool MoveIntervals(')), /ToStoredClocks/);
   const transpiler = seed.slice(seed.indexOf('private static IEnumerable<CodeInstruction> ToStoredClocks('), seed.indexOf('private static void SeedSpawn('));
   assert.match(transpiler, /IEnumerable<CodeInstruction> instructions, System\.Reflection\.MethodBase original\)/);
@@ -249,6 +249,18 @@ test('LevelSeed moves every method the walk finds touching a stored time onto th
     'a new resident moves the methods again and drops a stale copy\'s clock host');
   assert.match(begin, /if \(clock != null\) UnityEngine\.Object\.DestroyImmediate\(clock\);\n\s*DropAlignment\(0\);\n\s*object\[\] audio = AppDomain\.CurrentDomain\.GetData\(AudioSlot\) as object\[\];\n\s*if \(audio != null && audio\.Length == AudioFields\) audio\[7\] = audio\[8\] = null;\n\s*installStage = 0;/,
     'a stale copy\'s window and alignment, which its dropped clock host would have ended, end with it');
+});
+
+test('IntervalReaders lists the stored times of every known build, a field one build lacks counting 0 reads there and leaving that build\'s census', () => {
+  const seed = classSource('LevelSeed');
+  assert.ok(entries(seed, 'IntervalReaders').includes('WorkshopCustomCampaignBrowser:lastListTime:0|3'), 'the Steam build\'s workshop list throttle, a field the GOG build lacks');
+  const install = seed.slice(seed.indexOf('private static bool ResolveInstall('), seed.indexOf('private static bool InstallAudio('));
+  assert.match(install, /System\.Reflection\.FieldInfo field = IntervalField\(part\);\n\s*if \(field == null && part\[2\]\.Split\('\|'\)\.Contains\("0"\)\) continue;\n\s*if \(field == null\) throw/,
+    'a listed field the game lacks is skipped only when 0 is among its reads');
+  const move = seed.slice(seed.indexOf('private static bool MoveIntervals('), seed.indexOf('private static bool InstallCallers('));
+  assert.match(move, /string\[\]\[\] known = IntervalReaders\.Select\(entry => entry\.Split\(':'\)\)\.Where\(part => IntervalField\(part\) != null\)\.ToArray\(\);\n\s*HashSet<string> listed = new HashSet<string>\(known\.Select\(/,
+    'the census compared with the walk holds only the fields this build has');
+  assert.match(move, /foreach \(string\[\] part in known\)/, 'only those fields\' reads are counted');
 });
 
 test('LevelSeed\'s level clock is the per-frame sum of deltaTime since the last seeded load, switched on there and off at the first load after the run, resetting the stored times that outlive a load', () => {

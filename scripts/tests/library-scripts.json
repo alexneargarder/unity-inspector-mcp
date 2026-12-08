@@ -1,6 +1,6 @@
 {
   "name": "Library scripts",
-  "description": "Runs the library scripts in the level that is loaded: trace-method-calls on an overloaded name, whose every overload it patches, and on a method the type inherits, patched on its declaring type for calls on the named type only; spawn-capture and dump-harmony-patches on that inherited method; trace-method-calls and spawn-capture on BroBase's inherited MustBroFailToWin, called on a mook the script spawns beside the bro and deactivates, which neither records, and on player 1's bro, which each records once; inspect-private-fields and watch-field on a private field a base class declares; watch-field's object still active under the pause menu; trace-method-calls and spawn-capture refusing a type the script system compiled; and diff-component on an inactive object named by a path with no leading slash. Needs RocketLib, and a vanilla bro or one derived from BroBase for player 1. Its first step closes a pause menu and destroys the probe and mook an earlier run left; its last step destroys them, and its cleanup closes the pause menu, destroys them and unloads every script it ran.",
+  "description": "Runs the library scripts in the level that is loaded: trace-method-calls on an overloaded name, whose every overload it patches, and on a method the type inherits, patched on its declaring type for calls on the named type only; spawn-capture and dump-harmony-patches on that inherited method; trace-method-calls, spawn-capture, dump-harmony-patches and find-by-type on the game's own Player, a name Rewired's Player shares; trace-method-calls and spawn-capture on BroBase's inherited MustBroFailToWin, called on a mook the script spawns beside the bro and deactivates, which neither records, and on player 1's bro, which each records once; inspect-private-fields and watch-field on a private field a base class declares; watch-field's object still active under the pause menu; trace-method-calls and spawn-capture refusing a type the script system compiled; and diff-component on an inactive object named by a path with no leading slash. Needs RocketLib, and a vanilla bro or one derived from BroBase for player 1. Its first step closes a pause menu and destroys the probe and mook an earlier run left; its last step destroys them, and its cleanup closes the pause menu, destroys them and unloads every script it ran.",
   "steps": [
     {
       "command": "execute_code",
@@ -125,6 +125,105 @@
         ],
         "notContains": [
           "Method not found"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "path": "trace-method-calls",
+        "args": {
+          "typeName": "Player",
+          "methodName": "IsAlive",
+          "maxCalls": "1"
+        }
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "Tracing 1 of 1 overload(s) of Player.IsAlive"
+        ],
+        "notContains": [
+          "Method not found",
+          "names more than one type"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "trace-method-calls"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "path": "spawn-capture",
+        "args": {
+          "typeName": "Player",
+          "methodName": "IsAlive",
+          "captureCount": "1"
+        }
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "Capturing 1 of 1 overload(s) of Player.IsAlive"
+        ],
+        "notContains": [
+          "Method not found",
+          "names more than one type"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "spawn-capture"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "path": "dump-harmony-patches",
+        "args": {
+          "typeName": "Player",
+          "methodName": "IsAlive"
+        }
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "Player.IsAlive():"
+        ],
+        "notContains": [
+          "Method not found",
+          "names more than one type"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "path": "find-by-type",
+        "args": {
+          "typeName": "Player"
+        }
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "instances of Player:"
+        ],
+        "notContains": [
+          "names more than one type",
+          "not a UnityEngine.Object subtype"
         ]
       }
     },
@@ -544,6 +643,20 @@
       "command": "unload_script",
       "params": {
         "path": "diff-component"
+      },
+      "expect": {
+        "notContains": [
+          "\"warnings\"",
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "find-by-type"
       },
       "expect": {
         "notContains": [

@@ -23,10 +23,10 @@ Update the mod and the server together, since a mismatched pair refuses to conne
 ```bash
 git clone https://github.com/alexneargarder/unity-inspector-mcp
 cd unity-inspector-mcp
-./setup.sh
+node setup.js
 ```
 
-`setup.sh` checks for Node, installs the dependencies and prints the client config with the absolute path already filled in. A plain `npm install` works too, you just don't get the printed config.
+`setup.js` checks the Node version, installs the dependencies and prints the client config with the absolute path already filled in. A plain `npm install` works too, you just don't get the printed config.
 
 ## Client configuration
 

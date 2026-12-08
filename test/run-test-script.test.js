@@ -188,6 +188,21 @@ test('a refused step fails the script before any command is sent', async (t) => 
   }
 });
 
+test('an image step with no runnable ffmpeg is refused before any command is sent, as an encoder problem rather than an invalid script', async (t) => {
+  const saved = process.env.UNITY_INSPECTOR_FFMPEG;
+  t.after(() => {
+    if (saved === undefined) delete process.env.UNITY_INSPECTOR_FFMPEG;
+    else process.env.UNITY_INSPECTOR_FFMPEG = saved;
+  });
+  process.env.UNITY_INSPECTOR_FFMPEG = path.join(await tempDir(t), 'no-such-ffmpeg');
+  startRecording();
+  const run = await runTestScript(await writeScript(t, { steps: [{ command: 'take_screenshot', image: { crop: [0, 0, 8, 8] } }] }), client);
+  assert.equal(run.refused, true);
+  assert.match(run.error, /^Nothing was run, since the image cannot be cut: step 1: the configured ffmpeg, UNITY_INSPECTOR_FFMPEG \(.*no-such-ffmpeg\), is not runnable \(no such program\)/);
+  assert.doesNotMatch(run.error, /game-side commands|Invalid script/);
+  assert.equal(requests.length, 0);
+});
+
 test('a library script that does not exist fails the script before any command is sent', async (t) => {
   startRecording();
   const scriptPath = await writeScript(t, {
@@ -414,7 +429,7 @@ test('cleanup is skipped when the game died under a step', async (t) => {
   const run = await runTestScript(scriptPath, client, { isRunning: async () => false });
   assert.match(run.results[0].error, /game likely crashed/);
   assert.deepEqual(run.cleanup, []);
-  assert.match(run.cleanupSkipped, /the game is gone/);
+  assert.match(run.cleanupSkipped, /The game is gone/);
   assert.equal(sent('unload_script').length, 0);
   assert.equal(run.passed, false);
 });
@@ -697,7 +712,7 @@ test('a canceled run naming LevelSeed still removes the hook, after its cleanup'
   await until(() => sent('ping').length > 0 && client.pending.size === 0, t, running);
   ended.abort();
   const run = await running;
-  assert.match(run.canceled, /the run was canceled/);
+  assert.match(run.canceled, /The run was canceled/);
   assert.equal(sent('game_state').length, 0);
   assert.deepEqual(requests.slice(-2).map((r) => r.method), ['list_campaigns', 'execute_code']);
   assert.equal(unhooks().length, 1);
@@ -820,7 +835,7 @@ test('a canceled held run closes the order gate before lockstep ends', { timeout
     () => runTestScript(scriptPath, client, { isRunning: async () => true, signal: AbortSignal.any([signal, ended.signal]) })));
   const run = await running;
   release?.();
-  assert.match(run.canceled, /the run was canceled/);
+  assert.match(run.canceled, /The run was canceled/);
   assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'ping', 'order off', 'end', 'list_campaigns']);
 });
 
@@ -1077,7 +1092,7 @@ test('continueOnFailure stops at a step the game died under, and cleanup is skip
   const run = await runTestScript(scriptPath, client, { isRunning: async () => false });
   assert.equal(run.completedSteps, 1);
   assert.equal(sent('ping').length, 0);
-  assert.match(run.cleanupSkipped, /the game is gone/);
+  assert.match(run.cleanupSkipped, /The game is gone/);
   assert.equal(run.failures.length, 1);
   assert.match(run.failures[0].error, /game likely crashed/);
   assert.equal(run.passed, false);
@@ -1206,7 +1221,7 @@ test('the run carries the log delta after the game died, and when the baseline c
     sleep: clock.sleep,
     now: clock.now,
   });
-  assert.match(run.cleanupSkipped, /the game is gone/);
+  assert.match(run.cleanupSkipped, /The game is gone/);
   assert.deepEqual(clock.sleeps, [], 'a game that is gone has no UMM buffer left to flush');
   assert.equal(run.logs.umm, undefined);
   assert.equal(run.logs.summary.lines, 1);
@@ -1220,7 +1235,7 @@ test('the run carries the log delta after the game died, and when the baseline c
     isRunning: async () => true,
     logPaths: async () => { throw new Error('no target'); },
   });
-  assert.match(broken.logs.error, /log baseline failed: no target/);
+  assert.match(broken.logs.error, /Log baseline failed: no target/);
 });
 
 test('the final log read waits out UMM\'s write buffer while the game runs', async (t) => {
@@ -1716,7 +1731,7 @@ test('a run_test_script canceled during a step\'s wait sends no later step, runs
   assert.equal(sent('game_state').length, 0, 'a step after the cancel reached the game');
   assert.equal(sent('list_campaigns').length, 1, 'the cleanup did not run');
   assert.equal(payload.passed, false);
-  assert.match(payload.canceled, /the run was canceled/);
+  assert.match(payload.canceled, /The run was canceled/);
 });
 
 test('a run canceled inside a simulate_input step cancels the plan in the game, and its cleanup still runs', { timeout: 20000 }, async (t) => {
@@ -1757,7 +1772,7 @@ test('a run canceled inside a simulate_input step cancels the plan in the game, 
   assert.equal(sent('game_state').length, 0, 'a step after the cancel reached the game');
   assert.equal(sent('list_campaigns').length, 1, 'the cleanup did not run');
   assert.equal(payload.passed, false);
-  assert.match(payload.canceled, /the run was canceled/);
+  assert.match(payload.canceled, /The run was canceled/);
 });
 
 test('a canceled run\'s cleanup input is polled to its end, not recorded as canceled', { timeout: 20000 }, async (t) => {
@@ -1789,7 +1804,7 @@ test('a canceled run\'s cleanup input is polled to its end, not recorded as canc
   t.after(() => rm(payload.resultsFile, { force: true }));
   const saved = JSON.parse(await readFile(payload.resultsFile, 'utf-8'));
 
-  assert.match(payload.canceled, /the run was canceled/);
+  assert.match(payload.canceled, /The run was canceled/);
   assert.equal(sent('input_plan').length, 1, 'the cleanup plan was polled to its end');
   assert.equal(saved.cleanup[0].success, true, saved.cleanup[0].error);
   assert.equal(saved.cleanup[0].canceled, undefined);

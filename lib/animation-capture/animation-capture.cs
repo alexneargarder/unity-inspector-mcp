@@ -750,7 +750,9 @@ public class AnimationCapture : MonoBehaviour
     {
         if (character == null)
         {
-            FailStart(sceneError ?? "player " + playerIndex + "'s bro was destroyed before the sweep started, so nothing was swept");
+            FailStart(sceneError != null
+                ? char.ToUpper(sceneError[0]) + sceneError.Substring(1)
+                : "Player " + playerIndex + "'s bro was destroyed before the sweep started, so nothing was swept");
             return;
         }
 
@@ -762,7 +764,7 @@ public class AnimationCapture : MonoBehaviour
         }
         if (++recallFramesWaited < RecallFrames) return;
 
-        FailStart("the recalled bro '" + recalled + "' is still drawn in the capture crop " + RecallFrames
+        FailStart("The recalled bro '" + recalled + "' is still drawn in the capture crop " + RecallFrames
             + " frames after the sweep set its recall to end: its Update never ends the recall, so nothing was swept");
     }
 
@@ -1664,7 +1666,7 @@ public class AnimationCapture : MonoBehaviour
         ReleaseCaptureTexture();
         LiveClaim.Hold(gameObject, claimToken, outDir, holdSeconds);
 
-        if (!WriteCapture(sweepStarted)) fatal = fatal ?? "writing " + CaptureFile + " failed";
+        if (!WriteCapture(sweepStarted)) fatal = fatal ?? "Writing " + CaptureFile + " failed";
 
         if (fatal != null)
         {
@@ -1698,7 +1700,7 @@ public class AnimationCapture : MonoBehaviour
         }
         catch (Exception ex)
         {
-            if (complete) fatal = "writing " + CaptureFile + ": " + ex.Message;
+            if (complete) fatal = "Writing " + CaptureFile + ": " + ex.Message;
             if (!captureWriteLogged)
             {
                 captureWriteLogged = true;

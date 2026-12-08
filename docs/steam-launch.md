@@ -10,6 +10,12 @@ On Linux it uses `steam` on `PATH`, or else `steam.sh` in `~/.local/share/Steam`
 
 If none of those are found, or on macOS, the server does a protocol launch of `steam://rungameid/274190` through `cmd /c start ""` on Windows, `xdg-open` on Linux and `open` on macOS. That passes no arguments, so `launchArgs` and `vanilla` are dropped and the reply's note names them. The server then gives the game 60 seconds to answer once the launch command has exited or the game has started, and waits up to 10 minutes while the command is still running with no game.
 
+## Finding the game
+
+The server looks for Broforce in `steamapps/common/Broforce` of every Steam library listed in a Steam folder's `steamapps/libraryfolders.vdf`, the folder's own included. On Windows that's the folder found above, on Linux `~/.local/share/Steam`, `~/.steam/steam` and the Flatpak and snap Steam folders, and on macOS `~/Library/Application Support/Steam`. The game folder's `.doorstop_version` and Doorstop files below are read from there.
+
+When a Steam launch ends with no game running and none of the libraries the server could read holds Broforce, the reply names those libraries and says a game installed outside Steam is launched by setting `BROFORCE_LAUNCH_CMD`. A library it can't read never stops a launch.
+
 ## Finding the profile
 
 A `BROFORCE_PROFILE` name, or `Default` when it isn't set, is looked up in r2modman's profiles folder, `r2modmanPlus-local/Broforce/profiles`. On Linux that folder is under `$XDG_CONFIG_HOME` (or `~/.config`), and the Flatpak r2modman's `profiles` folder is checked too. On Windows it's under `%APPDATA%`. If both have the profile with Unity Mod Manager in it, the launch is refused before anything runs: set `BROFORCE_PROFILE` to the full path of the profile in the r2modman you launch Broforce with, or set `BROFORCE_PROFILE_FLATPAK` to `true` for the Flatpak r2modman or `false` for the regular one, and only that one's folder is checked. If you've moved r2modman's data folder somewhere else, set `BROFORCE_PROFILE` to the profile's full path. If it's the Flatpak r2modman's, also set `BROFORCE_PROFILE_FLATPAK` to `true`, so the game is launched the Flatpak way below, from that folder. If the profile you name doesn't have Unity Mod Manager in it, the launch is refused before anything runs and the reply lists the paths it looked at.

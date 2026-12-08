@@ -21,29 +21,49 @@ public static class FindByType
         if (!int.TryParse(maxStr, out maxResults))
             maxResults = 50;
 
-        Type targetType = null;
+        var matches = new List<Type>();
         var candidates = new List<Type>();
 
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        for (int pass = 0; pass < 2 && matches.Count == 0; pass++)
         {
-            try
+            var assemblies = AppDomain.CurrentDomain.GetAssemblies()
+                .Where(a => (a is System.Reflection.Emit.AssemblyBuilder) == (pass == 1)).ToList();
+            foreach (var assembly in assemblies)
             {
-                foreach (var type in assembly.GetTypes())
+                try
                 {
-                    if (type.Name == typeName || type.FullName == typeName)
+                    var exact = assembly.GetType(typeName, false);
+                    if (exact != null && !matches.Contains(exact))
+                        matches.Add(exact);
+                }
+                catch { }
+            }
+            if (matches.Count > 0)
+                break;
+            foreach (var assembly in assemblies)
+            {
+                try
+                {
+                    foreach (var type in assembly.GetTypes())
                     {
-                        targetType = type;
-                        break;
-                    }
-                    if (type.Name.Contains(typeName))
-                    {
-                        candidates.Add(type);
+                        if (type.Name == typeName)
+                            matches.Add(type);
+                        else if (type.Name.Contains(typeName))
+                            candidates.Add(type);
                     }
                 }
-                if (targetType != null) break;
+                catch { }
             }
-            catch { }
         }
+
+        if (matches.Count > 1)
+        {
+            ScriptContext.Logger(typeName + " names more than one type: " +
+                string.Join(", ", matches.Select(t => t.FullName + " in " + t.Assembly.GetName().Name).ToArray()));
+            return;
+        }
+
+        var targetType = matches.Count == 1 ? matches[0] : null;
 
         if (targetType == null && candidates.Count > 0)
         {

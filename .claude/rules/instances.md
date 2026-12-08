@@ -44,7 +44,7 @@ paths:
 
 - Instance launches and stops are serialized (`acquireInstanceOp()`): a `stop_game` of the instance started after an instance `launch_game` ends that launch, and one started before never does.
 - `restart` runs the launcher's stop first, and launches nothing when that stop answered `unknown` or left survivors.
-- A placed instance is never signaled: only the launcher stops it (`stopPlacedInstance()`). A stop of an instance with no record at its start reads the record again afterwards (`placedAfterLocalStop()`); a record there makes the stop `unknown`, so `owner.pid` stays, `remove` is skipped and a restart launches nothing.
+- A placed instance is never signaled, nor one whose `game.pid` names a live non-Broforce process in its `work/`: only the launcher stops it (`stopPlacedInstance()`). A stop of an instance with no record at its start reads the record again afterwards (`placedAfterLocalStop()`); a record there makes the stop `unknown`, so `owner.pid` stays, `remove` is skipped and a restart launches nothing.
 - **The gone marker**: in own-instance mode, a stop that found the instance already gone, or a remove that exited 0, writes the id's `goneInstanceMarker()`, on which the own-instance reaper asks the launcher nothing; every instance launch deletes it before its spawn. The gone check fails while any launch is still running, an earlier server process's included.
 - Every claim of `owner.pid` goes through `claimInstance()`, and no claim creates the instance directory.
 

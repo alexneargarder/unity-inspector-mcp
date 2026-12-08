@@ -134,6 +134,33 @@ test("a failed identity check's note reads the whole log read from a server star
 const checkOf = (args) => /[/\\]checks[/\\]([^/\\]+)[/\\]/.exec(args.script)[1];
 const ping = [{ command: 'ping' }];
 
+test('a Windows-build launch accounts its player log and game output as absent, a Linux launch lacking them as missing', async (t) => {
+  for (const platform of ['WindowsPlayer', 'LinuxPlayer']) {
+    answerRunTestScript(() => passed);
+    answerTool('launch_game', ({ id, dir: instanceDir }) => {
+      const archive = path.join(instanceDir, 'launches', '1');
+      mkdirSync(archive, { recursive: true });
+      writeFileSync(path.join(archive, 'Log.txt'), '[Fixture] Loaded\n');
+      writeFileSync(path.join(archive, 'launch.log'), '[2026-01-01 00:00:00] launch: requested\n');
+      writeFileSync(path.join(archive, 'ended'), `${JSON.stringify({ endedAt: new Date().toISOString(), how: 'stop', logs: 'missing:player,output' })}\n`);
+      return { success: true, instance: { seq: 1 }, runningInstances: [{ id, host: os.hostname() }] };
+    });
+    answerTool('execute_code', ({ args }) => {
+      if (args.code.includes('LoadedBuilds.Read()')) return { success: true, result: JSON.stringify({ platform, assemblies: [], modEntries: [] }) };
+      if (args.code.endsWith('return BroMakerIssues.Frame();')) return { success: true, result: 1 };
+      if (args.code.includes('BroMakerIssues.Read(')) return { success: true, result: JSON.stringify({ issues: [] }) };
+      return undefined;
+    });
+    const { out } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [{ id: 'p', steps: ping }] }]);
+
+    const launch = JSON.parse(await fs.readFile(path.join(out, 'launches', '1', 'accounting.json'), 'utf8'));
+    const unwritten = platform === 'WindowsPlayer' ? 'absent' : 'missing';
+    assert.deepEqual({ player: launch.logs.player, umm: typeof launch.logs.umm, output: launch.logs.output }, { player: unwritten, umm: 'object', output: unwritten }, platform);
+    const run = JSON.parse(await fs.readFile(path.join(out, 'accounting.json'), 'utf8'));
+    assert.equal(run.ok, platform === 'WindowsPlayer', platform);
+  }
+});
+
 function placeOnHosts() {
   const hosts = new Map();
   answerTool('launch_game', ({ id }) => {

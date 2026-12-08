@@ -279,7 +279,7 @@ test('capture_animations is refused while a test script runs, its waits included
 
   ended.abort();
   const finished = await running;
-  assert.match(JSON.parse(textOf(finished)).canceled, /^the run was canceled after 1 of 1 steps/, textOf(finished));
+  assert.match(JSON.parse(textOf(finished)).canceled, /^The run was canceled after 1 of 1 steps/, textOf(finished));
   const sweepStart = requests.length;
   const sweepEnded = new AbortController();
   let afterAnswered = false;

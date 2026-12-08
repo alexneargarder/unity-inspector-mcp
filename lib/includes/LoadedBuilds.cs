@@ -99,7 +99,7 @@
         });
 
         StringBuilder json = new StringBuilder();
-        json.Append("{\"umm\": ").Append(Quote(umm)).Append(", \"assemblies\": [");
+        json.Append("{\"platform\": ").Append(Quote(UnityEngine.Application.platform.ToString())).Append(", \"umm\": ").Append(Quote(umm)).Append(", \"assemblies\": [");
         for (int i = 0; i < builds.Count; i++)
         {
             Built built = builds[i];

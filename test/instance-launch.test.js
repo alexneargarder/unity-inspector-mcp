@@ -2660,7 +2660,7 @@ for (const args of [{}, { remove: true }]) {
 
 for (const [launcher, running] of [['4343 777', true], ['4343 778', false]]) {
   test(`stop_game of an instance whose directory is not there yet ${running ? 'asks the launcher while' : 'answers gone once'} a launch an earlier server started ${running ? 'still runs' : 'has ended'}`, { timeout: 30000, skip: !isLinux }, async (t) => {
-    setProcReader(fakeProcReader({ 4343: { comm: 'bf', startTicks: 777 } }));
+    setProcReader(fakeProcReader({ 4343: { comm: 'launcher', startTicks: 777 } }));
     await fs.mkdir(path.dirname(launchRecordFile()), { recursive: true });
     await fs.writeFile(launchRecordFile(), JSON.stringify({ instance: { launchArgs: null, vanilla: false, launcher } }) + '\n');
     forgetLaunchRecords();

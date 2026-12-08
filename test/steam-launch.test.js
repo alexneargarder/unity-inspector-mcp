@@ -14,7 +14,7 @@ import { cancelAtEnd, until } from './support/until.js';
 const { configureLaunchTiming, handleToolCall, setLaunchResolver, unityClient } = await import('../index.js');
 const { LINUX_GAME_COMM, composeExtraLaunchArgs, lastSpawnOptions, resolveLaunchCommand, setCommandSpawner, setProcReader, wineserverHoldsPrefix } = await import('../lib/game-process.js');
 const { LAUNCH_REFUSED, parseRegQuery, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, realFlatpakDataRoot, realOnPath, realProfilesRoot, resolveSteamLaunch, withWinhttpOverride, withdrawWrapperArgs } = await import('../lib/steam-launch.js');
-const { COMMAND_CANCELED, FLATPAK_STEAM_ROOT, SNAP_STEAM_ROOT } = await import('../lib/unity-client.js');
+const { COMMAND_CANCELED, FLATPAK_STEAM_ROOT, SNAP_STEAM_ROOT, findSteamGame, steamRoots } = await import('../lib/unity-client.js');
 
 const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'steam-launch-')));
 test.after(() => fs.rm(scratch, { recursive: true, force: true }));
@@ -114,6 +114,58 @@ test('Windows: Steam is the HKLM install path, then HKCU\'s SteamPath, and with 
   assert.equal(none.source, 'steam-protocol');
   assert.equal(none.command, 'cmd');
   assert.deepEqual(none.ignoredArgs, ['-x']);
+});
+
+test('Windows: the game is looked up in the libraries of the Steam folder the registry names, and its Doorstop read from there', async () => {
+  const steam = path.join(scratch, `win-steam-${++counter}`);
+  const library = path.join(scratch, `win-library-${counter}`);
+  await write(path.join(steam, 'steamapps/libraryfolders.vdf'),
+    `"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"${steam}"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"${library}"\n\t}\n}\n`);
+  const gamePath = path.join(library, 'steamapps/common/Broforce');
+  await write(path.join(gamePath, 'winhttp.dll'));
+  await write(path.join(gamePath, '.doorstop_version'), '3.4.0\n');
+  const found = await findSteamGame({ home: path.join(scratch, 'no-home'), roots: [steam] });
+  assert.equal(found.gamePath, gamePath);
+  assert.deepEqual(found.searched, [steam, library]);
+  const bare = path.join(scratch, `win-bare-steam-${counter}`);
+  await fs.mkdir(bare);
+  assert.deepEqual(await findSteamGame({ roots: [bare, path.join(scratch, 'no-steam')] }), { gamePath: null, protonPrefix: null, steamapps: null, searched: [bare] },
+    'a Steam folder with no steamapps yet is read and holds no game; a missing one is not read');
+
+  const { lookups } = await fixture({ profile: null });
+  const asked = [];
+  const launch = await resolve({ vanilla: true }, { platform: 'win32', lookups: {
+    ...lookups,
+    registry: async (key) => (key.startsWith('HKLM') ? steam : null),
+    findSteamGame: async (roots) => {
+      asked.push(roots);
+      return roots ? findSteamGame({ roots }) : { gamePath: null, protonPrefix: null, steamapps: null, searched: [] };
+    },
+  } });
+  assert.deepEqual(asked, [[steam]]);
+  assert.deepEqual(applaunchArgs(launch), ['--doorstop-enable', 'false'], 'the game folder\'s Doorstop 3 switched off');
+  assert.equal(launch.startCauses.missingGame, null);
+
+  assert.deepEqual(steamRoots('/u', 'darwin'), [path.join('/u', 'Library/Application Support/Steam')]);
+  assert.deepEqual(steamRoots('/u', 'win32'), []);
+});
+
+test('a Steam launch whose libraries hold no Broforce names that cause beside the others, and one that read no library does not', async () => {
+  const { lookups } = await fixture();
+  const searched = ['C:/Steam', 'D:/SteamLibrary'];
+  const missing = { ...lookups, findSteamGame: async () => ({ gamePath: null, protonPrefix: null, steamapps: null, searched }) };
+  for (const platform of ['win32', 'linux']) {
+    const launch = await resolve({}, { platform, lookups: missing });
+    assert.match(launch.startCauses.missingGame, /Broforce is not in any Steam library this server read \(C:\/Steam, D:\/SteamLibrary\).*BROFORCE_LAUNCH_CMD/, platform);
+    assert.match(launch.startCauses.confirmation, /Allow game launch\?/, platform);
+  }
+  const mac = await resolveLaunchCommand({}, {}, 'darwin', null, missing);
+  assert.equal(mac.source, 'steam-protocol');
+  assert.match(mac.startCauses.missingGame, /D:\/SteamLibrary/);
+
+  const unread = { ...lookups, findSteamGame: async () => ({ gamePath: null, protonPrefix: null, steamapps: null, searched: [] }) };
+  assert.equal((await resolve({}, { platform: 'win32', lookups: unread })).startCauses.missingGame, null);
+  assert.equal((await resolveLaunchCommand({}, {}, 'darwin', null, unread)).startCauses, null);
 });
 
 test('reg query\'s answer is read for its value, spaces in the path included, and nothing else', () => {
@@ -362,7 +414,9 @@ test('the likely causes are split by what each launch path can actually hit', as
 
 test('resolveSteamLaunch answers null on macOS, leaving the protocol launch', async () => {
   assert.equal(await resolveSteamLaunch({}, { env: {}, platform: 'darwin', lookups: {} }), null);
-  const mac = await resolveLaunchCommand({ vanilla: true, extraArgs: ['-x'] }, {}, 'darwin');
+  const mac = await resolveLaunchCommand({ vanilla: true, extraArgs: ['-x'] }, {}, 'darwin', null, {
+    findSteamGame: async () => ({ gamePath: null, protonPrefix: null, steamapps: null, searched: [] }),
+  });
   assert.equal(mac.command, 'open');
   assert.deepEqual(mac.ignoredArgs, ['--vanilla', '-x']);
 });
@@ -808,7 +862,7 @@ async function stubSteam(t, script, options = {}) {
   const root = path.join(f.home, 'steam-root');
   await write(path.join(root, 'steam.sh'), `#!/bin/sh\n${typeof script === 'function' ? script(f) : script}\n`);
   await fs.chmod(path.join(root, 'steam.sh'), 0o755);
-  const lookups = { ...f.lookups, onPath: async () => false, steamRoots: () => [root] };
+  const lookups = { ...f.lookups, onPath: async () => false, steamRoots: () => [root], ...options.lookups };
   setLaunchResolver((requested, _env, platform, config) => resolveLaunchCommand(requested, {}, 'linux', config, lookups));
   delete process.env.BROFORCE_LAUNCH_CMD;
   configureLaunchTiming({ steamStartMs: 120000, startConfirmMs: 15000, startStableMs: 150, startPollMs: 50, vanillaExitWaitMs: 60000 });
@@ -973,6 +1027,20 @@ test('a modded launch through Steam that leaves no process polls the cold-start 
   assert.match(payload.message, /Allow game launch\?/);
   assert.match(payload.message, /Steam Launch Options must run r2modman's linux_wrapper\.sh before %command%/);
   assert.doesNotMatch(payload.message, /the launch command exited without leaving a game running/);
+});
+
+test('a Steam launch that leaves no process with no Broforce in any library read names the missing game and BROFORCE_LAUNCH_CMD', { timeout: 30000, skip: !isLinux }, async (t) => {
+  const library = path.join(scratch, `empty-library-${++counter}`);
+  await stubSteam(t, 'exit 0', { lookups: { findSteamGame: async () => ({ gamePath: null, protonPrefix: null, steamapps: null, searched: [library] }) } });
+  startBudgetRunsOut();
+  noGame();
+
+  const payload = JSON.parse(textOf(await launch(t, {})));
+
+  assert.equal(payload.state, 'no-process', payload.message);
+  assert.ok(payload.message.includes(`Broforce is not in any Steam library this server read (${library})`), payload.message);
+  assert.match(payload.message, /a game installed outside Steam is launched by setting BROFORCE_LAUNCH_CMD/);
+  assert.match(payload.message, /Allow game launch\?/);
 });
 
 test('a modded launch through Steam whose game runs with nothing listening names only the Launch Options', { timeout: 30000, skip: !isLinux }, async (t) => {

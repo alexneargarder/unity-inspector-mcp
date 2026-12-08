@@ -545,12 +545,12 @@ test('the already-running reply names a relaunch with mods the rule accepts, and
   await launched({ launchArgs: '--some-flag' });
   const running = await launched({});
   assert.equal(running.alreadyRunning, true);
-  assert.equal(running.message, 'the user\'s game is already running. Use restart: true, launchArgs: "--some-flag" to stop and relaunch.');
+  assert.equal(running.message, 'The user\'s game is already running. Use restart: true, launchArgs: "--some-flag" to stop and relaunch.');
   await restarted({ restart: true, launchArgs: '--some-flag' });
 
   await restarted({ restart: true, launchArgs: '' });
   const plain = await launched({});
-  assert.equal(plain.message, 'the user\'s game is already running. Use restart: true to stop and relaunch.');
+  assert.equal(plain.message, 'The user\'s game is already running. Use restart: true to stop and relaunch.');
   await restarted({ restart: true });
   assert.deepEqual(await steamLaunches(), ['--some-flag', '--some-flag', '', '']);
 });
@@ -561,7 +561,7 @@ test('the already-running reply after a vanilla launch, its game since replaced 
   invalidateGameProcessScan();
   const running = await launched({});
   assert.equal(running.alreadyRunning, true);
-  assert.equal(running.message, 'the user\'s game is already running. Use restart: true, launchArgs: "--vanilla --some-flag", vanilla: false (with --vanilla taken out of launchArgs) to stop and relaunch.');
+  assert.equal(running.message, 'The user\'s game is already running. Use restart: true, launchArgs: "--vanilla --some-flag", vanilla: false (with --vanilla taken out of launchArgs) to stop and relaunch.');
 
   const relaunched = await restarted({ restart: true, launchArgs: '--some-flag', vanilla: false });
   assert.equal(relaunched.vanilla, undefined);
