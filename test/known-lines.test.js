@@ -82,6 +82,42 @@ test("a doodad's AttachMe sent to a ground object that is not a Block is known f
   assert.equal(verdict(ATTACH, [...SEND, 'Drunken_Broster.MeleeItems.ShootableCircularDoodad:Attach()', 'Doodad:Update()']), null);
 });
 
+test("the exit-time projectile null reference is credited to the patched Map.RemoveProjectile it reached, in either trace form", () => {
+  const NULL_REF = 'NullReferenceException: Object reference not set to an instance of an object';
+  const unindented = [
+    '[Manager] Destroying when exit.',
+    `[Unity] <color=red>${NULL_REF}</color>`,
+    '[Unity] <color=red>Stack trace:',
+    '(wrapper dynamic-method) MonoMod.Utils.DynamicMethodDefinition.Map.RemoveProjectile_Patch1 (Projectile) <0x0003d>',
+    'Projectile.DeregisterProjectile () <0x00014>',
+    'Projectile.OnDestroy () <0x00016>',
+    '</color>',
+    NULL_REF,
+    'at (wrapper dynamic-method) MonoMod.Utils.DynamicMethodDefinition.Map.RemoveProjectile_Patch1 (Projectile) <0x0003d>',
+    'at Projectile.DeregisterProjectile () <0x00014>',
+    'at Projectile.OnDestroy () <0x00016>',
+    '',
+    ' ',
+    '(Filename:  Line: -1)',
+    '',
+    '',
+  ].join('\n');
+  const indented = [
+    NULL_REF,
+    '  at MonoMod.Utils.DynamicMethodDefinition.Map.RemoveProjectile_Patch1 (.Projectile projectile) [0x00000] in <filename unknown>:0 ',
+    '  at Projectile.DeregisterProjectile () [0x00000] in <filename unknown>:0 ',
+    '  at Projectile.OnDestroy () [0x00000] in <filename unknown>:0 ',
+    ' ',
+    '(Filename:  Line: -1)',
+    '',
+    '',
+  ].join('\n');
+  for (const player of [unindented, indented]) {
+    const { entries } = accountLaunch({ launch: 1, logs: {}, texts: { player, umm: null, output: null }, knownLines });
+    assert.deepEqual(entries.map(({ source, frame, known }) => ({ source, frame, known })), [{ source: 'Unity', frame: 'Map.RemoveProjectile', known: 'map-ondestroy-nulls-lists' }], player);
+  }
+});
+
 const STACK_LINES = ['block-piece-prefab-index', 'doodad-attach-me-non-block'];
 const stackOf = (name) => ({
   'block-piece-prefab-index': `Block.AddBlockPiece < DirtBlock.FirstFrame < ${name}.Run < Map.Start`,

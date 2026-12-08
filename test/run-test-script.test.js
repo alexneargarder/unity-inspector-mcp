@@ -1152,6 +1152,38 @@ test('the run carries what the player log gained, also when a step failed', asyn
   assert.equal(unity.groups[0].message, 'NullReferenceException: boom');
 });
 
+test("a mod exception's unindented detail and inner-exception lines in the player log stay with its frames", async (t) => {
+  startRecording();
+  const dir = await tempDir(t);
+  const player = path.join(dir, 'Player.log');
+  await writeFile(player, '');
+  answer = (request, socket) => {
+    appendFile(player, [
+      '[BroMakerLib][01:29:06] <color=red><b>[Exception]</b></color> <color=red>System.ArgumentNullException: Argument cannot be null.',
+      'Parameter name: cutscene',
+      '  at BroMakerLib.Cutscenes.CustomCutsceneController.LoadHeroCutscene (BroMakerLib.Cutscenes.CustomIntroCutscene cutscene, Single delay, Boolean setFinishCampaignAfterCutscene) [0x00000] in <filename unknown>:0 ',
+      '  at BroMakerLib.Player_SpawnHero_Patch.Postfix (.Player __instance) [0x00000] in <filename unknown>:0 </color>',
+      "[Unity Inspector Mod] Script compiler failure in 'shapes-cause':",
+      "Cause: Mono.CSharp.InternalErrorException: `System.Collections.Generic.Dictionary<TKey,TValue>' must be type definition or nested non-inflated type to MakeGenericType",
+      '   at InflatedTypeSpec Mono.CSharp.TypeSpec.MakeGenericType(IModuleContext context, TypeSpec[] targs)',
+      "Wrapped by: Mono.CSharp.InternalErrorException: Unexpected error when loading type `System.Collections.Generic.Dictionary<TKey,TValue>.KeyCollection.Enumerator'",
+      '   at void Mono.CSharp.TypeSpec.InitializeMemberCache(bool onlyTypes)',
+      'Wrapped by: Mono.CSharp.InternalErrorException: (3,23): ShapesCauseKeys.Sum()',
+      '   at void Mono.CSharp.AssemblyDefinition.Emit()',
+      '   at CompileResult Unity_Inspector_Mod.ScriptCompiler.Compile(string name, string source)',
+      '',
+    ].join('\n')).then(() => reply(socket, request.id, { success: true }));
+  };
+  const scriptPath = await writeScript(t, { steps: [{ command: 'ping' }] });
+  const run = await runTestScript(scriptPath, client, { logPaths: async () => ({ umm: null, player }), isRunning: async () => true });
+  const frames = run.logs.bySource.flatMap((s) => s.groups.map((g) => [s.source, g.frame ?? null])).sort();
+  assert.deepEqual(frames, [
+    ['BroMakerLib', 'BroMakerLib.Cutscenes.CustomCutsceneController.LoadHeroCutscene'],
+    ['Unity Inspector Mod', 'Unity_Inspector_Mod.ScriptCompiler.Compile'],
+  ], JSON.stringify(run.logs));
+  assert.equal(run.logs.summary.errors, 2);
+});
+
 test('the run carries the log delta after the game died, and when the baseline could not be taken', async (t) => {
   startRecording();
   const dir = await tempDir(t);

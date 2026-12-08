@@ -116,3 +116,57 @@ test('a known-lines pattern name no loaded file defines, two files define, or a 
     return true;
   });
 });
+
+const credits = (accounting) => accounting.entries.map(({ source, text, frame, known }) => ({ source, text, frame, known }));
+
+test("a Unity exception whose unindented frames end in a blank line above its trailer keeps its frames and stack", async (t) => {
+  const knownLines = loadKnownLines([await knownLinesFile(t, [{
+    id: 'wave-puff',
+    source: 'Unity',
+    severity: 'exception',
+    match: '^NullReferenceException: Object reference not set to an instance of an object$',
+    stack: '^FlameWallExplosion\\.CreateFlashBangPoint < FlameWallExplosion\\.RunPoints < FlameWallExplosion\\.Update$',
+    why: 'The fixture line',
+  }])]);
+  const player = [
+    '[Unity Inspector Mod] [Script:wave-probe-check] throw 1 frame 2473 t 29.375: NullReference in FlameWallExplosion.CreateFlashBangPoint (int,int,int,int) <0x005fe>',
+    'NullReferenceException: Object reference not set to an instance of an object',
+    'at FlameWallExplosion.CreateFlashBangPoint (int,int,int,int) <0x005fe>',
+    'at FlameWallExplosion.RunPoints () <0x005e8>',
+    'at (wrapper dynamic-method) MonoMod.Utils.DynamicMethodDefinition.FlameWallExplosion.Update_Patch0 (FlameWallExplosion) <0x00106>',
+    '',
+    ' ',
+    '(Filename:  Line: -1)',
+    '',
+    '',
+  ].join('\n');
+  const accounting = accountLaunch({ launch: 1, logs: {}, texts: { player, umm: null, output: null }, knownLines });
+  assert.deepEqual(credits(accounting), [{
+    source: 'Unity', text: 'NullReferenceException: Object reference not set to an instance of an object', frame: 'FlameWallExplosion.CreateFlashBangPoint', known: 'wave-puff',
+  }]);
+});
+
+test("a mod's exception whose message ends in a blank line keeps the frames below it, in either log", async (t) => {
+  const knownLines = loadKnownLines([await knownLinesFile(t, [])]);
+  const message = "System.MethodAccessException: Method `BroMakerLib.Storages.BroMakerStorage:GetModByAssembly (System.Reflection.Assembly)' is inaccessible from method `Furibrosa.Furibrosa:RegisterNetworkPrefabs ()'";
+  const player = [
+    `[BroMakerLib][22:51:52] <color=red><b>[Exception]</b></color> <color=red>${message}`,
+    '',
+    '  at Furibrosa.Furibrosa.HarmonyPatches (HarmonyLib.Harmony harmony) [0x00000] in <filename unknown>:0 ',
+    '  at BroMakerLib.BroMaker.ApplyBroPatches (HarmonyLib.Harmony harmony) [0x00000] in <filename unknown>:0 </color>',
+    '[BroMakerLib][22:51:53] Finish Initialization',
+    '',
+  ].join('\n');
+  const umm = [
+    `[BroMakerLib][22:51:52] [Exception] ${message}`,
+    '',
+    '  at Furibrosa.Furibrosa.HarmonyPatches (HarmonyLib.Harmony harmony) [0x00000] in <filename unknown>:0 ',
+    '  at BroMakerLib.BroMaker.ApplyBroPatches (HarmonyLib.Harmony harmony) [0x00000] in <filename unknown>:0 ',
+    '[BroMakerLib][22:51:53] Finish Initialization',
+    '',
+  ].join('\n');
+  for (const texts of [{ player, umm }, { player: null, umm }, { player, umm: null }]) {
+    const accounting = accountLaunch({ launch: 1, logs: {}, texts: { ...texts, output: null }, knownLines });
+    assert.deepEqual(credits(accounting), [{ source: 'BroMakerLib', text: message, frame: 'Furibrosa.Furibrosa.HarmonyPatches', known: null }], JSON.stringify(Object.keys(texts).filter((key) => texts[key])));
+  }
+});
