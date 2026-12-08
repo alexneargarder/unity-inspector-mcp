@@ -5,11 +5,11 @@ description: Procedure for writing and debugging the JSON test scripts that the 
 
 # Unity Inspector test scripts
 
-Read the script format and every field in [scripts/README.md](https://github.com/alexneargarder/unity-inspector-mcp/blob/master/scripts/README.md) before writing a script, and the server checkout's root `AGENTS.md` › C# scripts before writing C# in a step. Take a tool's arguments and reply from its description (`node game.js tools <id> <tool>` against a running `game.js serve`), not its source. Paths below are relative to the server checkout.
+Read the script format and every field in [references/script-format.md](references/script-format.md) before writing a script, and load the `unity-inspector-csharp-scripts` skill before writing C# in a step. Take a tool's arguments and reply from its description (`node game.js tools <id> <tool>` against a running `game.js serve`), not its source. Paths below are relative to the server checkout.
 
 ## Choosing to script
 
-1. Run `list_test_scripts` and, for a mod change, read the README's "Scenarios for a Mod Change" table. When an existing script covers the case, run it and go to Reading a run.
+1. Run `list_test_scripts` and, for a mod change, read the "Scenarios for a Mod Change" table in `references/script-format.md`. When an existing script covers the case, run it and go to Reading a run.
 2. Write a script when the same game-side tool calls will run more than once, when a step must wait on game state, or when the game must be restored however the run ends. Otherwise call the tools by hand.
 3. Save it in `scripts/tests/`.
 

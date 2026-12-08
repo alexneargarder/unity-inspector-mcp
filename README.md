@@ -150,8 +150,10 @@ There are 33, 32 from the server and `restart_server` from the wrapper.
 
 ## Scripts
 
-- C# scripts: `scripts/csharp/` is a library of scripts that `execute_script` runs in the game, and `list_scripts` lists. Writing one: [scripts/csharp/README.md](scripts/csharp/README.md).
-- Test scripts: `scripts/tests/` holds JSON sequences of tool calls that `run_test_script` runs, for reproducing a scenario the same way every time. The format: [scripts/README.md](scripts/README.md).
+- C# scripts: `scripts/csharp/` is a library of scripts that `execute_script` runs in the game, and `list_scripts` lists.
+- Test scripts: `scripts/tests/` holds JSON sequences of tool calls that `run_test_script` runs, for reproducing a scenario the same way every time.
+
+Claude Code has a skill for writing each kind, `unity-inspector-csharp-scripts` and `unity-inspector-test-scripts`. Sessions in this repo load them already. To use them in every project, link both folders from `.claude/skills/` into `~/.claude/skills/` (a symlink, or a junction on Windows) so they stay current with the checkout.
 
 ## Troubleshooting
 

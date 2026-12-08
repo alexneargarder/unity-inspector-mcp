@@ -17,7 +17,7 @@ MCP client --stdio/MCP--> wrapper.js --stdio--> index.js --TCP:9999--> Unity Ins
 
 ## Docs and tool descriptions
 
-- **The README is not a manual**: one line or one short paragraph per entry. Anything needing more depth goes in `docs/` (user-facing, linked from the README in one line) or the `AGENTS.md` and `.claude/rules/` files (agent-facing).
+- **The README is not a manual**: one line or one short paragraph per entry. Anything needing more depth goes in `docs/` (user-facing, linked from the README in one line) or the `AGENTS.md` files, `.claude/rules/` files and `.claude/skills/` skills (agent-facing).
 - Repo docs (`AGENTS.md` files, READMEs, tool descriptions) state the current contract only: no other project's defects, transitional caveats or fixes in progress.
 - **The `AGENTS.md` and `.claude/rules/` files hold only what an agent changing the code would otherwise get wrong**: rules a change must follow, behavior and budgets it must keep, and runtime gotchas the code can't show; never how the code works, why it is built that way, or what the code or another doc already states.
 
@@ -32,20 +32,7 @@ MCP client --stdio/MCP--> wrapper.js --stdio--> index.js --TCP:9999--> Unity Ins
 
 ## C# scripts
 
-Write one-off scripts to the system temp directory. Before writing a script, read `scripts/csharp/README.md` for its header, `ScriptContext` and lifecycle.
-
-- `Unload()` must fully undo `Main()`. `ScriptContext.Args` in `Unload()` holds the args of the run being unloaded.
-- A script logging after `Main()` returns keeps `ScriptContext.Logger` in a field set in `Main()`: read later, it logs without the `[Script:name]` prefix. Never log through `UnityEngine.Debug.Log`: its output never reaches the Unity Mod Manager log.
-- `Object` is `UnityEngine.Object`. A bare `Main` is this mod's own; another mod's `Main` takes its full name or an alias.
-- .NET 3.5: no `GetValueOrDefault`, no `async`/`await`, no local functions (use a delegate local), no `@$"` strings (use `$@"`).
-- A public type wins over another assembly's internal type of the same name: `System.Tuple` is `mcs`'s, not `0Harmony`'s, and with `using Rewired;` a bare `Consts` is `Rewired.Consts`.
-- Unity 2017.4: no `GameObject.TryGetComponent`, `Object.FindAnyObjectByType`/`FindObjectsByType` or `Random.onUnitCircle`; use `GetComponent` plus a null check, the `FindObjectOfType`/`FindObjectsOfType` family and `Random.insideUnitCircle`.
-- Physics is 3D: `Physics`, `Collider`, `RaycastHit`, `BoxCollider`. The game and mods never use `Physics2D` or `Collider2D`, and mods never `Rigidbody2D`.
-- The compiler rejects any reference to an enum a script or `execute_code` defined: use `int` constants or an enum from a mod DLL.
-- MonoBehaviours die on scene load unless marked `DontDestroyOnLoad`; `ScriptContext.GameObjects` handles cleanup, not persistence.
-- A script can name other loaded scripts' types and `execute_code`'s latest declarations; a replaced or unloaded script's types are gone.
-- `execute_code` input may open with `using` directives and type declarations before its statements; those declarations persist across calls, and are the only way its input adds a `using` or a type that outlives the call.
-- On a member whose signature names an absent assembly or holds a function pointer, a `GetParameters`/`Invoke`-style read ends the game when it goes through a delegate, an `Expression` tree, a generic type parameter, or library code acting for the script, such as `Type.GetMethod` with a type list naming such a method.
+Write one-off scripts to the system temp directory. Before writing a script, `execute_code` input or the server's own C# under `lib/`, load the `unity-inspector-csharp-scripts` skill.
 
 ## Game runs
 

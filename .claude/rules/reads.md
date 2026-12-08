@@ -70,4 +70,4 @@ paths:
 - `ready` reads the private `Unit.Invulnerable`, never the `invulnerable` property, and keeps its `health > 0`, `invulnerable` and `bubbleHidden` parts.
 - Keep `rest` the one leaf `bro.IsStandingStill == true`.
 - Keep a lone leaf's `Values` key `value`: `lib/compare/producers.js` reads `values.value`.
-- A change to the recorder's start or to when a plan's first press goes down keeps `waitFor`'s frame offsets (`scripts/README.md`).
+- A change to the recorder's start or to when a plan's first press goes down keeps `waitFor`'s frame offsets (`.claude/skills/unity-inspector-test-scripts/references/script-format.md`).
