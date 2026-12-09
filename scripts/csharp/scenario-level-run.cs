@@ -23,6 +23,7 @@ public static class ScenarioLevelRun
     public static bool Passed;
     public static string ReportJson = "";
     public static string Outcome;
+    public static string StartBro;
     public static string HoldStatus = "idle";
 
     internal static Action<string> Log = delegate { };
@@ -60,6 +61,7 @@ public static class ScenarioLevelRun
         Passed = false;
         ReportJson = "";
         Outcome = null;
+        StartBro = null;
         HoldStatus = "idle";
         Errors.Clear();
         AddedAgents.Clear();
@@ -1177,6 +1179,8 @@ public class ScenarioLevelRunner : MonoBehaviour
         driveStarted = true;
         context = BuildContext();
         Scan();
+        var first = HeroController.players[0];
+        if (first != null && first.character != null) ScenarioLevelRun.StartBro = Unity_Inspector_Mod.SwapBrosIntegration.GetLiveBroName(first.character);
         if (survey)
         {
             surveyBlock = BuildSurvey();

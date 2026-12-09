@@ -1,6 +1,6 @@
 {
   "name": "Scenario: level run",
-  "description": "Loads a level and drives player 1 through it with the scenario-level-run driver: movement, jump, fire, special, melee, one forced death and a respawn, the level's own mechanics, and the exit, or a timeout with a progress figure. Player 1 runs as bro, set through Swap Bros Mod as the next spawn before the load, so the load and every respawn bring that bro whatever the player's own selection; the step after the load fails when the level brought another. Utility Mod's disableEnemySpawn and Control Enemies Mod's spawnAsEnemyEnabled are off from the run's start until its level is left, and must be back as found once its last steps reload the start level. The run's GameObject must be tagged Unpausable, and 3 s after a run that reaches the exit the level must still be finished with its outcome held, never run (not switching level, its outcome timer held), the save's start level for the territory must be the one it had at the load, and the bro rescues the run makes (on Intro level 1, its cage's, on a route that frees it) must leave the progress's freed-bro count and unlocked bros, and BroMakerLib's rescue count where it is loaded, as they were. Needs Swap Bros Mod and a save slot holding a campaign. survey=true scans the level instead of driving it. The default level, Intro level 1, finishes in about 25 s with five enemies, a door, a ladder and a cage. Its last steps restore the Swap Bros selection it found and reload the level it started in; its cleanup does the same whatever ended the steps, unloading the driver after the reload.",
+  "description": "Loads a level and drives player 1 through it with the scenario-level-run driver: movement, jump, fire, special, melee, one forced death and a respawn, the level's own mechanics, and the exit, or a timeout with a progress figure. Player 1 runs as bro, set through Swap Bros Mod as the next spawn before the load, so the load and every respawn bring that bro whatever the player's own selection; the bro check after the load fails when the level brought another. Utility Mod's disableEnemySpawn and Control Enemies Mod's spawnAsEnemyEnabled are off from the run's start until its level is left, and must be back as found once its last steps reload the start level. The run's GameObject must be tagged Unpausable, and 3 s after a run that reaches the exit the level must still be finished with its outcome held, never run (not switching level, its outcome timer held), the save's start level for the territory must be the one it had at the load, and the bro rescues the run makes (on Intro level 1, its cage's, on a route that frees it) must leave the progress's freed-bro count and unlocked bros, and BroMakerLib's rescue count where it is loaded, as they were. Needs Swap Bros Mod and a save slot holding a campaign. survey=true scans the level instead of driving it. The default level, Intro level 1, finishes in about 25 s with five enemies, a door, a ladder and a cage. Its last steps restore the Swap Bros selection it found and reload the level it started in; its cleanup does the same whatever ended the steps, unloading the driver after the reload.",
   "args": {
     "bro": { "default": "Rambro", "description": "The bro player 1 runs as, by its list_bros roster name" },
     "campaign": { "default": 0, "description": "Campaign index, as go_to_level takes it" },
@@ -72,7 +72,13 @@
     },
     {
       "command": "execute_code",
-      "params": { "code": "var p = HeroController.players[0];\nvar b = p == null ? null : p.character;\nstring live = b == null ? null : Unity_Inspector_Mod.SwapBrosIntegration.GetLiveBroName(b);\nreturn string.Equals(live, \"{{bro}}\", System.StringComparison.OrdinalIgnoreCase) ? \"bro matches: \" + live : \"bro differs: player 1 spawned as \" + (live ?? \"no bro\") + \", not {{bro}}\";" },
+      "params": { "code": "return ScenarioLevelRun.StartBro == null ? \"waiting for the start bro\" : \"start bro recorded\";" },
+      "until": { "timeout": 60, "interval": 1 },
+      "expect": { "success": true, "contains": ["start bro recorded"] }
+    },
+    {
+      "command": "execute_code",
+      "params": { "code": "var live = ScenarioLevelRun.StartBro;\nreturn string.Equals(live, \"{{bro}}\", System.StringComparison.OrdinalIgnoreCase) ? \"bro matches: \" + live : \"bro differs: player 1 spawned as \" + live + \", not {{bro}}\";" },
       "expect": { "success": true, "contains": ["bro matches"] }
     },
     {
