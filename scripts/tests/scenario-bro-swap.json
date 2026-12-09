@@ -1,14 +1,14 @@
 {
   "name": "Scenario: bro swap mid-level",
-  "description": "While the level-run driver drives player 1, swaps to a vanilla bro and to an unlocked custom bro, then locks that custom bro in memory with BroMakerLib's saves blocked: a plain swap to it must be refused as unreachable and an ignoreUnlocks swap must land. After every swap the driver must steer the new bro before it dies. Rescues are held off from just before the first swap until the run ends, so a rescue cannot replace a swapped bro, and the driver then holds that bro until fire was pressed for it and it ran its special and its melee, pressing each with no direction held, seen through its own UseSpecial and StartMelee, its BroMaker special ability's UseSpecial, a drop in its special ammo and the game's doingMelee: the report's customBroUsedKit and lockedCustomBroUsedKit checks. The driver stops 1 s after the last kit hold ends. The swap after the first kit hold waits for player 1 to be alive, so a run whose bro dies in that hold ends with its report instead of stopping at that swap. Needs Swap Bros Mod with BroMaker bros enabled, and BroMakerLib. Its last steps unlock the bro, restore the Swap Bros selection and reload the level it started in. Its cleanup does the same whatever ended the steps: it unloads the lock script, which unlocks the bro, restores the Swap Bros selection, unloads the driver and reloads the level it started in.",
+  "description": "While the level-run driver drives player 1, swaps to a vanilla bro and to an unlocked custom bro, then locks that custom bro in memory with BroMakerLib's saves blocked: a plain swap to it must be refused as unreachable and an ignoreUnlocks swap must land. After every swap the driver must steer the new bro before it dies. Rescues are held off from just before the first swap until the run ends, so a rescue cannot replace a swapped bro, and the driver then holds that bro until fire was pressed for it and it ran its special and its melee, pressing each with no direction held, seen through its own UseSpecial and StartMelee, its BroMaker special ability's UseSpecial, a drop in its special ammo and the game's doingMelee: the report's customBroUsedKit and lockedCustomBroUsedKit checks. The driver stops 1 s after the last kit hold ends. The swap after the first kit hold waits for player 1 to be alive, so a run whose bro dies in that hold ends with its report instead of stopping at that swap. Needs Swap Bros Mod with BroMaker bros enabled, and BroMakerLib. Its last steps unlock the bro, restore the Swap Bros selection and reload the level it started in. Its cleanup does the same whatever ended the steps: it unloads the lock script, which unlocks the bro, restores the Swap Bros selection, reloads the level it started in and unloads the driver. Utility Mod's disableEnemySpawn and Control Enemies Mod's spawnAsEnemyEnabled are off from the run's start until its level is left, and must be back as found once the last steps reload the start level.",
   "args": {
     "campaign": { "default": 0, "description": "Campaign index, as go_to_level takes it" },
     "level": { "default": 0, "description": "Level index within the campaign" },
     "vanillaBro": { "default": "Rambro", "description": "A vanilla bro's Swap Bros Mod name" },
     "customBro": { "default": "Bronobi", "description": "An installed, unlocked custom bro's BroMakerLib name" },
-    "kitHoldSec": { "default": 15, "description": "Seconds each kit hold may take before its check fails" },
-    "driveSec": { "default": 45, "description": "Most seconds the driver drives; it stops 1 s after the last kit hold ends" },
-    "lives": { "default": 5, "description": "Lives set when driving starts, so a death cannot end the level" }
+    "kitHoldSec": { "default": 15, "description": "Seconds of the driver's clock, game time with each frame counted up to 1/30 s, each kit hold may take before its check fails" },
+    "driveSec": { "default": 45, "description": "Most seconds of the driver's clock it drives; it stops 1 s after the last kit hold ends" },
+    "lives": { "default": 5, "description": "Lives the driver tops player 1 up to on every tick, so a death cannot end the level" }
   },
   "steps": [
     { "command": "unload_script", "params": { "path": "scenario-bro-lock" }, "expect": { "notContains": ["Unload() failed", "Unload() was stopped"] } },
@@ -156,7 +156,6 @@
       "expect": { "contains": ["\"result\": true"] }
     },
     { "command": "execute_code", "params": { "code": "return ScenarioLevelRun.ReportJson;" }, "report": true },
-    { "command": "execute_code", "params": { "code": "var sf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;\nvar inst = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;\nvar specs = new string[][] { new string[] { \"Utility Mod\", \"Utility_Mod.Main\", \"disableEnemySpawn\" }, new string[] { \"Control Enemies Mod\", \"Control_Enemies_Mod.Main\", \"spawnAsEnemyEnabled\" } };\nvar recs = new object[] { ScenarioLevelRun.Suppression, ScenarioLevelRun.SpawnAsEnemy };\nstring log = \"\";\nfor (int i = 0; i < 2; i++) {\n  var r = (System.Collections.IDictionary)recs[i];\n  string name = specs[i][2];\n  if (!(r[\"turnedOff\"] is bool) || !(bool)r[\"turnedOff\"]) { log += name + \" untouched; \"; continue; }\n  System.Type t = null;\n  foreach (var a in System.AppDomain.CurrentDomain.GetAssemblies()) if (a.GetName().Name == specs[i][0]) t = a.GetType(specs[i][1]);\n  object settings = t == null ? null : t.GetField(\"settings\", sf).GetValue(null);\n  object live = settings == null ? null : settings.GetType().GetField(name, inst).GetValue(settings);\n  bool ok = r[\"restored\"] is bool && (bool)r[\"restored\"] && live != null && live.Equals(r[\"was\"]);\n  log += name + (ok ? \" restored\" : \" not-restored\") + \" (record restored=\" + r[\"restored\"] + \", live=\" + live + \", was=\" + r[\"was\"] + \"); \";\n}\nreturn \"settings-checked: \" + log;" }, "expect": {"contains": ["settings-checked"], "notContains": ["not-restored"]} },
     { "command": "execute_code", "params": { "code": "return ScenarioBroLock.Unlock();" }, "report": true },
     {
       "command": "execute_code",
@@ -175,6 +174,7 @@
         ]
       }
     },
+    { "command": "execute_code", "params": { "code": "var sf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;\nvar inst = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;\nvar specs = new string[][] { new string[] { \"Utility Mod\", \"Utility_Mod.Main\", \"disableEnemySpawn\" }, new string[] { \"Control Enemies Mod\", \"Control_Enemies_Mod.Main\", \"spawnAsEnemyEnabled\" } };\nvar recs = new object[] { ScenarioLevelRun.Suppression, ScenarioLevelRun.SpawnAsEnemy };\nstring log = \"\";\nfor (int i = 0; i < 2; i++) {\n  var r = (System.Collections.IDictionary)recs[i];\n  string name = specs[i][2];\n  if (!(r[\"turnedOff\"] is bool) || !(bool)r[\"turnedOff\"]) { log += name + \" untouched; \"; continue; }\n  System.Type t = null;\n  foreach (var a in System.AppDomain.CurrentDomain.GetAssemblies()) if (a.GetName().Name == specs[i][0]) t = a.GetType(specs[i][1]);\n  object settings = t == null ? null : t.GetField(\"settings\", sf).GetValue(null);\n  object live = settings == null ? null : settings.GetType().GetField(name, inst).GetValue(settings);\n  bool ok = r[\"restored\"] is bool && (bool)r[\"restored\"] && live != null && live.Equals(r[\"was\"]);\n  log += name + (ok ? \" restored\" : \" not-restored\") + \" (record restored=\" + r[\"restored\"] + \", live=\" + live + \", was=\" + r[\"was\"] + \"); \";\n}\nreturn \"settings-checked: \" + log;" }, "until": { "timeout": 10, "interval": 0.5 }, "expect": {"contains": ["settings-checked"], "notContains": ["not-restored"]} },
     {
       "command": "game_state",
       "until": {
@@ -195,7 +195,6 @@
       "params": { "code": "var d = System.AppDomain.CurrentDomain;\nstring log = \"\";\nvar sw = d.GetData(\"uimtest.swap\") as string;\nd.SetData(\"uimtest.swap\", null);\ntry {\n  if (sw != null) {\n    var p = sw.Split('|');\n    var set = Swap_Bros_Mod.Main.settings;\n    set.alwaysChosen = p[0] == \"True\";\n    set.ignoreCurrentUnlocked = p[1] == \"True\";\n    if (set.enableBromaker) Swap_Bros_Mod.Main.LoadCustomBros();\n    Swap_Bros_Mod.Main.CreateBroList();\n    var l = Swap_Bros_Mod.Main.currentBroList;\n    string missing = \"\";\n    for (int i = 0; i < 4; i++) { int ix = l.IndexOf(p[2 + i]); if (ix < 0) missing += \"swap settings restore failed: \" + p[2 + i] + \" not in the list \"; else set.selGridInt[i] = ix; }\n    log += missing.Length == 0 ? \"swap-settings-restored \" : missing;\n  }\n} catch (System.Exception ex) { log += \"swap settings restore failed: \" + ex.Message + \" \"; }\nreturn log.Length == 0 ? \"nothing to restore\" : log;" },
       "expect": { "success": true, "notContains": ["failed"] }
     },
-    { "command": "unload_script", "params": { "path": "scenario-level-run" }, "expect": { "notContains": ["Unload() failed", "Unload() was stopped", "\"mainThreadAnswered\": false"] } },
     {
       "command": "execute_code",
       "params": {
@@ -209,6 +208,7 @@
         ]
       }
     },
+    { "command": "unload_script", "params": { "path": "scenario-level-run" }, "expect": { "notContains": ["Unload() failed", "Unload() was stopped", "\"mainThreadAnswered\": false"] } },
     {
       "command": "game_state",
       "until": {
