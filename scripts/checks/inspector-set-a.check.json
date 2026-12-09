@@ -1,9 +1,6 @@
 {
   "check": "inspector-set-a",
   "description": "Group A of the in-game set",
-  "knownLines": [
-    "inspector-set-lines.json"
-  ],
   "builds": {
     "control-enemies-mod": {
       "mask": true,

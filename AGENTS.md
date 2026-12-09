@@ -49,7 +49,7 @@ Each loads when a file matching its `paths:` is read; otherwise read the one the
 - `.claude/rules/wrapper.md` — the session-end stop and its reaper, the pipes, the wrapper's imports, the temp folder
 - `.claude/rules/game-cli.md` — `game.js`: the launcher settings it takes from the MCP config, what `call` prints, what an end of `serve` removes, the temp folder, `check`'s code copy
 - `.claude/rules/checks.md` — the check runner, the proof of loaded builds
-- `.claude/rules/check-logs.md` — a check's launch logs and known lines
+- `.claude/rules/check-logs.md` — a check's launch logs and BroMaker Issues
 - `.claude/rules/check-compare.md` — a check's comparisons and expected results
 - `.claude/rules/reads.md` — the pre-run check, declared reads, the event patches, the event hook and the conditions a step waits for or acts on
 - `.claude/rules/tool-behavior.md` — per-tool behavior and reply fields, the mod reply fields the server branches on, `execute_script`'s source, argument checking, the compiled C# limits, the sweep guards in `index.js`, adding a tool

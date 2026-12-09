@@ -10,6 +10,8 @@ paths:
 
 Before its PR, a tool change runs `npm test` and the set from its branch's checkout: `node game.js check scripts/checks/inspector-set-*.check.json --instances 3 --out <new folder>`. Run a single script by hand with `run_test_script` on a game of your own: this session's instance where instances are configured, never a game someone else is using.
 
+The set's checks fail whenever a launch logs an entry, its plays that cause errors on purpose included. A change meets the set's bar when every play is complete with every `expect` holding, with no recovery, no leftover, no missing or cut log and no Issues read that did not complete, every launch's loaded builds proven, and the change's report tracing each accounted entry to its cause.
+
 - Add a new in-game script as a play in one of `scripts/checks/inspector-set-*.check.json`, keeping each check file's play order so every play starts where the play before it leaves the game.
 - Start a script run by hand in campaign 0 level 2 (`go_to_level {campaignIndex: 0, levelIndex: 1}`).
 - The table's Control Enemies Mod needs apply only to a script run by hand.

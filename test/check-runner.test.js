@@ -238,25 +238,65 @@ test('a failed launch is recorded on the machine the launcher lists its instance
   assert.deepEqual(recorded, [`c/head ${os.hostname()}`, 'c/base elsewhere', 'd/head elsewhere']);
 });
 
-test('a known-lines file edited mid-run leaves the run accounting against the lines it started with', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'check-lines-'));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  const lines = path.join(dir, 'lines.json');
-  await fs.writeFile(lines, JSON.stringify([{ id: 'fixture-issue', match: '^The fixture issue$', why: 'The fixture lists it' }]));
-  const issue = { severity: 'Error', mod: 'Fixture', bro: null, message: 'The fixture issue', count: 1 };
-  answerRunTestScript(async () => {
-    await fs.writeFile(lines, '[]');
-    return passed;
-  });
-  answerTool('execute_code', ({ args }) => {
-    if (args.code.endsWith('return BroMakerIssues.Frame();')) return { success: true, result: 1 };
-    if (args.code.includes('BroMakerIssues.Read(')) return { success: true, result: JSON.stringify({ issues: [issue] }) };
-    return undefined;
-  });
-  const { out } = await runChecks(t, [{ check: 'c', sides: ['head'], knownLines: [lines], plays: [{ id: 'p', steps: ping }] }]);
+const answerLaunch = ({ success = true, output = '' } = {}) => answerTool('launch_game', ({ id, dir }) => {
+  const archive = path.join(dir, 'launches', '1');
+  mkdirSync(archive, { recursive: true });
+  writeFileSync(path.join(archive, 'Player.log'), '[Fixture] Loaded\n');
+  writeFileSync(path.join(archive, 'Log.txt'), '[Fixture] Loaded\n');
+  writeFileSync(path.join(archive, 'launch.log'), `[2026-01-01 00:00:00] launch: requested\n${output}`);
+  writeFileSync(path.join(archive, 'ended'), `${JSON.stringify({ endedAt: new Date().toISOString(), how: 'stop', logs: 'copied' })}\n`);
+  return { success, ...(success ? {} : { message: 'the launch failed' }), instance: { seq: 1 }, runningInstances: [{ id, host: os.hostname() }] };
+});
 
-  const accounting = JSON.parse(await fs.readFile(path.join(out, 'launches', '1', 'accounting.json'), 'utf8'));
-  assert.deepEqual(accounting.issues.map(({ message, known }) => ({ message, known })), [{ message: 'The fixture issue', known: 'fixture-issue' }]);
+const answerIssues = (read) => answerTool('execute_code', ({ args }) => {
+  if (args.code.endsWith('return BroMakerIssues.Frame();')) return { success: true, result: 1 };
+  if (args.code.includes('BroMakerIssues.Read(')) return { success: true, result: JSON.stringify(read(args.code)) };
+  return undefined;
+});
+const NO_ISSUES = { frame: 2, issues: [], note: null };
+
+test('a launch whose game output logs an entry fails its accounting', async (t) => {
+  answerRunTestScript(() => passed);
+  const text = 'Failed to hook dlsym, ignoring it. Error: no such function: dlsym';
+  answerLaunch({ output: `${text}\n` });
+  answerIssues(() => NO_ISSUES);
+  const { summary, out } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [{ id: 'p', steps: ping }] }]);
+
+  const run = JSON.parse(await fs.readFile(path.join(out, 'accounting.json'), 'utf8'));
+  assert.deepEqual({ ok: run.ok, entryTotal: run.entryTotal }, { ok: false, entryTotal: 1 });
+  const launch = JSON.parse(await fs.readFile(path.join(out, 'launches', '1', 'accounting.json'), 'utf8'));
+  assert.deepEqual(launch.entries, [{ source: 'output', severity: 'error', text, count: 1, frame: null }]);
+  assert.equal(launch.entryCount, 1);
+  assert.deepEqual(summary.accounting, { ok: false, entryTotal: 1 });
+  assert.equal(summary.status, 'failed');
+});
+
+test('a launch whose Issues read did not complete fails its accounting: the game gone before the read, no read made, or a stalled frame', { timeout: 60000 }, async (t) => {
+  const cases = [
+    ['gone', /^the game was gone before the Issues read$/, () => {
+      answerRunTestScript(() => ({ success: false, error: 'Game process died' }));
+      answerLaunch();
+      answerIssues(() => NO_ISSUES);
+    }],
+    ['unread', /^no Issues read was made before this launch ended$/, () => {
+      answerRunTestScript(() => passed);
+      answerLaunch({ success: false });
+    }],
+    ['stalled', /^the game's frame did not advance after the frame read/, () => {
+      answerRunTestScript(() => passed);
+      answerLaunch();
+      answerIssues((code) => (code.endsWith('BroMakerIssues.Read(1);') ? { pending: true, frame: 1 } : { ...NO_ISSUES, frame: 1 }));
+    }],
+  ];
+  for (const [name, note, arrange] of cases) {
+    arrange();
+    const { out } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [{ id: 'p', steps: ping }] }]);
+
+    const launch = JSON.parse(await fs.readFile(path.join(out, 'launches', '1', 'accounting.json'), 'utf8'));
+    assert.match(String(launch.issuesNote), note, name);
+    const run = JSON.parse(await fs.readFile(path.join(out, 'accounting.json'), 'utf8'));
+    assert.equal(run.ok, false, name);
+  }
 });
 
 test('a DLL in a Config build entry\'s folder raises no identity problem against the receipt\'s empty view of it', () => {

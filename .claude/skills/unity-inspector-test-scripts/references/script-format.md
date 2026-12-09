@@ -56,7 +56,7 @@ A key the format doesn't have, or a placeholder or arg that doesn't match, is re
 
 Run one with `run_test_script`, giving `script` as a name in `scripts/tests/` (with or without `.json`) or an absolute path, and `args` for its arguments. `list_test_scripts` lists the scripts in `scripts/tests/` with the args each takes.
 
-The reply has `passed`, the step counts, any `report`, the log errors the run caused and each failed step with a short preview; the whole run, every step's full result included, goes in `resultsFile` under `~/.local/state/unity-inspector-mcp/test-results/` (`UNITY_INSPECTOR_TEST_RESULTS_DIR` to choose another folder).
+The reply has `passed`, the step counts, any `report`, the log errors, warnings and floods logged while it ran and each failed step with a short preview; the whole run, every step's full result included, goes in `resultsFile` under `~/.local/state/unity-inspector-mcp/test-results/` (`UNITY_INSPECTOR_TEST_RESULTS_DIR` to choose another folder).
 
 ## Declared Reads
 
