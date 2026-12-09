@@ -826,6 +826,7 @@ public class ScenarioLevelRunner : MonoBehaviour
         public string Result;
         public string Detail;
         public bool AmmoToppedUp;
+        public bool SpecialNotRequired;
         public bool RescueHeld;
         public readonly int[] Forced = new int[4];
         public readonly float[] LastForced = { -100f, -100f, -100f, -100f };
@@ -2575,25 +2576,7 @@ public class ScenarioLevelRunner : MonoBehaviour
 
     private static string DisplayName(TestVanDammeAnim bro)
     {
-        try
-        {
-            foreach (var itf in bro.GetType().GetInterfaces())
-            {
-                if (itf.Name != "ICustomHero") continue;
-                PropertyInfo infoProp = itf.GetProperty("Info");
-                object info = infoProp == null ? null : infoProp.GetValue(bro, null);
-                if (info == null) break;
-                FieldInfo f = info.GetType().GetField("name", BindingFlags.Public | BindingFlags.Instance);
-                PropertyInfo p = f == null ? info.GetType().GetProperty("name", BindingFlags.Public | BindingFlags.Instance) : null;
-                string n = (f != null ? f.GetValue(info) : p != null ? p.GetValue(info, null) : null) as string;
-                if (!string.IsNullOrEmpty(n)) return n;
-            }
-        }
-        catch (Exception e)
-        {
-            ScenarioLevelRun.NoteError("reading a custom bro's name: " + e.Message);
-        }
-        return bro.heroType.ToString();
+        return Unity_Inspector_Mod.SwapBrosIntegration.GetLiveBroName(bro);
     }
 
     private CharRecord KitRecord(object instance, bool ability)
@@ -2737,16 +2720,17 @@ public class ScenarioLevelRunner : MonoBehaviour
             && Tools.FastAbsWithinRange(rb.Y - y, range) && rb.rescueState == RescueBro.RescueState.Idle);
     }
 
-    private static bool KitDone(CharRecord r)
+    private static bool KitDone(KitHold h)
     {
-        return r.Presses[FireSlot] > 0 && r.Special.Runs > 0 && r.Melee.Runs > 0;
+        var r = h.Rec;
+        return r.Presses[FireSlot] > 0 && (r.Special.Runs > 0 || h.SpecialNotRequired) && r.Melee.Runs > 0;
     }
 
     private void TickHold()
     {
         if (hold == null) return;
         var r = hold.Rec;
-        if (KitDone(r)) EndHold(hold, "ran", null);
+        if (KitDone(hold)) EndHold(hold, "ran", null);
         else if (r.Ended) EndHold(hold, "changed", null);
         else if (gameNow - hold.Start >= hold.Seconds) EndHold(hold, "timeout", null);
     }
@@ -2766,11 +2750,19 @@ public class ScenarioLevelRunner : MonoBehaviour
         // The game ignores a melee press while a special is running
         if (r.Melee.Runs == 0 && !inSpecial && now - hold.LastForced[MeleeSlot] > 0.6f) Force(d, MeleeSlot, Melee, now);
         // It ignores a special press while a melee runs too, reading it as a new press on every frame it is held
-        if (r.Special.Runs == 0 && !inSpecial && !r.Melee.On && now - hold.LastForced[SpecialSlot] > 1.2f && (r.Melee.Runs > 0 || hold.Forced[MeleeSlot] >= 2))
+        if (r.Special.Runs == 0 && !hold.SpecialNotRequired && !inSpecial && !r.Melee.On && now - hold.LastForced[SpecialSlot] > 1.2f
+            && (r.Melee.Runs > 0 || hold.Forced[MeleeSlot] >= 2))
         {
+            if (!hold.AmmoToppedUp && bro.SpecialAmmo <= 0 && bro.IsAmmoFull())
+            {
+                hold.SpecialNotRequired = true;
+                return;
+            }
             if (bro.SpecialAmmo <= 0 && !hold.AmmoToppedUp)
             {
-                bro.SpecialAmmo = 1;
+                // An ammo crate's calls in Pickupable.Collect: a custom bro can keep his specials in state of his own that only they fill
+                if (World.Generation.MapGenV4.ProcGenGameMode.UseProcGenRules) bro.AddSpecialAmmo();
+                else bro.ResetSpecialAmmo();
                 hold.AmmoToppedUp = true;
             }
             Force(d, SpecialSlot, Special, now);
@@ -2802,15 +2794,17 @@ public class ScenarioLevelRunner : MonoBehaviour
         var r = h.Rec;
         string who = h.Bro + " (character " + r.Index + ", " + r.Type + ")";
         string held = Mathf.Round((h.End - h.Start) * 10f) / 10f + " s";
-        string kit = "special ran " + r.Special.Runs + " (" + h.Forced[SpecialSlot] + " forced presses" + (h.AmmoToppedUp ? ", special ammo topped up to 1" : "")
-            + "), melee ran " + r.Melee.Runs + " (" + h.Forced[MeleeSlot] + " forced presses), fire presses " + r.Presses[FireSlot]
+        bool noSpecial = h.SpecialNotRequired && r.Special.Runs == 0;
+        string kit = (noSpecial ? "special not run: no special ammo, and an ammo crate gives this bro none (" + h.Forced[SpecialSlot] + " forced presses)"
+            : "special ran " + r.Special.Runs + " (" + h.Forced[SpecialSlot] + " forced presses" + (h.AmmoToppedUp ? ", special ammo refilled as an ammo crate does" : "") + ")")
+            + ", melee ran " + r.Melee.Runs + " (" + h.Forced[MeleeSlot] + " forced presses), fire presses " + r.Presses[FireSlot]
             + " (" + h.Forced[FireSlot] + " forced)" + (h.RescueHeld ? "; a rescue was held off" : "");
         var missing = new List<string>();
-        if (r.Special.Runs == 0) missing.Add("no special run (no special press led to a UseSpecial that did not flash the ammo bar or to special ammo spent)");
+        if (r.Special.Runs == 0 && !noSpecial) missing.Add("no special run (no special press led to a UseSpecial that did not flash the ammo bar or to special ammo spent)");
         if (r.Melee.Runs == 0) missing.Add("no melee run");
         if (r.Presses[FireSlot] == 0) missing.Add("no fire press");
         string gaps = string.Join(" and ", missing.ToArray());
-        if (h.Result == "ran") return who + " had fire pressed and ran its special and melee within " + held + ": " + kit;
+        if (h.Result == "ran") return who + " had fire pressed and ran " + (noSpecial ? "its melee" : "its special and melee") + " within " + held + ": " + kit;
         if (h.Result == "timeout") return who + ": the hold ran out after " + held + " with " + gaps + "; " + kit;
         if (h.Result == "changed") return who + " " + r.EndedBy + " " + held + " into the hold, with " + gaps + "; " + kit;
         return who + ": the run ended (" + outcome + ") " + held + " into the hold, with " + gaps + "; " + kit;
@@ -3509,7 +3503,7 @@ public class ScenarioLevelRunner : MonoBehaviour
         outcome = how;
         ScenarioLevelRun.Outcome = how;
         outcomeDetail = detail;
-        if (hold != null) EndHold(hold, KitDone(hold.Rec) ? "ran" : "run-ended", null);
+        if (hold != null) EndHold(hold, KitDone(hold) ? "ran" : "run-ended", null);
         ReleaseRescues();
         for (int i = 0; i < 4; i++) { ScenarioLevelRun.Owned[i] = false; Array.Clear(ScenarioLevelRun.Desired[i], 0, 10); }
         try

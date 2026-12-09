@@ -132,7 +132,7 @@ The `scenario-*.json` scripts run a mod change end to end in the game. Pick by w
 
 | Change | Run | Args to set |
 | --- | --- | --- |
-| A bro's kit, an ability | `scenario-bro-swap`, which swaps to the bro and holds it until it has fired and run its melee and special | `customBro`, the bro's BroMakerLib name; `kitHoldSec`, the seconds each check allows |
+| A bro's kit, an ability | `scenario-bro-swap`, which swaps to the bro and holds it until it has fired and run its melee and special, or only its melee when it is out of special ammo and an ammo crate would give it nothing | `customBro`, the bro's BroMakerLib name; `kitHoldSec`, the seconds each check allows |
 | A new bro | `scenario-bro-swap`, then `capture_animations` for its sprites | `customBro` |
 | A bro's animations | `capture_animations` (a tool, not a scenario) | |
 | Menus or a mod's settings UI | `scenario-menus`, on its own, since it returns to the main menu | `mod`, the UnityModManager mod id |
