@@ -4,7 +4,7 @@
 
 This lets an MCP client inspect and change things in Broforce while the game is running. It's mainly for modding and debugging. It works with the Unity Inspector Mod, a C# mod loaded by Unity Mod Manager, and the two talk over TCP on localhost, port 9999 by default. The server runs on Linux, Windows and macOS.
 
-If you're new to Broforce modding, start with the [getting started guide](https://github.com/alexneargarder/Broforce-Templates/blob/master/ONBOARDING.md).
+If you're new to Broforce modding, start with the [getting started guide](https://github.com/Broforce-Modding/Broforce-Templates/blob/master/ONBOARDING.md).
 
 ## Requirements
 
@@ -21,7 +21,7 @@ Update the mod and the server together, since a mismatched pair refuses to conne
 ## Installing the server
 
 ```bash
-git clone https://github.com/alexneargarder/unity-inspector-mcp
+git clone https://github.com/Broforce-Modding/unity-inspector-mcp
 cd unity-inspector-mcp
 node setup.js
 ```
