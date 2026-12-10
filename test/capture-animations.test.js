@@ -18,7 +18,6 @@ import {
   SCRIPT_INCLUDES,
   DEFAULT_SWAP_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
-  LIVE_SWEEP_SLOT,
   claimLeaseMs,
   claimSweep,
   SCRIPT_NAME,
@@ -72,6 +71,7 @@ import {
 import { INCLUDE_SOURCES, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, classSource, includeClasses } from '../lib/script-include.js';
 import { LOCKSTEP_FRAME_ALLOWANCE_MS, UnityInspectorClient, commandTimeout } from '../lib/unity-client.js';
 import { framesOf } from '../lib/lockstep.js';
+import { LIVE_SWEEP_SLOT } from '../lib/remote-files.js';
 import { CSHARP_SCRIPTS_DIR, SCRIPTS_DIR, listCSharpScripts } from '../lib/script-library.js';
 import { startStubServer, reply } from './support/stub-server.js';
 import { fakeProcReader, recordingProcReader } from './support/fake-proc.js';

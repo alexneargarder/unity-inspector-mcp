@@ -58,7 +58,15 @@ const {
 } = await import('../lib/game-process.js');
 const { launchOutputFile } = await import('../lib/session-stores.js');
 const { REMOTE_GONE_MESSAGE } = await import('../lib/unity-client.js');
-const { logMirrorPaths } = await import('../lib/remote-files.js');
+const { READER_TYPE, logMirrorPaths } = await import('../lib/remote-files.js');
+
+const isReaderRead = (line) => line.method === 'inspect_component' && line.params?.componentType === READER_TYPE;
+const GUARD_PADDING = `${'-'.repeat(300)}\n`;
+const lastSyncAppended = (remote) => {
+  const sync = remote.callsOf('logSync').at(-1);
+  const read = remote.calls.slice(remote.calls.lastIndexOf(sync)).find((call) => call.op === 'logRead' && call.params.kind === 0);
+  return (read ? read.params.offset : sync.params.starts[0]) > 0;
+};
 
 test.after(() => setProcReader(null));
 test.after(() => setKillSignaler());
@@ -1592,10 +1600,10 @@ test('a run_test_script whose record moves mid-run follows it for its steps, cle
   moveTo = second.port;
   const run = payload(await calledInTest(t, 'run_test_script', { script }));
   assert.equal(run.passed, true, JSON.stringify(run));
-  assert.deepEqual(first.lines.filter((line) => line.method !== 'execute_code').map((line) => line.method), ['list_bros'],
-    'a command after the move went to the address the record no longer names');
-  assert.deepEqual(second.lines.filter((line) => line.method !== 'execute_code').map((line) => line.method), ['list_bros', 'list_campaigns', 'list_campaigns']);
-  assert.ok(second.lines.some((line) => line.method === 'execute_code'), 'the log refresh after the run went to the old address');
+  const gameCommands = (stub) => stub.lines.filter((line) => line.method !== 'execute_code' && !isReaderRead(line)).map((line) => line.method);
+  assert.deepEqual(gameCommands(first), ['list_bros'], 'a command after the move went to the address the record no longer names');
+  assert.deepEqual(gameCommands(second), ['list_bros', 'list_campaigns', 'list_campaigns']);
+  assert.ok(second.lines.some(isReaderRead), 'the log refresh after the run went to the old address');
   assert.equal(run.logs.error, undefined, JSON.stringify(run.logs));
   assert.equal(run.logs.summary.lines, 2, JSON.stringify(run.logs));
 
@@ -1734,7 +1742,7 @@ test('a run_test_script on an unmoved record keeps its mirror, so an onlyNew rea
   const { reader } = watcherReader();
   setProcReader(reader);
   const remote = fakeRemoteFs();
-  remote.write(remote.playerLog, 'before the run\n');
+  remote.write(remote.playerLog, `${GUARD_PADDING}before the run\n`);
   const { stub } = await placedGame(t, remoteFsHandler(remote, {
     list_campaigns: (request, socket) => {
       remote.append(remote.playerLog, '[Runner] logged by the run\n');
@@ -1751,7 +1759,7 @@ test('a run_test_script on an unmoved record keeps its mirror, so an onlyNew rea
   assert.equal(await fs.access(mirror).then(() => true, () => false), true, 'the run removed the mirror of the address it ran on');
   const after = payload(await call('read_log', { onlyNew: true }));
   assert.deepEqual([after.isBaseline, after.content], [false, '[Runner] logged by the run']);
-  assert.notEqual(remote.callsOf('logSync').at(-1).params.player.known, -1, 'the read after the run fetched the whole log again');
+  assert.ok(lastSyncAppended(remote), 'the read after the run fetched the whole log again');
 });
 
 test('read_log on a vanilla game\'s record says only its player log may arrive, and on one that cannot be used names both logs', { timeout: 30000, skip: !isLinux }, async () => {
@@ -1911,7 +1919,7 @@ test('a sweep whose record moves keeps the mirror it started with for its log ma
   const { reader } = watcherReader();
   setProcReader(reader);
   const remote = fakeRemoteFs({ temporaryCachePath: path.join(root, 'game-cache') });
-  remote.write(remote.playerLog, '[Script:animation-capture] a line from an earlier sweep\n');
+  remote.write(remote.playerLog, `${GUARD_PADDING}[Script:animation-capture] a line from an earlier sweep\n`);
   let move = null;
   let sweep = null;
   const moveRecord = async () => {
@@ -1978,5 +1986,5 @@ test('a sweep whose record moves keeps the mirror it started with for its log ma
   assert.equal(await fs.access(mirrorOf(first)).then(() => true, () => false), true, 'the sweep removed the mirror of the address it ran on');
   const after = payload(await call('read_log', { onlyNew: true }));
   assert.deepEqual([after.isBaseline, after.content], [false, '[Script:animation-capture] swept on the third sweep']);
-  assert.notEqual(remote.callsOf('logSync').at(-1).params.player.known, -1, 'the read after the sweep fetched the whole log again');
+  assert.ok(lastSyncAppended(remote), 'the read after the sweep fetched the whole log again');
 });

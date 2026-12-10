@@ -1,12 +1,13 @@
 // #name Clip Recorder
-// #description Record one input plan as raw RGB24 frames of a box around a player's bro under a held 30 fps capture clock, for run_test_script's clip, with PNG stills of the scene and the plain backdrop, of a box or the whole screen, at a frame or from a press. Writes frames.rgb, the frames.tsv sidecar with any declared columns, events.tsv for declared events, the stills and a done, error or unloaded sentinel into outDir.
+// #description Record one input plan as raw RGB24 frames of a box around a player's bro, or of the whole screen, under a held 30 fps capture clock, for run_test_script's clip, with PNG stills of the scene and the plain backdrop, of a box or the whole screen, at a frame or from a press. Writes frames.rgb, the frames.tsv sidecar with any declared columns, events.tsv for declared events, the stills and a done, error or unloaded sentinel into outDir.
 // #tags video, clip, capture, testing
 // #args outDir: Directory the game writes the frames, the sidecar and the sentinel into (created if missing)
 // #args plan: The simulate_input arguments of the plan to record, as JSON
 // #args player: Player index whose character the box follows (default 0)
 // #args frames: Frames to record, at 30 a second
-// #args width: Width of the box in whole world units, and of each frame in pixels
-// #args height: Height of the box in whole world units, and of each frame in pixels
+// #args width: Width of the box in whole world units, and of each frame in pixels; with screen, the screen's width
+// #args height: Height of the box in whole world units, and of each frame in pixels; with screen, the screen's height
+// #args screen: "true" records each frame as the whole screen at the game's own resolution, HUD included, in place of the box (default false)
 // #args offsetX: World units added to the box center's x (default 0)
 // #args offsetY: World units added to the box center's y (default 0)
 // #args follow: "false" keeps the box where it was on the first recorded frame (default true)
@@ -114,6 +115,7 @@ public class ClipRecorder : MonoBehaviour
     private int eventFrom = -1;
     private int lastRowFrame = -1;
     private bool video;
+    private bool screen;
     private bool boxless;
     private List<Still> stills = new List<Still>();
     private SceneCrop sceneCrop;
@@ -236,11 +238,12 @@ public class ClipRecorder : MonoBehaviour
             string backdrop = ScriptContext.GetArg("backdrop", "");
             Color32 fill = backdrop == "" ? new Color32(0, 0, 0, 255) : PlainBackdrop.ParseColor(backdrop);
             bool video = ScriptContext.GetArg("video", "true") != "false";
+            bool screen = video && ScriptContext.GetArg("screen", "false") == "true";
             Color32 stillFill = PlainBackdrop.ParseColor(ScriptContext.GetArg("stillBackdrop", PlainBackdrop.DefaultColor));
             JArray stillList = JArray.Parse(ScriptContext.GetArg("stills", "[]"));
             JArray columnList = JArray.Parse(ScriptContext.GetArg("columns", "[]"));
             JArray eventList = JArray.Parse(ScriptContext.GetArg("events", "[]"));
-            bool boxless = !video && stillList.All(entry => entry["screen"] != null && (bool)entry["screen"]);
+            bool boxless = screen || !video && stillList.All(entry => entry["screen"] != null && (bool)entry["screen"]);
             if (!boxless && Character(player) == null) throw new Exception("player " + player + " has no character");
 
             GameObject go = new GameObject("ClipRecorder");
@@ -263,6 +266,7 @@ public class ClipRecorder : MonoBehaviour
             instance.claim = claim;
             instance.hold = ParseFloat(ScriptContext.GetArg("hold", "0"), 0f);
             instance.video = video;
+            instance.screen = screen;
             instance.boxless = boxless;
             if (video)
             {
@@ -742,7 +746,14 @@ public class ClipRecorder : MonoBehaviour
                 bool partOff = false;
                 if (video)
                 {
-                    Color32[] pixels = Crop(crop, center, width, height, backdropOn, filled, out partOff);
+                    Color32[] pixels;
+                    if (screen)
+                    {
+                        if (Screen.width != width || Screen.height != height)
+                            throw new Exception("the screen is " + Screen.width + "x" + Screen.height + ", not the " + width + "x" + height + " the run read before its steps");
+                        pixels = WholeScreen(crop, backdropOn);
+                    }
+                    else pixels = Crop(crop, center, width, height, backdropOn, filled, out partOff);
                     if (partOff) offscreen++;
                     for (int i = 0, j = 0; i < pixels.Length; i++)
                     {

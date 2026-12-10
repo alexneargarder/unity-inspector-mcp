@@ -69,14 +69,6 @@
 - Without a backdrop it renders the game's own screen cameras and puts back each camera's target and projection in the same main-thread action.
 - **The opaque order**: each render, backdrop or not, ranks the opaque-queue renderers through `OpaqueOrder` (`.claude/rules/scripts.md`) and puts their orders back before the readback.
 
-## Remote file transfers
-
-`remote-files.js`'s `execute_code`:
-
-- The code writes `System.IO` names in full, quotes every path through `csString()`, declares no generic type or enum, and opens the game files it reads with `FileShare.ReadWrite` (`openShared()`).
-- A read's result is one string, never an array: a result array is cut at 100 items.
-- Change the stub mod in `test/support/remote-fs.js` together with what a builder's C# does.
-
 ## Shared helpers
 
 - Split every setting holding a command plus arguments, and `launchArgs`, with `tokenizeCommand()`.

@@ -19,6 +19,8 @@ const {
   DONE_LAG_FRAMES, FFMPEG_ENV, MAX_RAW_BYTES, RECORDER_FILES, RECORDER_LEAD_FRAMES, RECORD_CLIP_DIR, RECORDER_PATH, clipTiming, encodeArgs, ffmpegProgram, planFrames, prepareClip, recordSettings, recorderSource, sidecarStats,
 } = await import('../lib/clip-recording.js');
 const { LEFTOVER_AGE_MS } = await import('../lib/animation-capture.js');
+const { compareClip } = await import('../lib/compare/clip.js');
+const { READER_TYPE } = await import('../lib/remote-files.js');
 const { UnityInspectorClient, commandTimeout } = await import('../lib/unity-client.js');
 const { setProcReader } = await import('../lib/game-process.js');
 const { OPAQUE_ORDER_LET_CODE, opaqueOrderHoldCode } = await import('../lib/script-include.js');
@@ -49,20 +51,23 @@ case " $* " in
   *" -encoders "*)
     [ "$STUB_FFMPEG_MODE" = broken ] && exit 3
     [ "$STUB_FFMPEG_MODE" = nolibx264 ] && { echo " V....D libx265  libx265 H.265"; exit 0; }
-    echo " V....D libx264  libx264 H.264 / AVC"; exit 0 ;;
+    echo " V....D libx264  libx264 H.264 / AVC"; echo " VF...D png  PNG (Portable Network Graphics) image"; exit 0 ;;
 esac
-input=""
-prev=""
-for arg; do
-  [ "$prev" = "-i" ] && input="$arg"
-  prev="$arg"
-  last="$arg"
-done
-cp "$input" "${STUB_FFMPEG_INPUT}"
+for arg; do last="$arg"; done
+if [ "$STUB_FFMPEG_MODE" = shape ]; then
+  case " $* " in *" -filter_complex "*) printf 'partial' > "$last"; exec sleep 30 ;; esac
+fi
+if [ "$STUB_FFMPEG_MODE" = slow ]; then
+  while [ "$(dd bs=524288 count=1 iflag=fullblock status=none | tee -a "${STUB_FFMPEG_INPUT}" | wc -c)" -gt 0 ]; do sleep 0.15; done
+else
+  cat > "${STUB_FFMPEG_INPUT}"
+fi
 printf 'partial' > "$last"
 case "$STUB_FFMPEG_MODE" in
   fail) echo "the stub encoder failed" >&2; exit 1 ;;
   kill) kill -9 $$ ;;
+  slow) for n in 1 2 3 4 5 6 7 8 9 10; do printf 'frame=%s\\n' "$n"; sleep 0.15; done ;;
+  stall) printf 'frame=3\\n'; exec sleep 30 ;;
 esac
 printf 'an mp4' > "$last"
 `, { mode: 0o755 });
@@ -122,6 +127,7 @@ const RECORDER_OBJECT_ID = -4242;
 async function clipGame(t, { onRecorder = finishRecording, scriptReply = null, progress = { frames: 7, of: 30, realFps: 4.5 }, located = { instanceId: RECORDER_OBJECT_ID, type: 'ClipRecorder_0123456789abcdef' }, loaded = [], lockstep = null, others = {}, serial = false, delay = null } = {}) {
   const remote = fakeRemoteFs({ temporaryCachePath: path.join(scratch, 'game-cache') });
   const slot = fakeSlot();
+  remote.onLease = (lease) => slot.lease(lease);
   const game = { remote, slot, seen: [], times: [], recorder: null, scripts: new Set(loaded), unloads: [], frame: 100, held: false, replied: [], statusReads: [] };
   const handler = remoteFsHandler(remote, {
     lockstep: (request, socket) => {
@@ -270,9 +276,9 @@ test('clip refuses record values out of range and raw frames over the cap', asyn
     [{ seconds: 1, offset: [0, 4.5] }, /"record\.offset" must be \[x, y\] in whole world units, got \[0,4\.5\]/],
     [{ seconds: 1, follow: 'no' }, /"record\.follow" must be a boolean/],
     [{ seconds: 1, backdrop: 'pink' }, /"record\.backdrop" must be true, false or a color as #RRGGBB/],
-    [{ seconds: 1, scale: 2 }, /unknown "record" key "scale" \(allowed: seconds, box, offset, follow, backdrop, video, stills, name, columns, events\)/],
+    [{ seconds: 1, scale: 2 }, /unknown "record" key "scale" \(allowed: seconds, box, offset, follow, screen, backdrop, video, stills, name, columns, events\)/],
     [{ seconds: 1, frames: 3 }, /unknown "record" key "frames"/],
-    [{ seconds: 30, box: 256 }, new RegExp(`over the ${MAX_RAW_BYTES / 1024 / 1024} MiB cap`)],
+    [{ seconds: 30, box: 256, stills: Array.from({ length: 5 }, () => ({ at: 0, frames: 900 })) }, new RegExp(`over the ${MAX_RAW_BYTES / 1024 / 1024} MiB cap`)],
   ];
   for (const [record, expected] of cases) {
     const { run } = await recordRun(t, game, { steps: [markedStep(record)] });
@@ -285,7 +291,7 @@ test('record settings take their boundaries and defaults, the frame the box\'s f
   const defaults = recordSettings({ seconds: 1 });
   assert.deepEqual(defaults.problems, []);
   assert.deepEqual(defaults.settings, {
-    seconds: 1, frames: 30, width: 48, height: 48, offset: [0, 0], follow: true, backdrop: null, video: true, stills: [], scale: 8, rawBytes: 48 * 48 * 3 * 30,
+    seconds: 1, frames: 30, width: 48, height: 48, offset: [0, 0], follow: true, screen: false, backdrop: null, video: true, stills: [], scale: 8, rawBytes: 48 * 48 * 3 * 30,
   });
   const edges = recordSettings({ seconds: 30, box: [1, 256], offset: [-3, 4], follow: false, backdrop: true });
   assert.deepEqual(edges.problems, []);
@@ -302,8 +308,9 @@ test('record settings take their boundaries and defaults, the frame the box\'s f
   assert.equal(half.settings.width, 186);
   assert.equal(half.settings.height, 105, 'a half-unit half makes a box of whole units');
   assert.equal(half.settings.backdrop, '#404040');
-  assert.deepEqual(recordSettings({ seconds: 30, box: [256, 97] }).problems, [], 'just under the cap');
-  assert.match(recordSettings({ seconds: 30, box: [256, 98] }).problems.join(), /over the 256 MiB cap/);
+  const stills = (last) => [...Array.from({ length: 4 }, () => ({ at: 0, frames: 900, box: 256 })), { at: 0, frames: last, box: 256 }];
+  assert.deepEqual(recordSettings({ seconds: 30, box: 256, stills: stills(46) }).problems, [], 'at the cap');
+  assert.match(recordSettings({ seconds: 30, box: 256, stills: stills(47) }).problems.join(), /over the 6144 MiB cap/);
 });
 
 test('clip refuses a folder that is not absolute, whose parent is missing, that is a file or holds anything, and an ffmpeg without libx264', async (t) => {
@@ -420,7 +427,8 @@ test('a recording claims the game, clears what earlier runs left, runs the recor
   assert.ok(Number(args.hold) > 60, 'the finished recorder holds the game past the fetch lease');
 
   assert.deepEqual(game.unloads, ['record-clip-999-deadbeef', name], 'the dead server\'s recorder, then this run\'s');
-  assert.deepEqual(game.slot.history.map((step) => step.why), ['claim', 'unload', 'script', 'finish', 'lease', 'unload', 'release']);
+  assert.deepEqual(game.slot.history.map((step) => step.why), ['claim', 'unload', 'script', 'finish', 'lease', 'lease', 'lease', 'lease', 'lease', 'unload', 'release'],
+    'the fetch\'s reads and their registering compiles renew the lease, then the teardown holds it');
   assert.deepEqual(game.filesUnder(pidDir), [], 'the dead run\'s folder and this run\'s are removed');
   assert.ok(remote.files.has(path.posix.join(game.root, '4100/fresh-run/frames.rgb')), 'another game\'s recent run is kept');
   assert.deepEqual(game.filesUnder(path.posix.join(game.root, '4200')), [], 'another game\'s idle run is removed');
@@ -489,7 +497,7 @@ function frameGame({ msPerFrame = 0, doneAt = null, hang = false, clock = null }
   };
 }
 
-const isStatusRead = (request) => request.method === 'inspect_component';
+const isStatusRead = (request) => request.method === 'inspect_component' && request.params.memberPath === 'Status';
 const isProgressRead = (request) => request.method === 'execute_code' && /^return ClipRecorder_[0-9a-f]+\.Progress\(\);$/.test(request.params.code);
 // The plan's first tick is the recorder's first frame end, one after it loads: a plain plan's bound is its frames, its last key-up and its drain frame
 const LONG_BOUND = 45 + 2;
@@ -601,7 +609,8 @@ test('a frames file over one transfer comes in segments, appended to disk', asyn
 
 test('a fetch that outlasts its claim\'s lease while every read answers renews the lease, and the clip arrives whole', async (t) => {
   clipTiming.fetchBaseMs = 200;
-  const fetching = (request) => request.method === 'execute_code' && /^\/\/ remote-files (read|stat) /.test(request.params.code);
+  const fetching = (request) => (request.method === 'execute_code' && /^\/\/ remote-files (read|stat) /.test(request.params.code))
+    || (request.method === 'inspect_component' && request.params.memberPath.startsWith('Chunk.'));
   let skew = 0;
   const now = () => Date.now() + skew;
   const game = await clipGame(t, {
@@ -622,6 +631,9 @@ test('a fetch that outlasts its claim\'s lease while every read answers renews t
   const reads = game.seen.filter(fetching).length;
   assert.ok(reads * 9 > Number(game.recorder.args.hold), 'the fetch ran the game\'s clock past the recorder\'s hold');
   assert.ok(game.slot.history.filter((entry) => entry.why === 'lease').length >= 2, 'the lease was renewed as the reads answered');
+  const leaseCompiles = game.seen.filter((request) => request.method === 'execute_code' && request.params.code.includes('bool mine = held == null')
+    && !request.params.code.startsWith('// remote-files'));
+  assert.equal(leaseCompiles.length, 1, 'only the teardown holds the lease with a compile of its own');
   assert.equal((await fs.readFile(STUB_FFMPEG_INPUT)).length, 512 * 128 * 3 * 60);
   assert.ok((await fs.readFile(sidecar, 'utf-8')).startsWith('frame\trealMs'));
 });
@@ -663,6 +675,45 @@ for (const mode of ['fail', 'kill']) {
     await assertLeftNothing(game, outcome);
   });
 }
+
+test('an encode is stopped only once it stops taking in frames and encoding them', async (t) => {
+  clipTiming.encodeStallMs = 1000;
+  process.env.STUB_FFMPEG_MODE = 'slow';
+  const slow = await recordRun(t, await clipGame(t), { steps: [markedStep({ seconds: 1, box: [256, 64] })] });
+  assert.equal(slow.run.passed, true, `an encode that takes in frames before it writes any runs past the stall interval: ${JSON.stringify(slow.run.results)}`);
+  assert.equal((await fs.readFile(STUB_FFMPEG_INPUT)).length, 512 * 128 * 3 * 30);
+  process.env.STUB_FFMPEG_MODE = 'stall';
+  const game = await clipGame(t);
+  const stalled = await recordRun(t, game);
+  assert.match(stalled.run.results[0].error, /ffmpeg did not encode the clip \(it was killed: it took in no frame data and encoded no frame for 1s, at frame 3 of 30\)/);
+  await assertLeftNothing(game, stalled);
+});
+
+test('a run canceled while a still is being shaped ends as canceled at once and leaves nothing behind', { timeout: 20000 }, async (t) => {
+  process.env.STUB_FFMPEG_MODE = 'shape';
+  const png = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
+  png.write('IHDR', 12, 'latin1');
+  png.writeUInt32BE(64, 16);
+  png.writeUInt32BE(32, 20);
+  const game = await clipGame(t, { onRecorder: (g, args) => {
+    for (const kind of ['scene', 'backdrop']) g.remote.write(path.posix.join(args.outDir, `still1-0-${kind}.png`), png);
+    finishRecording(g, args, { done: { stills: [{ frames: 1, first: 0 }] } });
+  } });
+  const controller = new AbortController();
+  const running = game.client.runCall(controller.signal, () => recordRun(t, game, {
+    steps: [markedStep({ seconds: 1, box: 2, stills: [{ at: 0, frames: 1, crop: [0, 0, 2, 2] }] })],
+    options: { signal: controller.signal },
+  }));
+  await until(async () => (await fs.readFile(STUB_FFMPEG_LOG, 'utf-8').catch(() => '')).includes('-filter_complex'), 10000, running);
+  const canceledAt = Date.now();
+  controller.abort();
+  const outcome = await running;
+  assert.ok(Date.now() - canceledAt < 5000, 'the run ended on the cancel, not when ffmpeg did');
+  assert.equal(outcome.run.results[0].canceled, true);
+  assert.match(outcome.run.results[0].error, /it was killed: the call was canceled/);
+  await assertLeftNothing(game, outcome);
+});
 
 test('a recording refused by another run\'s claim starts nothing and releases nothing', async (t) => {
   const game = await clipGame(t);
@@ -916,12 +967,12 @@ test('the plan\'s length in frames follows the mod\'s estimate under a held capt
   assert.equal(planFrames({ tracks: [[{ action: 'right', duration: 600 }], [{ wait: 200 }, { action: 'fire', duration: 100 }]] }), 18);
 });
 
-test('the encode flips the raw frames, enlarges them nearest-neighbor and writes H.264 High yuv420p at qp 1, tagged BT.601, with no audio and moov first', () => {
-  const args = encodeArgs({ width: 7, height: 5, frames: 30, scale: 4 }, '/tmp/frames.rgb', '/clips/a.mp4.part');
+test('the encode flips the raw frames, enlarges them nearest-neighbor and writes H.264 High yuv420p at qp 1 with no B-frames, tagged BT.601, with no audio and moov first', () => {
+  const args = encodeArgs({ width: 7, height: 5, frames: 30, scale: 4 }, '/clips/a.mp4.part');
   const text = args.join(' ');
-  assert.match(text, /-f rawvideo -pix_fmt rgb24 -s 7x5 -r 30 -i \/tmp\/frames\.rgb -frames:v 30 /);
+  assert.match(text, /-f rawvideo -pix_fmt rgb24 -s 7x5 -r 30 -i pipe:0 -frames:v 30 /);
   assert.match(text, / -vf vflip,scale=28:20:flags=neighbor:out_color_matrix=bt601:out_range=tv,format=yuv420p /);
-  assert.match(text, / -c:v libx264 -profile:v high -pix_fmt yuv420p -qp 1 /);
+  assert.match(text, / -c:v libx264 -profile:v high -pix_fmt yuv420p -qp 1 -bf 0 /);
   assert.match(text, / -x264-params colormatrix=smpte170m:colorprim=smpte170m:transfer=smpte170m /);
   assert.match(text, / -colorspace smpte170m -color_primaries smpte170m -color_trc smpte170m -color_range tv /);
   assert.match(text, / -an -movflags \+faststart -f mp4 \/clips\/a\.mp4\.part$/);
@@ -964,6 +1015,33 @@ test('a real encode writes an mp4 the review pages take', { skip: ffmpegWithX264
     codec_name: 'h264', profile: 'High', codec_type: 'video', width: 48, height: 40, pix_fmt: 'yuv420p',
     color_range: 'tv', color_space: 'smpte170m', color_transfer: 'smpte170m', color_primaries: 'smpte170m', nb_read_frames: '30',
   }]);
+});
+
+test('a clip comparison names the first frame whose source differs, since no frame is predicted from a later one', { skip: ffmpegWithX264 ? false : 'no ffmpeg with libx264 on PATH' }, async (t) => {
+  delete process.env[FFMPEG_ENV];
+  const dir = await tempDir(t);
+  const [width, height, frames, same] = [48, 40, 30, 14];
+  const sequence = (changed) => {
+    let state = 7;
+    return Buffer.concat(Array.from({ length: frames }, (_, frame) => {
+      const raw = Buffer.alloc(width * height * 3);
+      for (let i = 0; i < raw.length; i++) {
+        state = (state * 1103515245 + 12345) & 0x7fffffff;
+        raw[i] = (i * 7 + frame * 13 + (state % 40)) & 255;
+      }
+      if (changed && frame >= same) for (let i = 0; i < 300; i++) raw[i] = (raw[i] + 90) & 255;
+      return raw;
+    }));
+  };
+  const encode = (changed, file) => {
+    const encoded = spawnSync('ffmpeg', encodeArgs({ width, height, frames, scale: 2 }, file), { input: sequence(changed) });
+    assert.equal(encoded.status, 0, String(encoded.stderr));
+  };
+  encode(false, path.join(dir, 'a.mp4'));
+  encode(true, path.join(dir, 'b.mp4'));
+  const comparison = await compareClip('clip', path.join(dir, 'a.mp4'), path.join(dir, 'b.mp4'));
+  assert.equal(comparison.verdict, 'differs');
+  assert.equal(comparison.differingFrames[0].frame, same);
 });
 
 test('run_test_script\'s clip property fits in 50 characters', async () => {
@@ -1017,7 +1095,7 @@ test('a clip run whose screen still cannot be sized to the game\'s screen answer
   const game = await clipGame(t, {
     others: { execute_code: (request, socket) => reply(socket, request.id, { success: true, resultSet: true, result: '1920x1080' }) },
   });
-  const record = { seconds: 1, box: 2, stills: [{ at: 0, frames: 30, screen: true }] };
+  const record = { seconds: 30, box: 2, stills: [{ at: 0, frames: 900, screen: true }] };
   const refused = await recordRun(t, game, { steps: [markedStep(record)] });
   assert.match(refused.run.error, /^Nothing was run, since the clip cannot be recorded: step 1: "record" would capture \d+ bytes of raw frames .*screen still frames of 1920x1080/);
   assert.equal(refused.run.refused, true);

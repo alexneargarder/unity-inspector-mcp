@@ -23,6 +23,12 @@ export function fakeSlot() {
     const [, token, out, seconds] = entry.exec(code);
     return { kind: 'claim', token: JSON.parse(token), out: JSON.parse(out), lease: Number(seconds), leaseEnd: slot.now + Number(seconds) };
   };
+  slot.lease = ({ token, out, leaseMs }) => {
+    const mine = held(token) === null || (slot.entry?.kind === 'sweep' && slot.entry.out === out);
+    const seconds = Number((leaseMs / 1000).toFixed(1));
+    if (mine) set({ kind: 'claim', token, out, lease: seconds, leaseEnd: slot.now + seconds }, 'lease');
+    return mine;
+  };
   slot.answer = (code) => {
     if (code === opaqueOrderHoldCode() || code === OPAQUE_ORDER_LET_CODE) return null;
     if (code.includes('bool mine = held == null')) {

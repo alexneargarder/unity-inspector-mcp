@@ -58,11 +58,11 @@ Each loads when a file matching its `paths:` is read; otherwise read the one the
 - `.claude/rules/scripts.md` — `run_test_script`'s step args, saved values and conditioned plans, its `clip` recordings, and the draw order of held frames
 - `.claude/rules/clip-recorder.md` — the clip recorder: its names, frame end, plan runner, contracts, clock readers, fixed step, random streams, resident and tie-break
 - `.claude/rules/logs.md` — `read_log`'s log files: profile names, UMM's write timing, a relaunch's truncation, tailing
-- `.claude/rules/remote.md` — the remote game target and what an instance on another machine shares: `config.remote`, `REMOTE_GONE_MESSAGE`, the endpoint record's lag, log mirrors, the capture folder and lease, the fetch lease
+- `.claude/rules/remote.md` — the remote game target and what an instance on another machine shares: `config.remote`, `REMOTE_GONE_MESSAGE`, the endpoint record's lag, log mirrors, the capture folder and lease, the fetch lease, the remote file transfers and the resident file reader
 - `.claude/rules/test-suite.md` — the test fixtures and fences, the stub launcher, the wrapper harness and fake mods, waits and cleanup
 - `.claude/rules/testing.md` — the in-game set and what its scripts need, the rule for changes
 
 ## Folder AGENTS.md files
 
-- `lib/AGENTS.md` — the `AppDomain` slot rule, the command queue, the animation-capture sweep driver, imports and includes, game-side patches (residents, inlined targets, clock readers, pools), the level seed, the backdrop render, the scene crop, the remote file transfers and the shared helpers
+- `lib/AGENTS.md` — the `AppDomain` slot rule, the command queue, the animation-capture sweep driver, imports and includes, game-side patches (residents, inlined targets, clock readers, pools), the level seed, the backdrop render, the scene crop and the shared helpers
 - `lib/animation-capture/AGENTS.md` — the state lists and the in-game capture script
