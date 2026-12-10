@@ -1710,14 +1710,14 @@ export async function serverStateFields({ withInstanceList = false } = {}) {
 }
 
 const GAME_VERSION_QUERY = 'return VersionNumber.version + " " + VersionNumber.versionDateString;';
-const GAME_VERSION_TIMEOUT_MS = 15000;
+const GAME_VERSION_BUDGET_MS = 15000;
 const gameVersions = new WeakMap();
 
 function runningGameVersion() {
   const socket = unityClient.socket;
   if (!socket || !unityClient.isConnected()) return Promise.resolve(null);
   if (!gameVersions.has(socket)) {
-    gameVersions.set(socket, unityClient.sendCommand('execute_code', { code: GAME_VERSION_QUERY }, GAME_VERSION_TIMEOUT_MS)
+    gameVersions.set(socket, unityClient.sendCommand('execute_code', { code: GAME_VERSION_QUERY }, null, { budgetMs: GAME_VERSION_BUDGET_MS })
       .then((reply) => {
         if (reply?.success === false) {
           gameVersions.delete(socket);
@@ -2282,10 +2282,13 @@ unityClient.beforeSend = () => {
     }
     if (unityClient.tokenDigest === null || settledGames.has(unityClient.tokenDigest)) return;
     const started = Date.now();
+    const unsettled = (pending) => new Error(`The game's scene loads had not settled after ${((Date.now() - started) / 1000).toFixed(1)}s, so nothing was sent: ${pending}`);
+    let pending = null;
     for (;;) {
-      let pending;
+      const left = launchTiming.settleWaitMs - (Date.now() - started);
+      if (pending !== null && left < POLL_MIN_INTERVAL_MS) throw unsettled(pending);
       try {
-        const read = await unityClient.sendCommand("execute_code", { code: SCENE_LOAD_PENDING_CODE }, POLL_PING_TIMEOUT_MS);
+        const read = await unityClient.sendCommand("execute_code", { code: SCENE_LOAD_PENDING_CODE }, POLL_PING_TIMEOUT_MS, { budgetMs: left });
         pending = read?.success === false ? String(read.error ?? "the read of the game's scene loads failed")
           : typeof read?.result === "string" ? read.result : null;
       } catch (err) {
@@ -2301,9 +2304,7 @@ unityClient.beforeSend = () => {
       }
       console.error(`Waiting for the game's scene loads: ${pending}`);
       const waited = Date.now() - started;
-      if (waited >= launchTiming.settleWaitMs) {
-        throw new Error(`The game's scene loads had not settled after ${(waited / 1000).toFixed(1)}s, so nothing was sent: ${pending}`);
-      }
+      if (waited >= launchTiming.settleWaitMs) throw unsettled(pending);
       await pause(Math.min(POLL_MIN_INTERVAL_MS, launchTiming.settleWaitMs - waited), gate.signal);
       throwIfCanceled(gate.signal, "The wait for the game's scene loads");
     }
@@ -2621,7 +2622,7 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
       await unityClient.connect();
       lastStage = "ping";
       const attemptEnd = Math.max(deadline, Date.now() + POLL_PING_FLOOR_MS);
-      const pong = await unityClient.sendCommand("ping", {}, Math.min(attemptEnd - Date.now(), POLL_PING_TIMEOUT_MS));
+      const pong = await unityClient.sendCommand("ping", {}, POLL_PING_TIMEOUT_MS, { budgetMs: attemptEnd - Date.now() });
       if (pong?.mainThreadAnswered === false) {
         lastStage = "main-thread";
         throw new Error("The game's main thread did not answer the ping's round trip");
@@ -2632,9 +2633,9 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
       }
       if (settled) {
         lastStage = "settle";
-        const left = Math.min(attemptEnd - Date.now(), POLL_PING_TIMEOUT_MS);
+        const left = attemptEnd - Date.now();
         if (left <= 0) throw new Error("the wait ran out before the game's scene loads could be read");
-        const read = await unityClient.sendCommand("execute_code", { code: SCENE_LOAD_PENDING_CODE }, left);
+        const read = await unityClient.sendCommand("execute_code", { code: SCENE_LOAD_PENDING_CODE }, POLL_PING_TIMEOUT_MS, { budgetMs: left });
         if (read?.success === false) throw new Error(String(read.error ?? "the read of the game's scene loads failed"));
         if (typeof read?.result === "string") throw new Error(read.result);
         if (unityClient.tokenDigest !== null) settledGames.add(unityClient.tokenDigest);

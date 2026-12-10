@@ -85,10 +85,6 @@
         }
     }
 
-    // ReadPixels off the backbuffer comes back as zeroed memory for seconds after a level load, and
-    // whenever the window is not being presented at all, while the cameras themselves render fine.
-    // So the sweep drives the render itself: every camera that draws to the screen is pointed at one
-    // texture, in depth order, and each clears or composites into it exactly as it would on screen.
     public int Render(Vector3 center, int width, int height, List<Renderer> hidden)
     {
         Camera view = ViewCamera();

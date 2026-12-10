@@ -69,3 +69,39 @@ test('a held plan answered past its timeout counts while its progress lines show
     t.mock.timers.reset();
   }
 });
+
+test('a reply that arrives in pieces over longer than the silence window, with no progress line between them, counts', { timeout: 60000 }, async (t) => {
+  const game = await heldCommandServer(t, () => {});
+  game.client.silenceWindowMs = 8000;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const call = game.client.sendCommand('inspect_component', { instanceId: 1, memberPath: 'Chunk.1.0' });
+    await until(() => game.held.request !== null, t, call, 'the inspect_component request reaches the game');
+    const line = JSON.stringify({ id: game.held.request.id, success: true, result: { value: 'x'.repeat(4000) } }) + '\n';
+    const pieces = 5;
+    const size = Math.ceil(line.length / pieces);
+    for (let piece = 0; piece < pieces; piece++) {
+      if (piece > 0) t.mock.timers.tick(5000);
+      game.held.socket.write(line.slice(piece * size, (piece + 1) * size));
+      await until(() => game.client.socket?.bytesRead === game.held.socket.bytesWritten, t, call, `piece ${piece + 1} reaches the client`);
+    }
+    assert.equal((await call).value.length, 4000);
+  } finally {
+    t.mock.timers.reset();
+  }
+});
+
+test('a reply readable when the silence timer runs late, past a stall of the server\'s own event loop, counts', { timeout: 60000 }, async (t) => {
+  const game = await heldCommandServer(t, () => {});
+  game.client.silenceWindowMs = 1000;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const call = game.client.sendCommand('inspect_component', { instanceId: 1, memberPath: 'Value' });
+    await until(() => game.held.request !== null, t, call, 'the inspect_component request reaches the game');
+    reply(game.held.socket, game.held.request.id, { value: 'answered' });
+    t.mock.timers.tick(15000);
+    assert.deepEqual(await call, { value: 'answered' });
+  } finally {
+    t.mock.timers.reset();
+  }
+});

@@ -40,5 +40,5 @@ paths:
 
 ## The poll
 
-- `pollUntilResponsive()` makes at least one attempt and starts no ping or scene-load read later than its deadline plus the 5s connect timeout and the 2s ping floor, which the two share; a started read can run past that while the game's progress lines show it working.
+- `pollUntilResponsive()` makes at least one attempt and ends no later than its deadline plus the 5s connect timeout and the 2s ping floor, which the two share; a read the game's progress lines show working runs until its CPU allowance or that end, whichever comes first.
 - A handshake refusal ends the poll at once as `handshake-refused`, except a token refusal on an instance whose endpoint record has an address, retried to the deadline: the launcher copies a changed token within 2s.

@@ -58,7 +58,7 @@ if [ "$STUB_FFMPEG_MODE" = shape ]; then
   case " $* " in *" -filter_complex "*) printf 'partial' > "$last"; exec sleep 30 ;; esac
 fi
 if [ "$STUB_FFMPEG_MODE" = slow ]; then
-  while [ "$(dd bs=524288 count=1 iflag=fullblock status=none | tee -a "${STUB_FFMPEG_INPUT}" | wc -c)" -gt 0 ]; do sleep 0.15; done
+  while [ "$(dd bs=524288 count=1 iflag=fullblock status=none | tee -a "${STUB_FFMPEG_INPUT}" | wc -c)" -gt 0 ]; do sleep 0.3; done
 else
   cat > "${STUB_FFMPEG_INPUT}"
 fi
@@ -68,13 +68,14 @@ case "$STUB_FFMPEG_MODE" in
   kill) kill -9 $$ ;;
   slow) for n in 1 2 3 4 5 6 7 8 9 10; do printf 'frame=%s\\n' "$n"; sleep 0.15; done ;;
   stall) printf 'frame=3\\n'; exec sleep 30 ;;
+  steady) : > "${STUB_FFMPEG_INPUT}.read"; n=1; while [ $n -le 30 ]; do printf 'frame=%s\\n' "$n"; n=$((n + 1)); sleep 0.1; done ;;
 esac
 printf 'an mp4' > "$last"
 `, { mode: 0o755 });
 
 beforeEach(async () => {
   Object.assign(clipTiming, savedTiming, {
-    livenessMs: 5, deadlineMsPerFrame: 0, deadlineSlackMs: 60000,
+    livenessMs: 5,
   });
   process.env[FFMPEG_ENV] = STUB_FFMPEG;
   delete process.env.STUB_FFMPEG_MODE;
@@ -572,29 +573,29 @@ test('a done that lags the record is read after each extra frame, up to the boun
   assert.equal(long.seen.filter(isProgressRead).length, 2, 'Progress() is read to find the recorder and once more for the message');
 });
 
-test('an advance silent past the deadline, the length\'s frames times the per-frame allowance plus the slack, ends the wait naming the recorder\'s progress', async (t) => {
-  Object.assign(clipTiming, { deadlineMsPerFrame: 20, deadlineSlackMs: 200, silenceMs: 100 });
+test('an advance silent past the silence window ends the wait naming the recorder\'s progress', async (t) => {
   const game = await clipGame(t, frameGame({ hang: true }));
+  game.client.silenceWindowMs = 300;
   const outcome = await recordRun(t, game, { steps: [{ command: 'simulate_input', params: LONG_PLAN, record: { seconds: 1, box: 2 } }] });
   const late = outcome.run.results[0].error.match(/the recording had not finished (\d+)s after it started: the recorder had written 7 of 30 frames at 4\.5 real frames a second/);
   assert.ok(late, outcome.run.results[0].error);
   const start = game.seen.findIndex((request) => request.method === 'execute_script');
   const read = game.seen.findLastIndex(isProgressRead);
   const ms = game.times[read] - game.times[start];
-  assert.ok(ms >= LONG_BOUND * 20 + 200, `the deadline read came ${ms}ms after the recorder's start, before ${LONG_BOUND * 20 + 200}ms`);
+  assert.ok(ms >= 300, `the progress read came ${ms}ms after the recorder's start, inside the 300ms silence window`);
   const advanceMs = commandTimeout('lockstep', { action: 'advance', frames: 30 + RECORDER_LEAD_FRAMES });
   assert.ok((Number(late[1]) + 0.5) * 1000 < advanceMs, `the wait ended ${late[1]}s after the recorder's start, at the advance's own ${advanceMs}ms timeout`);
   assert.equal(game.seen.filter(isStatusRead).length, 0, 'nothing read the status while the frames ran');
   await assertLeftNothing(game, outcome);
 });
 
-test('a held recording whose frames run past the deadline finishes while its advances keep answering', async (t) => {
-  Object.assign(clipTiming, { deadlineMsPerFrame: 0, deadlineSlackMs: 100 });
-  const game = await clipGame(t, frameGame({ msPerFrame: 10, doneAt: 1 + LONG_BOUND }));
+test('a held recording whose frames run past the silence window finishes while its advances keep answering', async (t) => {
+  const game = await clipGame(t, frameGame({ msPerFrame: 10, doneAt: 1 + LONG_BOUND + 20 }));
+  game.client.silenceWindowMs = 300;
   const { run } = await recordRun(t, game, { steps: [{ command: 'simulate_input', params: LONG_PLAN, record: { seconds: 1, box: 2 } }] });
   assert.equal(run.passed, true, JSON.stringify(run.results));
   const start = game.times[game.seen.findIndex((request) => request.method === 'execute_script')];
-  assert.ok(game.replied.at(-1) - start > 100, `the last advance answered ${game.replied.at(-1) - start}ms after the recorder's start, inside the 100ms deadline`);
+  assert.ok(game.replied.at(-1) - start > 300, `the last advance answered ${game.replied.at(-1) - start}ms after the recorder's start, inside the 300ms silence window`);
 });
 
 test('a frames file over one transfer comes in segments, appended to disk', async (t) => {
@@ -677,16 +678,31 @@ for (const mode of ['fail', 'kill']) {
 }
 
 test('an encode is stopped only once it stops taking in frames and encoding them', async (t) => {
-  clipTiming.encodeStallMs = 1000;
+  clipTiming.encodeStallMs = 2000;
   process.env.STUB_FFMPEG_MODE = 'slow';
   const slow = await recordRun(t, await clipGame(t), { steps: [markedStep({ seconds: 1, box: [256, 64] })] });
   assert.equal(slow.run.passed, true, `an encode that takes in frames before it writes any runs past the stall interval: ${JSON.stringify(slow.run.results)}`);
   assert.equal((await fs.readFile(STUB_FFMPEG_INPUT)).length, 512 * 128 * 3 * 30);
+  clipTiming.encodeStallMs = 1000;
   process.env.STUB_FFMPEG_MODE = 'stall';
   const game = await clipGame(t);
   const stalled = await recordRun(t, game);
   assert.match(stalled.run.results[0].error, /ffmpeg did not encode the clip \(it was killed: it took in no frame data and encoded no frame for 1s, at frame 3 of 30\)/);
   await assertLeftNothing(game, stalled);
+});
+
+test('an encode whose progress is waiting in its pipe through a stall of the server\'s own event loop runs on', async (t) => {
+  clipTiming.encodeStallMs = 1000;
+  process.env.STUB_FFMPEG_MODE = 'steady';
+  const read = `${STUB_FFMPEG_INPUT}.read`;
+  await fs.rm(read, { force: true });
+  t.after(() => fs.rm(read, { force: true }));
+  const running = recordRun(t, await clipGame(t));
+  await until(() => exists(read), t, running, 'the encoder takes in every frame');
+  const stalledUntil = Date.now() + 1500;
+  while (Date.now() < stalledUntil);
+  const { run } = await running;
+  assert.equal(run.passed, true, JSON.stringify(run.results));
 });
 
 test('a run canceled while a still is being shaped ends as canceled at once and leaves nothing behind', { timeout: 20000 }, async (t) => {
@@ -732,7 +748,7 @@ test('a game that goes during the recording\'s advance fails the step saying so 
   // The watch declares a game gone only after it saw it alive, so the game goes on its second look once the advance is out
   const isRunning = async () => !game.steps().includes(RECORD_ADVANCES[0]) || looksDuringAdvance++ === 0;
   const outcome = await recordRun(t, game, { options: { isRunning } });
-  assert.ok(outcome.run.results[0].duration < clipTiming.deadlineSlackMs, 'the wait woke on the game\'s end, not the advance\'s timeout');
+  assert.ok(outcome.run.results[0].duration < game.client.silenceWindowMs, 'the wait woke on the game\'s end, not the advance\'s timeout');
   assert.match(outcome.run.results[0].error, /the game stopped during the recording/);
   assert.ok(game.steps().includes(RECORD_ADVANCES[0]));
   assert.ok(!game.methods().includes('unload_script'), 'nothing is sent to a game that is gone');
@@ -913,7 +929,7 @@ test('a run canceled during the recording\'s advance stops waiting at once, unlo
   } });
   const outcome = await game.client.runCall(controller.signal, () => recordRun(t, game, { options: { signal: controller.signal } }));
   assert.equal(outcome.run.results[0].canceled, true);
-  assert.ok(outcome.run.results[0].duration < clipTiming.deadlineSlackMs, 'the wait woke on the cancel, not the advance\'s timeout');
+  assert.ok(outcome.run.results[0].duration < game.client.silenceWindowMs, 'the wait woke on the cancel, not the advance\'s timeout');
   assert.match(outcome.run.results[0].error, /the run was canceled during the recording/);
   assert.ok(game.steps().includes(RECORD_ADVANCES[0]));
   assert.equal(game.seen.filter(isSentinelRead).length, 0, 'no sentinel is read after the cancel');

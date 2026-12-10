@@ -26,6 +26,9 @@ paths:
 
 - Keep each `commandTimeout()` value (`lib/unity-client.js`) above the main-thread CPU time the mod can spend on its command: its CPU-time limits plus every frame it waits for, at no less than 1/30s a frame. A new mod command or a changed mod limit updates it.
 - Keep `NO_PROGRESS_MS` (`lib/unity-client.js`) at least the mod's `NoFrameLimitMs` plus one progress period.
+- Time out a command not sent with `wallDeadline` on silence only after `NO_PROGRESS_MS` with no byte from the game, re-arming on every data event on its socket, and judge a fired silence timer only after a `setImmediate`.
+- Pass the time left to a wait's own end as a command's `budgetMs`, and keep its `timeoutMs` the command's CPU allowance.
+- Keep each lease a fetch renews only through its reads at least `NO_PROGRESS_MS` plus one read's `commandTimeout()`.
 - Pass `wallDeadline: true` only for a deadline the server process's own end sets.
 - Under a clip run's or a sweep's lockstep the mod runs a `simulate_input` plan's frames inside the request, for up to 120s of frames at the greater of 30 a second and the plan's capture rate, before it answers.
 - Send every lockstep `advance` through `advancePace()` (`lib/lockstep.js`).

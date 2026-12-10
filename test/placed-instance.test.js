@@ -57,7 +57,7 @@ const {
   userGameOutOfReach,
 } = await import('../lib/game-process.js');
 const { launchOutputFile } = await import('../lib/session-stores.js');
-const { REMOTE_GONE_MESSAGE } = await import('../lib/unity-client.js');
+const { NO_PROGRESS_MS, REMOTE_GONE_MESSAGE } = await import('../lib/unity-client.js');
 const { READER_TYPE, logMirrorPaths } = await import('../lib/remote-files.js');
 
 const isReaderRead = (line) => line.method === 'inspect_component' && line.params?.componentType === READER_TYPE;
@@ -287,6 +287,8 @@ test('a record gone lost, a dead watcher or a malformed record during a command 
   const { stub, tokenFile } = await placedGame(t, () => {});
   await resolveTarget();
   const address = { host: '127.0.0.1', port: stub.port, tokenFile };
+  unityClient.silenceWindowMs = 3000;
+  t.after(() => { unityClient.silenceWindowMs = NO_PROGRESS_MS; });
 
   for (const record of [
     { ...address, watch: WATCH, state: 'lost', reason: 'the connection dropped' },

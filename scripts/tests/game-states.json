@@ -127,7 +127,7 @@
       "command": "execute_script",
       "params": {
         "name": "game-states-load-hold",
-        "source": "public static class GameStatesLoadHold\n{\n    public static float Until;\n    public static int Checks;\n    public static string LastRelease;\n\n    public static void Main()\n    {\n        ScriptContext.Harmony.Patch(AccessTools.Method(typeof(TFBGames.Systems.ResourceManager), \"HasAssetsToEnterScene\"),\n            prefix: new HarmonyMethod(typeof(GameStatesLoadHold).GetMethod(\"Parked\")));\n        ScriptContext.Harmony.Patch(AccessTools.Method(typeof(GameState), \"LoadLevel\"),\n            prefix: new HarmonyMethod(typeof(GameStatesLoadHold).GetMethod(\"OnLoad\")));\n    }\n\n    public static void Hold()\n    {\n        Until = Time.realtimeSinceStartup + 30f;\n        Checks = 0;\n        LastRelease = null;\n    }\n\n    public static string Release()\n    {\n        string scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\n        LastRelease = Time.realtimeSinceStartup < Until ? \"released in \" + scene + \" after \" + Checks + \" held checks\" : \"no hold in force in \" + scene;\n        Until = 0f;\n        return LastRelease;\n    }\n\n    public static bool Parked(ref bool __result)\n    {\n        if (Time.realtimeSinceStartup >= Until) return true;\n        Checks++;\n        __result = false;\n        return false;\n    }\n\n    public static void OnLoad()\n    {\n        if (Until > 0f) Release();\n    }\n}\n"
+        "source": "public static class GameStatesLoadHold\n{\n    public static float Until;\n    public static bool Own;\n    public static int Checks;\n    public static string LastRelease;\n\n    public static void Main()\n    {\n        ScriptContext.Harmony.Patch(AccessTools.Method(typeof(TFBGames.Systems.ResourceManager), \"HasAssetsToEnterScene\"),\n            prefix: new HarmonyMethod(typeof(GameStatesLoadHold).GetMethod(\"Parked\")));\n        ScriptContext.Harmony.Patch(AccessTools.Method(typeof(GameState), \"LoadLevel\"),\n            prefix: new HarmonyMethod(typeof(GameStatesLoadHold).GetMethod(\"OnLoad\")));\n    }\n\n    public static void Hold()\n    {\n        Until = Time.realtimeSinceStartup + 30f;\n        Checks = 0;\n        LastRelease = null;\n        Own = true;\n    }\n\n    public static string Release()\n    {\n        string scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\n        LastRelease = Time.realtimeSinceStartup < Until ? \"released in \" + scene + \" after \" + Checks + \" held checks\" : \"no hold in force in \" + scene;\n        Until = 0f;\n        Own = false;\n        return LastRelease;\n    }\n\n    public static bool Parked(ref bool __result)\n    {\n        if (Time.realtimeSinceStartup >= Until) return true;\n        Checks++;\n        __result = false;\n        return false;\n    }\n\n    public static void OnLoad()\n    {\n        if (Own) Own = false;\n        else if (Until > 0f) Release();\n    }\n}\n"
       },
       "expect": {
         "success": true,
@@ -139,7 +139,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "GameStatesLoadHold.Hold();\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nif ((bool?)j[\"success\"] != true) GameStatesLoadHold.Release();\nreturn j.ToString();"
       },
       "expect": {
         "success": true,
@@ -209,7 +209,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nGameStatesLoadHold.Hold();\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nif ((bool?)j[\"success\"] != true) GameStatesLoadHold.Release();\nreturn j.ToString();"
       },
       "until": {
         "timeout": 60,
@@ -298,7 +298,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nGameStatesLoadHold.Hold();\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nif ((bool?)j[\"success\"] != true) GameStatesLoadHold.Release();\nreturn j.ToString();"
       },
       "until": {
         "timeout": 60,
@@ -366,7 +366,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nGameStatesLoadHold.Hold();\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nif ((bool?)j[\"success\"] != true) GameStatesLoadHold.Release();\nreturn j.ToString();"
       },
       "until": {
         "timeout": 60,
@@ -437,7 +437,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nGameStatesLoadHold.Hold();\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nif ((bool?)j[\"success\"] != true) GameStatesLoadHold.Release();\nreturn j.ToString();"
       },
       "until": {
         "timeout": 60,
@@ -512,7 +512,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nGameStatesLoadHold.Hold();\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nif ((bool?)j[\"success\"] != true) GameStatesLoadHold.Release();\nreturn j.ToString();"
       },
       "until": {
         "timeout": 60,
@@ -578,7 +578,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nGameStatesLoadHold.Hold();\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nif ((bool?)j[\"success\"] != true) GameStatesLoadHold.Release();\nreturn j.ToString();"
       },
       "until": {
         "timeout": 60,
@@ -648,7 +648,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nGameStatesLoadHold.Hold();\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nif ((bool?)j[\"success\"] != true) GameStatesLoadHold.Release();\nreturn j.ToString();"
       },
       "until": {
         "timeout": 60,
@@ -717,7 +717,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nGameStatesLoadHold.Hold();\nreturn Newtonsoft.Json.Linq.JToken.FromObject(r).ToString();"
+        "code": "var why = Unity_Inspector_Mod.StateModifier.NotPlayingReason();\nif (why != null) return \"waiting for the last load: \" + why;\nvar state = Unity_Inspector_Mod.StateModifier.ReadSlot(0).State;\nif (state != \"alive\") return \"waiting for the last load's bro: player 1 is \" + state;\nGameStatesLoadHold.Hold();\nvar r = Unity_Inspector_Mod.StateModifier.GoToLevel(0, 1);\nvar j = Newtonsoft.Json.Linq.JToken.FromObject(r);\nif ((bool?)j[\"success\"] != true) GameStatesLoadHold.Release();\nreturn j.ToString();"
       },
       "until": {
         "timeout": 60,

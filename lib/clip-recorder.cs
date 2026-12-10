@@ -120,8 +120,11 @@ public class ClipRecorder : MonoBehaviour
     private List<Still> stills = new List<Still>();
     private SceneCrop sceneCrop;
     private SceneCrop stillCrop;
-    private SceneCrop screenScene;
     private SceneCrop screenBackdrop;
+    private Camera.CameraCallback tieMove;
+    private Camera.CameraCallback tiePutBack;
+    private Camera tiedCamera;
+    private readonly List<KeyValuePair<Transform, Vector3>> tied = new List<KeyValuePair<Transform, Vector3>>();
 
     private class Still
     {
@@ -328,11 +331,7 @@ public class ClipRecorder : MonoBehaviour
                 instance.sceneCrop = new SceneCrop(null, new Color32(0, 0, 0, 255), Log);
                 instance.stillCrop = new SceneCrop(backdropCamera, stillFill, Log);
             }
-            if (instance.stills.Any(still => still.WholeScreen))
-            {
-                instance.screenScene = new SceneCrop(null, new Color32(0, 0, 0, 255), Log);
-                instance.screenBackdrop = new SceneCrop(backdropCamera, stillFill, Log);
-            }
+            if (instance.stills.Any(still => still.WholeScreen)) instance.screenBackdrop = new SceneCrop(backdropCamera, stillFill, Log);
             instance.columns = columnList.Select(c => ReadPath.Resolve((string)c["name"], (string)c["of"], (string)c["path"], (string)c["pick"])).ToArray();
             foreach (JToken declared in eventList)
             {
@@ -451,7 +450,6 @@ public class ClipRecorder : MonoBehaviour
         if (crop != null) crop.Release();
         if (sceneCrop != null) sceneCrop.Release();
         if (stillCrop != null) stillCrop.Release();
-        if (screenScene != null) screenScene.Release();
         if (screenBackdrop != null) screenBackdrop.Release();
     }
 
@@ -676,6 +674,13 @@ public class ClipRecorder : MonoBehaviour
                     LevelSeed.GateAudio(LevelSeed.RecorderAudio, true, () => PhaseClock.now, PhaseClock.From);
                     if (Time.timeScale <= 0f) Log("Left the fixed step where the game had it: the game is paused");
                     else savedFixedDeltaTime = LevelSeed.AlignFixedStep(Time.timeScale / Rate, LevelSeed.RecorderAlign);
+                    if (screen && !backdropOn || stills.Any(still => still.WholeScreen))
+                    {
+                        tieMove = MoveTies;
+                        tiePutBack = PutBackTies;
+                        Camera.onPreCull += tieMove;
+                        Camera.onPostRender += tiePutBack;
+                    }
                     started = true;
                     eventFrom = Time.frameCount + 1;
                     realStart = Time.realtimeSinceStartup;
@@ -696,11 +701,12 @@ public class ClipRecorder : MonoBehaviour
     }
 
     // The server reads Status in lockstep's end-of-frame hold, which Unity can run before or after this coroutine's end of frame
+    // Outside the hold a read comes before the frame's render, when the back buffer does not hold the frame yet
     public string Status
     {
         get
         {
-            EndFrame();
+            if (Unity_Inspector_Mod.Lockstep.Held) EndFrame();
             return failed ? "failed" : finished ? "done" : "recording";
         }
     }
@@ -751,7 +757,7 @@ public class ClipRecorder : MonoBehaviour
                     {
                         if (Screen.width != width || Screen.height != height)
                             throw new Exception("the screen is " + Screen.width + "x" + Screen.height + ", not the " + width + "x" + height + " the run read before its steps");
-                        pixels = WholeScreen(crop, backdropOn);
+                        pixels = backdropOn ? WholeScreen(crop) : SceneCrop.ReadRegion(null, 0, 0, width, height);
                     }
                     else pixels = Crop(crop, center, width, height, backdropOn, filled, out partOff);
                     if (partOff) offscreen++;
@@ -797,8 +803,8 @@ public class ClipRecorder : MonoBehaviour
                     {
                         if (Screen.width != still.Width || Screen.height != still.Height)
                             throw new Exception("the screen is " + Screen.width + "x" + Screen.height + ", not the " + still.Width + "x" + still.Height + " the run read before its steps");
-                        WritePng(Path.Combine(outDir, "still" + (s + 1) + "-" + still.Written + "-scene.png"), WholeScreen(screenScene, false), still.Width, still.Height);
-                        WritePng(Path.Combine(outDir, "still" + (s + 1) + "-" + still.Written + "-backdrop.png"), WholeScreen(screenBackdrop, true), still.Width, still.Height);
+                        WritePng(Path.Combine(outDir, "still" + (s + 1) + "-" + still.Written + "-scene.png"), SceneCrop.ReadRegion(null, 0, 0, still.Width, still.Height), still.Width, still.Height);
+                        WritePng(Path.Combine(outDir, "still" + (s + 1) + "-" + still.Written + "-backdrop.png"), WholeScreen(screenBackdrop), still.Width, still.Height);
                         still.Written++;
                         continue;
                     }
@@ -1111,26 +1117,54 @@ public class ClipRecorder : MonoBehaviour
         return with.Read();
     }
 
-    private Color32[] WholeScreen(SceneCrop with, bool plain)
+    private Color32[] WholeScreen(SceneCrop with)
     {
         List<KeyValuePair<Transform, Vector3>> moved = new List<KeyValuePair<Transform, Vector3>>();
         try
         {
-            Camera view = SceneCrop.ViewCamera();
-            if (view != null)
-            {
-                float depth = view.WorldToViewportPoint(center).z;
-                Vector3 low = view.ViewportToWorldPoint(new Vector3(0f, 0f, depth));
-                Vector3 high = view.ViewportToWorldPoint(new Vector3(1f, 1f, depth));
-                TieBreak.Move(moved, planRenderers, scenery, (low + high) * 0.5f, Mathf.CeilToInt(high.x - low.x) + 2, Mathf.CeilToInt(high.y - low.y) + 2);
-            }
-            with.RenderScreen(plain ? PlainBackdrop.HiddenRenderers() : null);
+            ScreenTies(moved);
+            with.RenderScreen(PlainBackdrop.HiddenRenderers());
         }
         finally
         {
             TieBreak.PutBack(moved);
         }
         return with.Read();
+    }
+
+    private void ScreenTies(List<KeyValuePair<Transform, Vector3>> moved)
+    {
+        Camera view = SceneCrop.ViewCamera();
+        if (view == null) return;
+        float depth = view.WorldToViewportPoint(center).z;
+        Vector3 low = view.ViewportToWorldPoint(new Vector3(0f, 0f, depth));
+        Vector3 high = view.ViewportToWorldPoint(new Vector3(1f, 1f, depth));
+        TieBreak.Move(moved, planRenderers, scenery, (low + high) * 0.5f, Mathf.CeilToInt(high.x - low.x) + 2, Mathf.CeilToInt(high.y - low.y) + 2);
+    }
+
+    private void MoveTies(Camera cam)
+    {
+        if (cam.targetTexture != null) return;
+        if (tiedCamera != null) PutBackTies(tiedCamera);
+        try
+        {
+            tiedCamera = cam;
+            ScreenTies(tied);
+        }
+        catch (Exception ex)
+        {
+            PutBackTies(cam);
+            Log("Moving the tied renderers for " + cam.name + " threw " + ex);
+            Fail("moving the tied renderers for frame " + recorded + " failed: " + ex.Message);
+        }
+    }
+
+    private void PutBackTies(Camera cam)
+    {
+        if (cam != tiedCamera) return;
+        TieBreak.PutBack(tied);
+        tied.Clear();
+        tiedCamera = null;
     }
 
     private static void WritePng(string file, Color32[] pixels, int boxWidth, int boxHeight)
@@ -1164,6 +1198,14 @@ public class ClipRecorder : MonoBehaviour
 
     private void RestoreClockAndRandom()
     {
+        if (tieMove != null)
+        {
+            Camera.onPreCull -= tieMove;
+            Camera.onPostRender -= tiePutBack;
+            tieMove = null;
+            tiePutBack = null;
+        }
+        if (tiedCamera != null) PutBackTies(tiedCamera);
         PhaseClock.Stop();
         LevelSeed.GateAudio(LevelSeed.RecorderAudio, false);
         background.Clear();
